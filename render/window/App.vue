@@ -15,7 +15,8 @@ import TextSearchUI from './utils/TextSearchUI.js';
 import { formatTimestamp, sanitizeToolArgs, sanitizeToolFunctionName } from './utils/formatters.js';
 import { resolveSafeConversationMutationTarget } from './utils/conversationMessageTarget.js';
 import { createConversationDeleteRecovery } from './utils/conversationDeleteRecovery.js';
-import { prepareViewImagePayload, prepareDraftImageAttachment } from './utils/viewImageCompression.js';
+import { prepareViewImageBatch, prepareDraftImageAttachment } from './utils/viewImageCompression.js';
+import { attachmentPathPart, isAttachmentPathPart, localAttachmentPath } from './utils/attachmentPathContext.js';
 import { useModelLogo } from './utils/useModelLogo.js';
 
 import {replaceConversationEditableText} from './utils/conversationEditableText.js';
@@ -1538,6 +1539,15 @@ const resolveEditableTailFullHistoryIndex = (showIndex) => {
 };
 
 const resolveEditableFullHistoryIndex = (showIndex) => {
+  // An attachment path deliberately exists only in canonical content, so a
+  // display-signature comparison cannot link these two projections.
+  const linkedUser = chat_show.value[showIndex];
+  if (linkedUser?.role === 'user' && linkedUser.storageId) {
+    const linkedRows = fullHistory.value.filter(message => message?.storageId === linkedUser.storageId);
+    if (linkedRows.some(message => Array.isArray(message.content) && message.content.some(isAttachmentPathPart))) {
+      return linkedRows.length === 1 && linkedRows[0].role === 'user' ? fullHistory.value.indexOf(linkedRows[0]) : -1;
+    }
+  }
   const visibleShowIndexes = getVisibleChatShowIndexes();
   const logicalIndex = visibleShowIndexes.indexOf(showIndex);
   const fastIndex = logicalIndex >= 0 ? getVisibleFullHistoryIndexes()[logicalIndex] : -1;
@@ -4081,6 +4091,7 @@ const drainBufferIntoHistory = async ({ toolBoundaryTurn = null, admittedStart =
         isPreparingSend.value = true;
         try {
           const added = await appendCurrentInputToHistory();
+          if (!added && item.files?.some(file => file.pathOnly)) break;
           if (added) appendedAny = true;
         } finally {
           isPreparingSend.value = false;
@@ -4323,7 +4334,7 @@ const finalizeCancelledAssistantTurn = (turnMeta = activeAssistantTurnMeta) => {
 
 // view_image results become regular, visible user media messages. This makes image context
 // durable across reask, save/restore, exports, and model-protocol switches.
-const getViewImagePayload = prepareViewImagePayload;
+const getViewImagePayload = prepareViewImageBatch;
 
 const getViewPdfPayload = (result) => {
   if (result?.__anywhereToolResult !== 'pdf') return null;
@@ -4356,8 +4367,8 @@ const createViewImageMessage = (toolCallId, payload) => ({
   sourceToolCallId: toolCallId,
   timestamp: new Date().toLocaleString('sv-SE'),
   content: [
-    { type: 'text', text: 'The image returned by the view_image tool is attached below. Use it as visual context to continue the task.' },
-    { type: 'image_url', image_url: { url: payload.dataUrl, detail: payload.detail } }
+    { type: 'text', text: 'The images returned by view_image are attached in input order. Use them as visual context.' },
+    ...payload.images.map(image => ({ type: 'image_url', image_url: { url: image.dataUrl, detail: image.detail } }))
   ]
 });
 
@@ -9931,9 +9942,23 @@ const validateDraftFileBeforeAppend = async ({ name = '', url = '' } = {}) => {
   });
 };
 
-const file2fileList = async (file, idx) => {
+const fileOperationsEnabled = () => (
+  sessionMcpServerIds.value.includes('builtin_filesystem') &&
+  currentConfig.value?.mcpServers?.builtin_filesystem?.type === 'builtin' &&
+  currentConfig.value.mcpServers.builtin_filesystem.isActive === true
+);
+
+const appendPathOnlyDraft = (name, path, size, uid) => {
+  if (!fileOperationsEnabled() || !localAttachmentPath(path)) return false;
+  fileList.value.push({ uid, name, path, size, type: 'application/octet-stream', pathOnly: true });
+  return true;
+};
+
+const file2fileList = async (file, idx, sourcePath = '') => {
+  const path = localAttachmentPath(sourcePath || (file instanceof Blob ? window.api.getDroppedFilePath?.(file) : file?.path));
   const isSessionFile = await checkAndLoadSessionFromFile(file);
   if (isSessionFile) { chatInputRef.value?.focus({ cursor: 'end' }); return; }
+  if (!window.api.isFileTypeSupported(file.name) && appendPathOnlyDraft(file.name, path, file.size, idx)) return;
 
   if (!window.api.isFileTypeSupported(file.name)) {
     const errorMsg = `不支持的文件类型: ${file.name}`;
@@ -9945,9 +9970,15 @@ const file2fileList = async (file, idx) => {
   const appendDraftFile = async (fileUrl) => {
     const draftFiles = fileList.value;
     const attachment = await prepareDraftImageAttachment({
-      uid: idx, name: file.name, size: file.size, type: mimeType, url: fileUrl, path: file.path || ''
+      uid: idx, name: file.name, size: file.size, type: mimeType, url: fileUrl, path
     });
-    await validateDraftFileBeforeAppend({ name: attachment.name, url: attachment.url });
+    try {
+      await validateDraftFileBeforeAppend({ name: attachment.name, url: attachment.url });
+    } catch (error) {
+      if (isClosingWindow.value || fileList.value !== draftFiles) return;
+      if (error?.message?.includes('不支持的文件类型') && appendPathOnlyDraft(attachment.name, path, file.size, idx)) return;
+      throw error;
+    }
     if (isClosingWindow.value || fileList.value !== draftFiles) return;
     fileList.value.push(attachment);
     if (attachment.animationFlattened) showDismissibleMessage.info('图片已压缩为静态预览，动画不包含在发送内容中');
@@ -10015,6 +10046,8 @@ const processFilePath = async (filePath) => {
     const probe = await window.api.probeFilePathSupport?.(filePath);
     if (probe?.supported === false) {
       const fileName = filePath.split(/[/\\]/).pop() || filePath;
+      if (['unsupported_extension', 'binary_probe_rejected'].includes(probe.reason) &&
+          appendPathOnlyDraft(fileName, filePath, probe.size, fileList.value.length + 1)) return;
       const error = new Error(`不支持的文件类型: ${fileName}`);
       showDismissibleMessage.warning(error.message);
       throw error;
@@ -10042,30 +10075,50 @@ const processFilePath = async (filePath) => {
 };
 
 const sendFile = async () => {
-  let contentList = [];
-  if (fileList.value.length === 0) return contentList;
-
+  const historyParts = [];
+  const uiParts = [];
+  const includePaths = fileOperationsEnabled();
+  if (!includePaths && fileList.value.some(file => file.pathOnly)) {
+    showDismissibleMessage.warning('请先开启 File Operations，或移除仅路径附件后再发送。');
+    return null;
+  }
   for (const currentFile of fileList.value) {
+    const pathPart = includePaths ? attachmentPathPart(currentFile, true) : null;
+    if (currentFile.pathOnly) {
+      if (!pathPart) {
+        showDismissibleMessage.warning('附件路径无效，请重新添加文件。');
+        return null;
+      }
+      historyParts.push(pathPart);
+      uiParts.push(attachmentPathPart(currentFile, false));
+      continue;
+    }
     try {
       const processedContent = await window.api.parseFileObject({
         name: currentFile.name,
         url: currentFile.url
       });
-
       if (processedContent) {
-        contentList.push(processedContent);
+        historyParts.push(processedContent);
+        if (pathPart) historyParts.push(pathPart);
+        uiParts.push(processedContent);
       }
     } catch (error) {
-      if (error.message.includes('不支持的文件类型')) {
-        showDismissibleMessage.warning(error.message);
+      if (pathPart && error?.message?.includes('不支持的文件类型')) {
+        historyParts.push(pathPart);
+        uiParts.push(attachmentPathPart(currentFile, false));
       } else {
         showDismissibleMessage.error(`处理文件 ${currentFile.name} 失败: ${error.message}`);
       }
     }
   }
-
+  // A path-only draft must not be consumed if File Operations was disabled during preparation.
+  if (includePaths && !fileOperationsEnabled()) {
+    showDismissibleMessage.warning('File Operations 状态已变化，请重新发送。');
+    return null;
+  }
   fileList.value = [];
-  return contentList;
+  return { historyParts, uiParts };
 };
 
 const buildAgentToolContentList = async ({ text, filePaths, source = 'agent_tool' } = {}) => {
@@ -10464,21 +10517,20 @@ const appendCurrentInputToHistory = async () => {
     return true;
   }
 
-  const file_content = await sendFile();
-  if ((file_content && file_content.length > 0) || promptText) {
-    const userContentList = [];
-    if (promptText) userContentList.push({ type: "text", text: promptText });
-    if (file_content && file_content.length > 0) userContentList.push(...file_content);
-    if (userContentList.length === 0) return false;
-    const contentForHistory = userContentList.length === 1 && userContentList[0].type === 'text'
-      ? userContentList[0].text
-      : userContentList;
-    appendLinkedUserMessage({ historyContent: contentForHistory, uiContent: userContentList, timestamp: userTimestamp });
-    prompt.value = "";
-    scheduleAutoSave({ reason: 'user-message', immediate: true });
-    return true;
-  }
-  return false;
+  const attachments = await sendFile();
+  if (!attachments) return false;
+  const promptParts = promptText ? [{ type: 'text', text: promptText }] : [];
+  const historyParts = [...promptParts, ...attachments.historyParts];
+  if (!historyParts.length) return false;
+  const contentForHistory = historyParts.length === 1 && promptText ? promptText : historyParts;
+  appendLinkedUserMessage({
+    historyContent: contentForHistory,
+    uiContent: [...promptParts.map(part => ({ ...part })), ...attachments.uiParts],
+    timestamp: userTimestamp
+  });
+  prompt.value = "";
+  scheduleAutoSave({ reason: 'user-message', immediate: true });
+  return true;
 };
 
 const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = false, onStarted = null) => {
@@ -11372,7 +11424,9 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
                 throwIfTurnAborted();
                 const pdfPayload = getViewPdfPayload(result);
                 if (imagePayload) {
-                  toolMediaMessagesByToolCallId.set(toolCall.id, createViewImageMessage(toolCall.id, imagePayload));
+                  if (imagePayload.images.length) {
+                    toolMediaMessagesByToolCallId.set(toolCall.id, createViewImageMessage(toolCall.id, imagePayload));
+                  }
                   toolContent = imagePayload.displayText;
                 } else if (pdfPayload) {
                   toolMediaMessagesByToolCallId.set(toolCall.id, createViewPdfMessage(toolCall.id, pdfPayload));

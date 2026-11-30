@@ -6,7 +6,7 @@ import crypto from 'node:crypto'
 import { exec, execSync, spawn } from 'node:child_process'
 import { handleFilePath, parseFileObject } from './file.js'
 import { createChatCompletion } from './chat.js'
-import { formatSubAgentError, requestSubAgentCompletion } from './subAgentRequest.js'
+import { buildSubAgentImageMessage, formatSubAgentError, requestSubAgentCompletion } from './subAgentRequest.js'
 import { get as dbGet, put as dbPut, remove as dbRemove, allDocs as dbAllDocs } from './db.js'
 import { getConfig, updateConfigWithoutFeatures, resolveDefaultAssistantModel } from './data.js'
 import { setCurrentTaskDeviceEnabled } from './task_devices.js'
@@ -1891,15 +1891,19 @@ async function runSubAgent(args, globalContext, signal) {
         return `[Sub-Agent Error] Missing provider configuration for route '${normalizedModelRoute}'. Provider: ${providerInfo.providerId || 'N/A'}, model: ${model || 'N/A'}`;
     }
 
-// --- 1. 工具直接映射 (Direct Mapping) ---
-    let availableTools = [];
-    if (allowedToolNames && Array.isArray(allowedToolNames) && allowedToolNames.length > 0) {
-        const allowedSet = new Set(allowedToolNames);
-        availableTools = (allToolDefinitions || []).filter(t =>
-            // 映射逻辑：只要名字匹配，就授予权限
-            allowedSet.has(t.function.name) && t.function.name !== 'sub_agent'
-        );
-    }
+    // Resolve grants against the originating runtime, not names/schemas alone.
+    const { invokeMcpTool, resolveSubAgentTool } = await import('./mcp.js');
+    const toolContext = { senderId: globalContext.senderId };
+    const requestedTools = new Set(Array.isArray(allowedToolNames) ? allowedToolNames : []);
+    const toolBindings = new Map();
+    let availableTools = (Array.isArray(allToolDefinitions) ? allToolDefinitions : []).filter(tool => {
+        const name = tool?.function?.name;
+        if (!requestedTools.has(name) || !name || toolBindings.has(name)) return false;
+        const binding = resolveSubAgentTool(name, toolContext);
+        if (!binding) return false;
+        toolBindings.set(name, binding);
+        return true;
+    });
 
     // --- 2. 步骤控制 ---
     let MAX_STEPS = 20;
@@ -1912,6 +1916,7 @@ async function runSubAgent(args, globalContext, signal) {
 Your Role: Autonomous task executor.
 Strategy: Plan, execute tools, observe results, and iterate until the task is done.
 Output: When finished, output the final answer directly as text. Do NOT ask the user for clarification unless all tools fail.
+Use only the tools explicitly provided to you. Super-Agent orchestration and conversation-management tools are not available in this worker.
 ${mcpSystemPrompt ? '\n' + mcpSystemPrompt : ''}`;
 
     const userInstruction = `## Current Assignment
@@ -1940,10 +1945,8 @@ ${userContext || 'No additional context provided.'}
 
     log(`[Sub-Agent] Started. Route: ${normalizedModelRoute}. Model: ${requestModelName || 'N/A'}. Provider: ${providerInfo.providerName || 'N/A'}. Max steps: ${MAX_STEPS}. Tools: ${availableTools.map(t => t.function.name).join(', ') || 'None'}`);
 
-    const { invokeMcpTool } = await import('./mcp.js');
-
     while (step < MAX_STEPS) {
-        if (signal && signal.aborted) throw new Error("Sub-Agent execution aborted by user.");
+        if (signal?.aborted) throw Object.assign(new Error('Sub-Agent execution aborted by user.'), { name: 'AbortError' });
         step++;
 
         log(`\n--- Step ${step}/${MAX_STEPS} ---`);
@@ -1978,7 +1981,7 @@ ${userContext || 'No additional context provided.'}
             let toolCalls = [];
             let message = {};
 
-            if (currentApiType === 'responses' && response.output) {
+            if ((currentApiType === 'responses' || currentApiType === 'codex') && response.output) {
                 // Responses API 处理逻辑
                 const textItems = response.output.filter(item => item.type === 'message');
                 textItems.forEach(item => {
@@ -2024,22 +2027,32 @@ ${userContext || 'No additional context provided.'}
                 return messageContent || "[Sub-Agent finished without content]";
             }
 
-            // 3.3 执行工具
+            // Append images only after all tool results, preserving tool-call adjacency.
+            const imageMessages = [];
             for (const toolCall of toolCalls) {
-                if (signal && signal.aborted) throw new Error("Sub-Agent execution aborted.");
+                if (signal?.aborted) throw Object.assign(new Error('Sub-Agent execution aborted.'), { name: 'AbortError' });
 
                 const toolName = toolCall.function.name;
                 let toolArgsObj = {};
                 let toolResult = "";
 
                 try {
+                    const binding = toolBindings.get(toolName);
+                    if (!binding) throw new Error('Tool is not granted to this Sub-Agent.');
                     toolArgsObj = JSON.parse(toolCall.function.arguments);
                     log(`[Action] Calling ${toolName}...`);
 
-                    const result = await invokeMcpTool(toolName, toolArgsObj, signal, null);
+                    const result = await invokeMcpTool(toolName, toolArgsObj, signal, toolContext, binding);
 
-                    if (result?.__anywhereToolResult === 'image') toolResult = result?.display?.text || 'Local image loaded for visual inspection.';
-                    else if (typeof result === 'string') toolResult = result;
+                    if (signal?.aborted) throw Object.assign(new Error('Sub-Agent execution aborted.'), { name: 'AbortError' });
+                    if (result?.__anywhereToolResult === 'image') {
+                        const image = binding.isBuiltin && binding.sourceServerId === 'builtin_filesystem' && binding.rawName === 'view_image'
+                            ? buildSubAgentImageMessage(result, toolCall.id) : null;
+                        if (image) {
+                            imageMessages.push(image);
+                            toolResult = `${result.display?.text || 'Image loaded for visual inspection.'}\n${image.content.length - 1} image(s) attached to the next model request.`;
+                        } else toolResult = 'Error: No valid image data was available to the Sub-Agent.';
+                    } else if (typeof result === 'string') toolResult = result;
                     else if (Array.isArray(result)) toolResult = result.map(i => i.text || JSON.stringify(i)).join('\n');
                     else toolResult = JSON.stringify(result);
 
@@ -2058,6 +2071,8 @@ ${userContext || 'No additional context provided.'}
                     content: toolResult
                 });
             }
+            if (signal?.aborted) throw Object.assign(new Error('Sub-Agent execution aborted.'), { name: 'AbortError' });
+            messages.push(...imageMessages);
         } catch (e) {
             if (e.name === 'AbortError') throw e;
             const reason = formatSubAgentError(e, apiKey);
@@ -2075,7 +2090,7 @@ ${userContext || 'No additional context provided.'}
             report += `### Last State\n`;
             if (lastMessage.role === 'tool') {
                 report += `Tool '${lastMessage.name}' output: ${lastMessage.content.slice(0, 500)}...\n`;
-            } else if (lastMessage.content) {
+            } else if (typeof lastMessage.content === 'string' && lastMessage.content) {
                 report += `Assistant thought: ${lastMessage.content}\n`;
             }
         }
@@ -2107,7 +2122,7 @@ ${userContext || 'No additional context provided.'}
         }, log);
 
         let summaryContent = "";
-        if (currentApiType === 'responses' && summaryResponse.output) {
+        if ((currentApiType === 'responses' || currentApiType === 'codex') && summaryResponse.output) {
             const textItems = summaryResponse.output.filter(item => item.type === 'message');
             textItems.forEach(item => {
                 if (item.content) {

@@ -422,6 +422,7 @@ function registerToolsToMap(runtime, { id, config, tools, isPersistent, isBuilti
       schema: tool?.schema || tool?.inputSchema,
       description: tool?.description,
       isPersistent,
+      sourceServerId: id,
       serverConfig: { id, ...config },
       isBuiltin,
       enabled: getToolEnabledState(enabledToolsMap, id, rawName, aliasName),
@@ -702,10 +703,19 @@ function buildOpenaiFormattedTools(sessionKey = 'global') {
 /**
  * 统一工具调用入口
  */
-export async function invokeMcpTool(toolName, toolArgs, signal, context = null) {
+export function resolveSubAgentTool(toolName, context) {
+  const info = getSessionRuntime(getSessionKey(context?.senderId), false)?.fullToolInfoMap.get(toolName)
+  return info && info.enabled !== false && info.schema &&
+    !(info.isBuiltin && info.sourceServerId === 'builtin_superagent') ? info : null
+}
+
+export async function invokeMcpTool(toolName, toolArgs, signal, context = null, subAgentBinding = null) {
   const sessionKey = getSessionKey(context?.senderId)
   const runtime = getSessionRuntime(sessionKey, false)
   const toolInfo = runtime?.fullToolInfoMap.get(toolName)
+  if (subAgentBinding && resolveSubAgentTool(toolName, context) !== subAgentBinding) {
+    throw new Error('Tool is no longer available to this Sub-Agent.')
+  }
   const resolvedToolName = toolInfo?.rawName || toolInfo?.originalName || toolInfo?.displayName || toolName
 
   if (!toolInfo) {

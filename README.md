@@ -139,6 +139,7 @@ AI Anywhere Desktop 是一个深度定制化的桌面 AI 智能体工作站。�
 * `grep_search` 支持输出限流，减少长结果占用上下文；
 * `builtin_web_fetch` 支持通过 `markitdown-js` 增强网页内容到 Markdown 的转换效果；
 * 支持 Super-Agent / Sub-Agent 多智能体协作。
+* 后台 Sub-Agent 在显式获授 `view_image` 且自身模型支持图像时，可在私有上下文查看单张或一次最多 10 张图。它不能使用内置 Super-Agent 的任务管理和会话协作工具；主 Agent 不受影响。
 
 ### Skill 技能库（SOP 编排）
 

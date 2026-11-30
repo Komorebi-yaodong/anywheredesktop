@@ -6,7 +6,7 @@ import crypto from 'node:crypto'
 import { exec, execSync, spawn } from 'node:child_process'
 import { handleFilePath, parseFileObject } from './file.js'
 import { createChatCompletion } from './chat.js'
-import { buildSubAgentImageMessage, formatSubAgentError, requestSubAgentCompletion } from './subAgentRequest.js'
+import { prepareSubAgentImageMessage, formatSubAgentError, requestSubAgentCompletion } from './subAgentRequest.js'
 import { get as dbGet, put as dbPut, remove as dbRemove, allDocs as dbAllDocs } from './db.js'
 import { getConfig, updateConfigWithoutFeatures, resolveDefaultAssistantModel } from './data.js'
 import { setCurrentTaskDeviceEnabled } from './task_devices.js'
@@ -2047,7 +2047,7 @@ ${userContext || 'No additional context provided.'}
                     if (signal?.aborted) throw Object.assign(new Error('Sub-Agent execution aborted.'), { name: 'AbortError' });
                     if (result?.__anywhereToolResult === 'image') {
                         const image = binding.isBuiltin && binding.sourceServerId === 'builtin_filesystem' && binding.rawName === 'view_image'
-                            ? buildSubAgentImageMessage(result, toolCall.id) : null;
+                            ? await prepareSubAgentImageMessage(result, toolCall.id, globalContext.optimizeSubAgentImage, signal, log) : null;
                         if (image) {
                             imageMessages.push(image);
                             toolResult = `${result.display?.text || 'Image loaded for visual inspection.'}\n${image.content.length - 1} image(s) attached to the next model request.`;

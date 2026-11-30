@@ -82,6 +82,24 @@ const liveSignalControllers = new Map()
 
 
 
+// Bind the codec to the originating top-level chat frame, not a window ID from tool arguments.
+function bindSubAgentImageCodec(event, context) {
+  if (!context) return null
+  const frame = event.senderFrame
+  const sender = event.sender
+  const frameUrl = frame?.url
+  return {
+    ...context,
+    optimizeSubAgentImage: async (result, signal) => {
+      if (!frameUrl || sender.isDestroyed() || frame.detached || frame !== sender.mainFrame || frame.url !== frameUrl) {
+        throw new Error('The originating chat frame is unavailable.')
+      }
+      if (signal?.aborted) throw Object.assign(new Error('Image optimization aborted.'), { name: 'AbortError' })
+      return frame.executeJavaScript(`(async () => (await window.__AGENT_API__.optimizeSubAgentImage(${JSON.stringify(result)}))?.dataUrl ?? null)()`).then(dataUrl => ({ dataUrl }))
+    }
+  }
+}
+
 function getLiveSignalKey(senderId, token = '') {
   return `${senderId}:${token}`
 }
@@ -973,8 +991,8 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
     }
   })
 
-  handleInvoke('mcp:invokeTool', async (_event, toolName = '', toolArgs = {}, context = null) => {
-    return mcpApi.invokeMcpTool(toolName, toolArgs, null, context)
+  handleInvoke('mcp:invokeTool', async (event, toolName = '', toolArgs = {}, context = null) => {
+    return mcpApi.invokeMcpTool(toolName, toolArgs, null, bindSubAgentImageCodec(event, context))
   })
 
   
@@ -992,7 +1010,7 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
       controller.abort()
     }
 
-    const nextContext = context ? { ...context } : null
+    const nextContext = bindSubAgentImageCodec(event, context)
 
     if (nextContext && callbackToken) {
       nextContext.onUpdate = (payload) => {
@@ -1192,7 +1210,7 @@ handleInvoke('mcp:closeClient', async (event, meta = {}) => {
 
   handleInvoke(
     'skill:resolveInvocation',
-    async (_event, skillRootPath = '', skillName = '', toolArgsObj = {}, globalContext = null) => {
+    async (event, skillRootPath = '', skillName = '', toolArgsObj = {}, globalContext = null) => {
       const configResult = await dataApi.getConfig()
       const currentConfig = configResult?.config && typeof configResult.config === 'object' ? configResult.config : {}
       const currentMcpServers =
@@ -1216,7 +1234,7 @@ handleInvoke('mcp:closeClient', async (event, meta = {}) => {
           )
         }
 
-        const subAgentResult = await mcpApi.invokeMcpTool('sub_agent', result.subAgentArgs, null, globalContext)
+        const subAgentResult = await mcpApi.invokeMcpTool('sub_agent', result.subAgentArgs, null, bindSubAgentImageCodec(event, globalContext))
         return subAgentResult
       }
 
@@ -1262,7 +1280,7 @@ handleInvoke('mcp:closeClient', async (event, meta = {}) => {
           return JSON.stringify([{ type: 'text', text: 'Error: Sub-Agent skill requires execution context (API Key, etc).' }], null, 2)
         }
 
-        const nextContext = { ...context }
+        const nextContext = bindSubAgentImageCodec(event, context)
         if (callbackToken) {
           nextContext.onUpdate = (payload) => {
             try {

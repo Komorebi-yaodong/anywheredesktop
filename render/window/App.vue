@@ -15,7 +15,7 @@ import TextSearchUI from './utils/TextSearchUI.js';
 import { formatTimestamp, sanitizeToolArgs, sanitizeToolFunctionName } from './utils/formatters.js';
 import { resolveSafeConversationMutationTarget } from './utils/conversationMessageTarget.js';
 import { createConversationDeleteRecovery } from './utils/conversationDeleteRecovery.js';
-import { prepareViewImageBatch, prepareDraftImageAttachment } from './utils/viewImageCompression.js';
+import { prepareViewImageBatch, prepareViewImagePayload, prepareDraftImageAttachment } from './utils/viewImageCompression.js';
 import { attachmentPathPart, isAttachmentPathPart, localAttachmentPath } from './utils/attachmentPathContext.js';
 import { useModelLogo } from './utils/useModelLogo.js';
 
@@ -6548,6 +6548,7 @@ onMounted(async () => {
   // 暴露给后台MCP调用的 Agent API
 
   window.__AGENT_API__ = {
+    optimizeSubAgentImage: prepareViewImagePayload,
     isBusy: () => isAgentMessageBusy(),
 
     getChatLength: () => chat_show.value.length,

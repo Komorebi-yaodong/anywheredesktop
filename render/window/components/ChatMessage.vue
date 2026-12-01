@@ -7,6 +7,7 @@ import 'katex/dist/katex.min.css';
 import DOMPurify from 'dompurify';
 import ChoiceCard from './ChoiceCard.vue';
 import ForkIcon from './ForkIcon.vue';
+import { classifyMessageLink, preserveAngleFileDestinations, preserveLocalFileLinks } from '../utils/messageLinks.js';
 
 import { formatTimestamp, formatMessageText, sanitizeToolArgs, formatToolResult } from '../utils/formatters.js';
 
@@ -748,6 +749,10 @@ const renderedMarkdownContent = computed(() => {
   processedContent = processedContent.replace(/(\$)(?!\s)([^$\n]+?)(?<!\s)(\$)/g, (match) => addPlaceholder(match));
   processedContent = processedContent.replace(/(^|[^\\])\*\*([^\n]+?)\*\*/g, '$1<strong>$2</strong>');
 
+  // The angle-delimited file URL is a Markdown destination, not an HTML tag.
+  // Keep it through DOMPurify; the Markdown link plugin turns it into an inert href.
+  processedContent = preserveAngleFileDestinations(processedContent);
+
   // 2. 进行 HTML 清洗
   let sanitizedPart = DOMPurify.sanitize(processedContent, {
     ADD_TAGS: ['video', 'audio', 'source'],
@@ -897,41 +902,32 @@ const onDelete = () => emit('delete-message', props.index);
 const onToggleCollapse = (event) => emit('toggle-collapse', props.index, event);
 const onAvatarClick = (role, event) => emit('avatar-click', role, event);
 
-const BLOCKED_MARKDOWN_LINK_PROTOCOLS = new Set(['javascript:', 'data:', 'blob:', 'about:']);
-
-const isBlockedMarkdownLinkProtocol = (url) => {
-  try {
-    return BLOCKED_MARKDOWN_LINK_PROTOCOLS.has(new URL(url).protocol.toLowerCase());
-  } catch {
-    return false;
-  }
+const messageLinkPlugins = [preserveLocalFileLinks];
+const linkFailureMessages = {
+  invalid_local_file_url: '文件链接无效',
+  unsupported_local_file_type: '聊天链接仅支持打开常见的文档、媒体和归档文件',
+  local_file_not_found: '找不到对应文件',
+  local_file_open_failed: '无法打开文件，请检查系统是否已设置默认程序',
 };
 
 const handleMarkdownLinkClick = async (event) => {
+  if (event.type === 'auxclick' ? event.button !== 1 : event.button !== 0) return;
   const link = event.target?.closest?.('a[href]');
-  if (!link || !link.closest?.('.markdown-wrapper')) return;
-
-  const href = (link.getAttribute('href') || '').trim();
-  if (!href || href.startsWith('#')) return;
-
-  const resolvedHref = link.href || href;
-  if (isBlockedMarkdownLinkProtocol(resolvedHref)) {
-    event.preventDefault();
-    event.stopPropagation();
-    ElMessage.warning('已阻止不安全的链接协议');
-    return;
-  }
+  if (!link || !event.currentTarget.contains(link)) return;
+  const target = classifyMessageLink(link.getAttribute('href') || '');
+  if (target.kind === 'anchor') return;
 
   event.preventDefault();
   event.stopPropagation();
-
+  if (!event.isTrusted) return;
+  if (target.kind === 'blocked') {
+    ElMessage.warning('此链接无法安全打开');
+    return;
+  }
   try {
-    const result = await window.api?.shellOpenExternal?.(resolvedHref);
-    if (result && result.ok === false) {
-      ElMessage.error(result.message || result.reason || '链接打开失败');
-    }
-  } catch (error) {
-    console.error('[ChatMessage] Failed to open markdown link:', error);
+    const result = await window.api?.shellOpenExternal?.(target.url);
+    if (!result?.ok) ElMessage.error(linkFailureMessages[result?.reason] || '链接打开失败');
+  } catch {
     ElMessage.error('链接打开失败');
   }
 };
@@ -972,9 +968,9 @@ const truncateFilename = (filename, maxLength = 30) => {
 
       <Bubble class="ai-bubble" placement="start" shape="corner" maxWidth="100%">
         <template #content>
-          <div ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': !isCompactionExpanded }" @click.capture="handleMarkdownLinkClick">
+          <div ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': !isCompactionExpanded }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
             <div class="compaction-inline-badge" @click.stop="toggleCompactionExpanded">上下文已压缩</div>
-            <XMarkdown
+            <XMarkdown :rehype-plugins-ahead="messageLinkPlugins"
               :markdown="message.summary || (typeof message.content === 'string' ? message.content : '会话上下文已压缩为摘要。')"
               :is-dark="isDarkMode"
               :enable-latex="true"
@@ -1023,8 +1019,8 @@ const truncateFilename = (filename, maxLength = 30) => {
 
       <Bubble class="user-bubble" placement="end" shape="corner" maxWidth="100%">
         <template #content>
-          <div v-if="!isEditing" ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': isCollapsed }" @click.capture="handleMarkdownLinkClick">
-            <XMarkdown :markdown="renderedMarkdownContent" :is-dark="isDarkMode" :enable-latex="true"
+          <div v-if="!isEditing" ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': isCollapsed }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
+            <XMarkdown :rehype-plugins-ahead="messageLinkPlugins" :markdown="renderedMarkdownContent" :is-dark="isDarkMode" :enable-latex="true"
               :mermaid-config="mermaidConfig" :default-theme-mode="isDarkMode ? 'dark' : 'light'"
               :themes="{ light: 'github-light', dark: 'github-dark-default' }" :allow-html="true" />
           </div>
@@ -1105,8 +1101,8 @@ const truncateFilename = (filename, maxLength = 30) => {
         </template>
         <template #content v-if="hasContentToShow || preparingStatusText">
           <div v-if="preparingStatusText" class="preparing-status-text">{{ preparingStatusText }}</div>
-          <div v-else-if="!isEditing" ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': isCollapsed }" @click.capture="handleMarkdownLinkClick">
-            <XMarkdown :markdown="renderedMarkdownContent" :is-dark="isDarkMode" :enable-latex="true"
+          <div v-else-if="!isEditing" ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': isCollapsed }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
+            <XMarkdown :rehype-plugins-ahead="messageLinkPlugins" :markdown="renderedMarkdownContent" :is-dark="isDarkMode" :enable-latex="true"
               :mermaid-config="mermaidConfig" :default-theme-mode="isDarkMode ? 'dark' : 'light'"
               :themes="{ light: 'one-light', dark: 'vesper' }" :allow-html="true" />
           </div>

@@ -3,15 +3,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { fileURLToPath } from 'node:url'
+import { openLocalFileLink } from './localFileLink.js'
 
 const execFileAsync = promisify(execFile)
 
-const BLOCKED_EXTERNAL_PROTOCOLS = new Set(['javascript:', 'data:', 'blob:', 'about:'])
-
-function isBlockedExternalProtocol(protocol = '') {
-  return BLOCKED_EXTERNAL_PROTOCOLS.has(String(protocol || '').toLowerCase())
-}
+const EXTERNAL_LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:'])
 
 
 
@@ -1243,37 +1239,20 @@ export async function shellShowItemInFolder(targetPath = '') {
 }
 
 export async function shellOpenExternal(url = '') {
-  const normalizedUrl = normalizeText(url).trim()
-  if (!normalizedUrl) {
-    return {
-      ok: false,
-      reason: 'url_required'
-    }
-  }
-
+  if (typeof url !== 'string' || !url.trim()) return { ok: false, reason: 'url_required' }
+  let parsedUrl
   try {
-    const parsedUrl = new URL(normalizedUrl)
-    if (isBlockedExternalProtocol(parsedUrl.protocol)) {
-      return {
-        ok: false,
-        reason: 'blocked_protocol'
-      }
-    }
-    if (parsedUrl.protocol === 'file:') {
-      const localPath = fileURLToPath(parsedUrl)
-      const message = await shell.openPath(localPath)
-      return {
-        ok: message === '',
-        message: message || null
-      }
-    }
+    parsedUrl = new URL(url.trim())
   } catch {
-    // Non-standard urls are passed to openExternal below.
+    return { ok: false, reason: 'invalid_url' }
   }
-
-  await shell.openExternal(normalizedUrl)
-  return {
-    ok: true
+  if (parsedUrl.protocol === 'file:') return openLocalFileLink(parsedUrl, shell.openPath)
+  if (!EXTERNAL_LINK_PROTOCOLS.has(parsedUrl.protocol)) return { ok: false, reason: 'blocked_protocol' }
+  try {
+    await shell.openExternal(parsedUrl.href)
+    return { ok: true }
+  } catch {
+    return { ok: false, reason: 'external_open_failed' }
   }
 }
 

@@ -423,7 +423,8 @@ export function registerIpcHandlers({
     return systemApi.shellShowItemInFolder(targetPath)
   })
 
-  handleInvoke('system:shell:openExternal', async (_event, url = '') => {
+  handleInvoke('system:shell:openExternal', async (event, url = '') => {
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return { ok: false, reason: 'top_frame_required' }
     return systemApi.shellOpenExternal(url)
   })
 

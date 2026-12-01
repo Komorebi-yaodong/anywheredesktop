@@ -1,5 +1,5 @@
 import {createConversationTaskDelivery} from './core/conversationTaskDelivery.js'
-import { BrowserWindow, shell, screen, nativeTheme } from 'electron'
+import { BrowserWindow, screen, nativeTheme } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
@@ -8,6 +8,8 @@ import icon from '../resources/icon.png?asset'
 import { getConfig, defaultConfig, saveSetting } from './core/data.js'
 import { startFastInputSession, getFastInputRecommendedBounds, cancelFastInputSession } from './core/fastInput.js'
 import { WINDOW_EVENT_CHANNEL } from './eventBus.js'
+import { shellOpenExternal } from './core/system.js'
+import { guardConversationNavigation } from './core/conversationNavigation.js'
 import { isConversationHidden, visibleConversationPosition } from './core/conversationVisibility.js'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -16,11 +18,6 @@ const __dirname = path.dirname(__filename)
 
 const MAIN_WINDOW_DARK_BACKGROUND = '#17171c'
 const MAIN_WINDOW_LIGHT_BACKGROUND = '#fffdf7'
-const BLOCKED_EXTERNAL_PROTOCOLS = new Set(['javascript:', 'data:', 'blob:', 'about:'])
-
-function isBlockedExternalProtocol(protocol = '') {
-  return BLOCKED_EXTERNAL_PROTOCOLS.has(String(protocol || '').toLowerCase())
-}
 
 
 function resolveEffectiveDarkMode(config = {}) {
@@ -56,34 +53,8 @@ function getAllowedRendererUrlPrefixes(config = {}) {
 function isAllowedAppNavigation(url = '', config = {}) {
   const normalizedUrl = normalizeUrlForCompare(url)
   if (!normalizedUrl) return false
-  return getAllowedRendererUrlPrefixes(config).some((prefix) => normalizedUrl.startsWith(prefix))
+  return getAllowedRendererUrlPrefixes(config).some((entry) => normalizedUrl.split('?')[0] === entry)
 }
-
-async function openUrlWithSystemDefault(url = '') {
-  const normalizedUrl = String(url || '').trim()
-  if (!normalizedUrl) return
-
-  try {
-    const parsedUrl = new URL(normalizedUrl)
-    if (isBlockedExternalProtocol(parsedUrl.protocol)) {
-      console.warn('[windowManager] Blocked external url with unsafe protocol:', parsedUrl.protocol)
-      return
-    }
-    if (parsedUrl.protocol === 'file:') {
-      const localPath = fileURLToPath(parsedUrl)
-      const message = await shell.openPath(localPath)
-      if (message) {
-        console.warn('[windowManager] Failed to open local file:', message, localPath)
-      }
-      return
-    }
-  } catch {
-    // Non-standard urls are still passed to openExternal below.
-  }
-
-  await shell.openExternal(normalizedUrl)
-}
-
 
 
 
@@ -951,23 +922,20 @@ function createBrowserWindow(type, config, titleSuffix = '', windowRef = '', ini
     })
   }
 
-  win.webContents.setWindowOpenHandler((details) => {
-    openUrlWithSystemDefault(details.url).catch((error) => {
-      console.error('[windowManager] Failed to open external window url:', error)
+  if (type === 'window') {
+    guardConversationNavigation(win.webContents)
+  } else {
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      void shellOpenExternal(url)
+      return { action: 'deny' }
     })
-    return { action: 'deny' }
-  })
-
-  win.webContents.on('will-navigate', (event, url) => {
-    if (isAllowedAppNavigation(url, config)) {
-      return
-    }
-
-    event.preventDefault()
-    openUrlWithSystemDefault(url).catch((error) => {
-      console.error('[windowManager] Failed to open navigation url:', error)
+    win.webContents.on('will-navigate', (event, legacyUrl) => {
+      const url = event.url ?? legacyUrl
+      if (isAllowedAppNavigation(url, config)) return
+      event.preventDefault()
+      void shellOpenExternal(url)
     })
-  })
+  }
 
 
   if (is.dev && process.env.ELECTRON_RENDERER_URL) {

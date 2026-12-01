@@ -1576,6 +1576,17 @@ export function revealRemoteConversationWindow(windowRef = '') {
   }
 }
 
+// A native menu targets one conversation, never the main/settings window.
+export function showConversationWindow(windowRef = '') {
+  const resolved = resolveActionWindow(windowRef)
+  if (!resolved.ok || appQuitting || !multiTypeIndex.get('window')?.has(resolved.windowRef)) return false
+  if (isConversationHidden(windowMetadataStore.get(resolved.windowRef))) {
+    return revealRemoteConversationWindow(resolved.windowRef).ok
+  }
+  if (!resolved.win.isVisible() && !resolved.win.isMinimized()) return false
+  return activateWindow(resolved.win)
+}
+
 export function minimizeWindow(windowRef = '') {
   const resolved = resolveActionWindow(windowRef)
   if (!resolved.ok) {

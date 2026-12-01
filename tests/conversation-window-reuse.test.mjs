@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import vm from 'node:vm'
 import path from 'node:path'
+import { isConversationHidden } from '../main/core/conversationVisibility.js'
 
 const source = await fs.readFile(new URL('../main/windowManager.js', import.meta.url), 'utf8')
 const start = source.indexOf('  // Check after the last await')
@@ -13,7 +14,7 @@ const context = {path, normalizeConversationMetadataId: value => value || '', ta
   openPayload: {conversation: {descriptor: {conversationId: 'fixture'}, dirPath: directory}},
   fullConfig: {}, conversationDirectoryStore: locations,
   multiStore: new Map([['active', {isDestroyed: () => false}]]),
-  revealRemoteConversationWindow: () => {reveals++}}
+  isConversationHidden, revealRemoteConversationWindow: () => {reveals++}}
 const open = () => vm.runInNewContext(`(() => {${block}; return null})()`, context)
 assert.equal(open().id, 'active')
 assert.equal(reveals, 1)

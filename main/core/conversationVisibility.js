@@ -16,8 +16,8 @@ function plainMenuTitle(value) {
   }).join('').trim()
 }
 
-export function trayConversationEntries(windows, mobileControlledWindowIds) {
-  return windows.filter(isConversationHidden).map((window) => {
+export function trayConversationEntries(windows, mobileControlledWindowIds, { includeOpen = false } = {}) {
+  return windows.filter((window) => includeOpen || isConversationHidden(window)).map((window) => {
     const title =
       [window.conversationTitle, window.displayName]
         .filter((value) => typeof value === 'string')

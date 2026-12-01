@@ -20,6 +20,7 @@ import path from 'node:path'
 import { app, Menu, Tray, nativeTheme, nativeImage, powerMonitor, BrowserWindow, safeStorage, dialog } from 'electron'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { registerIpcHandlers } from './ipcHandler.js'
+import { createMacWindowActivation } from './core/macWindowActivation.js'
 import { isConversationHidden, trayConversationEntries } from './core/conversationVisibility.js'
 import {
   openWindow,
@@ -33,6 +34,7 @@ import {
   minimizeWindow,
   maximizeOrRestoreWindow,
   hideConversationWindow,
+  showConversationWindow,
   closeWindow,
   toggleAlwaysOnTop,
   handleFastInputWindowEvent,
@@ -773,8 +775,24 @@ function beginAppQuit() {
   return remoteShutdownPromise
 }
 
+const macWindowActivation = createMacWindowActivation({ showMainWindow, isQuitting: () => appQuitStarted })
+
 function getTrayConversationEntries() {
-  return trayConversationEntries(listWindows('window'), remoteSessionManager.mobileControlledWindowIds())
+  return trayConversationEntries(listWindows('window'), remoteSessionManager.mobileControlledWindowIds(), {
+    includeOpen: process.platform === 'darwin'
+  })
+}
+
+function showTrayConversation(windowRef) {
+  if (appQuitStarted) return
+  const current = listWindows('window').find(item => item.id === windowRef)
+  if (!current) return
+  if (process.platform === 'darwin') {
+    macWindowActivation.onConversationSelected()
+    showConversationWindow(windowRef)
+  } else if (isConversationHidden(current)) {
+    revealRemoteConversationWindow(windowRef)
+  }
 }
 
 function getTrayConversationIcons() {
@@ -805,7 +823,8 @@ function buildTrayMenu(entries) {
     {
       label: '显示主界面',
       click: () => {
-        showMainWindow()
+        if (process.platform === 'darwin') macWindowActivation.onSettingsSelected()
+        else showMainWindow()
       }
     },
     {
@@ -820,10 +839,7 @@ function buildTrayMenu(entries) {
         label: title,
         icon: mobile ? controllerIcons.mobile : controllerIcons.desktop,
         toolTip: mobile ? '由手机控制' : '由电脑控制',
-        click: () => {
-          const current = listWindows('window').find(item => item.id === windowRef)
-          if (isConversationHidden(current)) revealRemoteConversationWindow(windowRef)
-        }
+        click: () => showTrayConversation(windowRef)
       }))
     ] : []),
     { type: 'separator' },
@@ -957,6 +973,13 @@ app.whenReady().then(async () => {
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
+    if (process.platform !== 'darwin') return
+    window.on('restore', () => {
+      const ref = getWindowRefByWebContentsId(window.webContents?.id)
+      if (ref && listWindows('window').some(item => item.id === ref)) {
+        macWindowActivation.onConversationRestored()
+      }
+    })
   })
 
   dataApi.setWindowChannelNotifier((channel, payload) => {
@@ -1055,9 +1078,7 @@ app.whenReady().then(async () => {
     preheatScreenshotWindow()
   }, 800)
 
-  app.on('activate', () => {
-    showMainWindow()
-  })
+  if (process.platform === 'darwin') app.on('activate', macWindowActivation.onReopen)
 
   powerMonitor.on('shutdown', () => {
     beginAppQuit()

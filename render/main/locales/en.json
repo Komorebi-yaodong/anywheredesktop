@@ -974,8 +974,7 @@
     },    "networkProxy": {
       "title": "Network Proxy",
       "enabled": {
-        "label": "Enable app-only proxy",
-        "description": "When off, Anywhere Desktop uses the system proxy. When on, model requests, WebDAV, built-in web tools, and updates use the proxy below. This does not change system settings."
+        "label": "Enable app-only proxy"
       },
       "server": {
         "label": "Proxy server",

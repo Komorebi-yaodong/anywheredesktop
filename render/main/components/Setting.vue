@@ -2164,7 +2164,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.networkProxy.enabled.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.networkProxy.enabled.description') }}</span>
                       </div>
                       <el-switch v-model="currentConfig.networkProxy.enabled" @change="handleNetworkProxyEnabledChange" />
                     </div>

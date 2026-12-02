@@ -974,8 +974,7 @@
     },    "networkProxy": {
       "title": "网络代理",
       "enabled": {
-        "label": "启用独立代理",
-        "description": "关闭时跟随系统代理；开启时，Anywhere Desktop 的模型请求、WebDAV、内置联网工具和自动更新使用下方代理。不更改系统代理设置。"
+        "label": "启用独立代理"
       },
       "server": {
         "label": "代理地址",

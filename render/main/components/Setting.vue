@@ -1079,7 +1079,7 @@ async function exportConfig() {
 
 
     const saveResult = await window.api?.showSaveDialog?.({
-      title: t('setting.dataManagement.exportButton'),
+      title: t('setting.dataManagement.exportDialogTitle'),
       defaultPath: 'Anywhere_config.json',
       filters: [{ name: 'JSON', extensions: ['json'] }]
     });
@@ -1107,7 +1107,7 @@ async function exportConfig() {
 async function importConfig() {
   try {
     const openResult = await window.api?.showOpenDialog?.({
-      title: t('setting.dataManagement.importButton'),
+      title: t('setting.dataManagement.importDialogTitle'),
       properties: ['openFile'],
       filters: [{ name: 'JSON', extensions: ['json'] }]
     });
@@ -1957,7 +1957,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.language.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.language.selectPlaceholder') }}</span>
                       </div>
                       <el-select v-model="selectedLanguage" @change="handleLanguageChange" size="default" style="width: 120px;">
                         <el-option :label="t('setting.language.chinese')" value="zh"></el-option>
@@ -1967,7 +1966,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.darkMode.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.darkMode.description') }}</span>
                       </div>
                       <el-select v-model="currentConfig.themeMode" @change="handleThemeChange" size="default"
                         style="width: 120px;">
@@ -1979,7 +1977,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.isAlwaysOnTop_global.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.isAlwaysOnTop_global.description') }}</span>
                       </div>
                       <el-switch v-model="currentConfig.isAlwaysOnTop_global"
                         @change="(value) => handleGlobalToggleChange('isAlwaysOnTop', value)" />
@@ -1987,7 +1984,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.autoCloseOnBlur_global.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.autoCloseOnBlur_global.description') }}</span>
                       </div>
                       <el-switch v-model="currentConfig.autoCloseOnBlur_global"
                         @change="(value) => handleGlobalToggleChange('autoCloseOnBlur', value)" />
@@ -1995,7 +1991,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.autoSaveChat_global.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.autoSaveChat_global.description') }}</span>
                       </div>
                       <el-switch v-model="currentConfig.autoSaveChat_global"
                         @change="(value) => handleGlobalToggleChange('autoSaveChat', value)" />
@@ -2003,7 +1998,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.skipLineBreak.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.skipLineBreak.description') }}</span>
                       </div>
                       <el-switch v-model="currentConfig.skipLineBreak"
                         @change="(value) => saveSingleSetting('skipLineBreak', value)" />
@@ -2011,7 +2005,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.ctrlEnter.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.ctrlEnter.description') }}</span>
                       </div>
                       <el-switch v-model="currentConfig.CtrlEnterToSend"
                         @change="(value) => saveSingleSetting('CtrlEnterToSend', value)" />
@@ -2019,7 +2012,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item no-border">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.fixPosition.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.fixPosition.description') }}</span>
                       </div>
                       <el-switch v-model="currentConfig.fix_position"
                         @change="(value) => saveSingleSetting('fix_position', value)" />
@@ -2031,7 +2023,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item desktop-profile-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.desktop.profile.avatar.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.desktop.profile.avatar.description') }}</span>
                       </div>
                       <div class="desktop-profile-avatar-editor" @paste="handleProfileAvatarPaste" tabindex="0" style="outline: none;">
                         <el-upload
@@ -2074,7 +2065,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item desktop-profile-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.desktop.profile.nickname.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.desktop.profile.nickname.description') }}</span>
                       </div>
                       <el-input
                         v-model="currentConfig.desktop.profile.nickname"
@@ -2089,7 +2079,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.desktop.closeToTray.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.desktop.closeToTray.description') }}</span>
                       </div>
                       <el-switch v-model="currentConfig.desktop.closeToTray" @change="handleDesktopShortcutChange" />
                     </div>
@@ -2097,7 +2086,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.desktop.mainToggle.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.desktop.mainToggle.description') }}</span>
                       </div>
                       <el-button class="shortcut-record-btn" :class="{ 'is-recording': shortcutRecorder.active && shortcutRecorder.target === 'mainToggle' }" @click="startShortcutRecording('mainToggle')">
                         {{ shortcutRecorder.active && shortcutRecorder.target === 'mainToggle' ? t('setting.desktop.mainToggle.placeholder') : toDisplayShortcut(currentConfig.desktop.shortcuts.mainToggle) || t('setting.desktop.mainToggle.placeholder') }}
@@ -2107,7 +2095,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.desktop.quickSummon.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.desktop.quickSummon.description') }}</span>
                       </div>
                       <el-button class="shortcut-record-btn" :class="{ 'is-recording': shortcutRecorder.active && shortcutRecorder.target === 'quickSummon' }" @click="startShortcutRecording('quickSummon')">
                         {{ shortcutRecorder.active && shortcutRecorder.target === 'quickSummon' ? t('setting.desktop.quickSummon.placeholder') : toDisplayShortcut(currentConfig.desktop.shortcuts.quickSummon) || t('setting.desktop.quickSummon.placeholder') }}
@@ -2117,7 +2104,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.desktop.appendFollowUp.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.desktop.appendFollowUp.description') }}</span>
                       </div>
                       <el-button class="shortcut-record-btn" :class="{ 'is-recording': shortcutRecorder.active && shortcutRecorder.target === 'appendFollowUp' }" @click="startShortcutRecording('appendFollowUp')">
                         {{ shortcutRecorder.active && shortcutRecorder.target === 'appendFollowUp' ? t('setting.desktop.appendFollowUp.placeholder') : toDisplayShortcut(currentConfig.desktop.shortcuts.appendFollowUp) || t('setting.desktop.appendFollowUp.placeholder') }}
@@ -2128,7 +2114,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.desktop.toggleFocusedWindowAutoClose.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.desktop.toggleFocusedWindowAutoClose.description') }}</span>
                       </div>
                       <el-button class="shortcut-record-btn" :class="{ 'is-recording': shortcutRecorder.active && shortcutRecorder.target === 'toggleFocusedWindowAutoClose' }" @click="startShortcutRecording('toggleFocusedWindowAutoClose')">
                         {{ shortcutRecorder.active && shortcutRecorder.target === 'toggleFocusedWindowAutoClose' ? t('setting.desktop.toggleFocusedWindowAutoClose.placeholder') : toDisplayShortcut(currentConfig.desktop.shortcuts.toggleFocusedWindowAutoClose) || t('setting.desktop.toggleFocusedWindowAutoClose.placeholder') }}
@@ -2139,7 +2124,6 @@ async function pullSelectedCloudSkillsToLocal() {
                       <div class="desktop-shortcut-list-head">
                         <div>
                           <div class="setting-option-label">{{ t('setting.desktop.promptShortcuts.title') }}</div>
-                          <div class="setting-option-description">{{ t('setting.desktop.promptShortcuts.description') }}</div>
                         </div>
                         <el-button plain :icon="Plus" @click="addPromptShortcutBinding">{{ t('setting.desktop.promptShortcuts.addButton') }}</el-button>
                       </div>
@@ -2171,7 +2155,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item network-proxy-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.networkProxy.server.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.networkProxy.server.description') }}</span>
                       </div>
                       <el-input
                         v-model="currentConfig.networkProxy.server"
@@ -2186,7 +2169,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item no-border network-proxy-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.networkProxy.bypassRules.label') }}</span>
-                        <span class="setting-option-description">{{ t('setting.networkProxy.bypassRules.description') }}</span>
                       </div>
                       <el-input
                         v-model="currentConfig.networkProxy.bypassRules"
@@ -2217,7 +2199,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.dataManagement.exportLabel') }}</span>
-                        <span class="setting-option-description">{{ t('setting.dataManagement.exportDesc') }}</span>
                       </div>
                       <el-button @click="exportConfig" :icon="Download" size="default" plain>{{
                         t('setting.dataManagement.exportButton')
@@ -2226,7 +2207,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.dataManagement.importLabel') }}</span>
-                        <span class="setting-option-description">{{ t('setting.dataManagement.importDesc') }}</span>
                       </div>
                       <el-button @click="importConfig" :icon="Upload" size="default" plain>{{
                         t('setting.dataManagement.importButton')
@@ -2235,7 +2215,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.dataManagement.localSkillPath') }}</span>
-                        <span class="setting-option-description">{{ t('setting.dataManagement.localSkillPathPlaceholder') }}</span>
                       </div>
                       <el-input v-model="currentConfig.skillPath"
                         @change="(value) => saveSingleSetting('skillPath', value)"
@@ -2248,7 +2227,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item no-border">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.webdav.localChatPath') }}</span>
-                        <span class="setting-option-description">{{ t('setting.webdav.localChatPathPlaceholder') }}</span>
                       </div>
                       <el-input v-model="currentConfig.webdav.localChatPath"
                         @change="(value) => saveSingleSetting('webdav.localChatPath', value)"
@@ -2304,7 +2282,6 @@ async function pullSelectedCloudSkillsToLocal() {
                     <div class="setting-option-item">
                       <div class="setting-text-content">
                         <span class="setting-option-label">Skill WebDAV</span>
-                        <span class="setting-option-description">将本地 Skill 同步到 `WebDAV 配置路径/skill/`，或管理云端 Skill 备份</span>
                       </div>
                       <div class="webdav-actions" style="display: flex; gap: 12px;">
                         <el-button @click="openSkillWebdavSyncDialog" :icon="Upload" plain>同步到 WebDAV</el-button>
@@ -2744,12 +2721,6 @@ html.dark .icon-action-button {
   font-size: 14px;
   font-weight: 600;
   color: var(--panda-text-main);
-}
-
-.setting-option-description {
-  font-size: 12px;
-  color: var(--panda-text-sub);
-  line-height: 1.3;
 }
 
 
@@ -3534,12 +3505,6 @@ html.dark .settings-card:hover {
   letter-spacing: -0.012em;
 }
 
-.setting-option-description {
-  max-width: 620px;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
 .desktop-shortcut-list {
   margin: 14px 4px 2px;
   padding: 14px;
@@ -3638,7 +3603,7 @@ html.dark .shortcut-record-btn.is-recording {
   box-shadow: 0 10px 20px -14px rgba(0, 0, 0, 0.72);
 }
 
-/* The proxy card has longer descriptions; keep controls from consuming the text column. */
+/* Keep proxy fields at a consistent width on desktop. */
 .network-proxy-item .setting-text-content {
   flex: 1 1 auto;
   min-width: 0;

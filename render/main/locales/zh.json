@@ -853,8 +853,7 @@
       "english": "English",
       "chinese": "中文",
       "japanese": "日本語",
-      "russian": "Русский",
-      "selectPlaceholder": "选择语言"
+      "russian": "Русский"
     },
     "voice": {
       "title": "语音设置  (声音名称-自定义描述)",
@@ -871,43 +870,36 @@
     },
     "title": "通用设置",
     "isAlwaysOnTop_global": {
-      "label": "全局窗口置顶",
-      "description": "统一控制所有智能体的窗口是否置顶"
+      "label": "全局窗口置顶"
     },
     "autoCloseOnBlur_global": {
-      "label": "全局失焦关闭",
-      "description": "统一控制所有智能体的窗口是否在失焦后自动关闭"
+      "label": "全局失焦关闭"
     },
     "autoSaveChat_global": {
-      "label": "全局自动保存对话",
-      "description": "统一控制所有智能体是否自动保存对话到本地"
+      "label": "全局自动保存对话"
     },
     "skipLineBreak": {
-      "label": "发送时跳过换行符",
-      "description": "启用以在划词时跳过换行符"
+      "label": "发送时跳过换行符"
     },
     "ctrlEnter": {
-      "label": "Ctrl+Enter 发送",
-      "description": "启用以通过按 Ctrl+Enter 发送消息"
+      "label": "Ctrl+Enter 发送"
     },
     "darkMode": {
       "label": "主题",
-      "description": "浅色模式或深色模式",
       "dark": "深色",
       "light": "浅色",
       "system": "跟随系统"
     },
     "fixPosition": {
-      "label": "固定窗口位置",
-      "description": "启用以固定对话窗口出现的位置"
+      "label": "固定窗口位置"
     },
     "dataManagement": {
       "title": "数据管理",
       "exportLabel": "导出配置",
-      "exportDesc": "将当前所有设置导出为 JSON 文件， 注意配置文件包含敏感信息，切勿分享",
+      "exportDialogTitle": "导出配置（文件包含敏感信息，请勿分享）",
       "exportButton": "导出",
       "importLabel": "导入配置",
-      "importDesc": "从 JSON 文件导入设置，这将覆盖当前设置",
+      "importDialogTitle": "导入配置（将覆盖当前设置）",
       "importButton": "导入",
       "localSkillPath": "本地 SKILLS 配置路径",
       "localSkillPathPlaceholder": "请选择用于存放本地 Skills 的文件夹"
@@ -978,12 +970,10 @@
       },
       "server": {
         "label": "代理地址",
-        "description": "支持无认证 HTTP、HTTPS 或 SOCKS5 代理，必须包含端口。",
         "placeholder": "例如：http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
       },
       "bypassRules": {
         "label": "不使用代理的地址",
-        "description": "使用英文逗号分隔；默认 <local> 会绕过 localhost 和本地地址。",
         "placeholder": "<local>,*.lan,192.168.1.0/24"
       },
       "serverRequired": "请先填写代理地址。",
@@ -995,38 +985,31 @@
     "desktop": {
       "title": "桌面端设置",
       "closeToTray": {
-        "label": "主界面关闭时最小化到托盘",
-        "description": "启用后点击主界面右上角关闭按钮不会退出应用，而是隐藏到托盘。"
+        "label": "主界面关闭时最小化到托盘"
       },
       "mainToggle": {
         "label": "主界面快捷键",
-        "description": "按下后显示主界面。",
         "placeholder": "点击开始录制快捷键"
       },
       "quickSummon": {
         "label": "召唤快捷键",
-        "description": "按下后打开桌面端智能体召唤面板。",
         "placeholder": "点击开始录制快捷键"
       },
       "appendFollowUp": {
         "label": "自动追问快捷键",
-        "description": "按下后自动追问；仅一个窗口时直接追问，多个窗口时打开追问选择界面。",
         "placeholder": "点击开始录制快捷键"
       },
       "toggleFocusedWindowAutoClose": {
         "label": "独立窗口失焦自动关闭快捷键",
-        "description": "独立对话窗口获得焦点时，按下后切换当前窗口的失焦自动关闭开关。",
         "placeholder": "点击开始录制快捷键"
       },
       "profile": {
         "nickname": {
           "label": "用户名",
-          "description": "设置独立对话窗口中用户侧显示名称，最多 12 个字符。",
           "placeholder": "请输入用户名"
         },
         "avatar": {
           "label": "用户头像",
-          "description": "设置独立对话窗口中的用户头像，支持上传、拖拽、粘贴与裁剪。",
           "uploadText": "点击、拖拽\n或粘贴头像",
           "editTooltip": "编辑头像",
           "removeTooltip": "移除头像",
@@ -1039,7 +1022,6 @@
       },
       "promptShortcuts": {
         "title": "智能体快捷键",
-        "description": "可为指定智能体配置全局快捷键，触发后直接召唤。",
         "addButton": "添加快捷键",
         "empty": "暂未配置智能体快捷键。",
         "shortcutPlaceholder": "点击开始录制快捷键"

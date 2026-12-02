@@ -13566,9 +13566,12 @@ html.dark .app-container {
 
 .chat-main {
   flex-grow: 1;
-  padding: 8px 18px 0 12px;
+  --chat-edge-fade: 16px;
+  padding: 8px 18px var(--chat-edge-fade) 12px;
   margin: 0;
   overflow-y: auto;
+  /* Keep the last message and its controls above the feather when scrolled to the bottom. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--chat-edge-fade)), transparent);
   scroll-behavior: auto !important;
   background-color: transparent !important;
   scrollbar-gutter: stable;
@@ -14006,7 +14009,23 @@ html.dark .app-container :deep(.model-pill:hover) {
   background-color: rgba(255, 255, 255, 0.14);
 }
 
-.app-container :deep(.footer-actions .el-button.is-circle),
+.app-container :deep(.footer-actions .el-button.is-circle) {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none !important;
+  filter: none;
+}
+
+.app-container :deep(.footer-actions .el-button.is-circle:hover) {
+  background-color: var(--el-fill-color-light);
+  border-color: var(--el-border-color);
+}
+
+.app-container :deep(.footer-actions .el-button.is-circle:focus-visible) {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+
 .app-container :deep(.el-thinking .trigger),
 .app-container :deep(.tool-collapse .el-collapse-item__header),
 .app-container :deep(.tool-call-details .tool-detail-section pre) {
@@ -14016,7 +14035,6 @@ html.dark .app-container :deep(.model-pill:hover) {
   -webkit-backdrop-filter: blur(16px) saturate(145%) !important;
 }
 
-html.dark .app-container :deep(.footer-actions .el-button.is-circle),
 html.dark .app-container :deep(.el-thinking .trigger),
 html.dark .app-container :deep(.tool-collapse .el-collapse-item__header),
 html.dark .app-container :deep(.tool-call-details .tool-detail-section pre) {

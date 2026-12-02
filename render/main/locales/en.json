@@ -853,8 +853,7 @@
       "english": "English",
       "chinese": "中文",
       "japanese": "日本語",
-      "russian": "Русский",
-      "selectPlaceholder": "Select Language"
+      "russian": "Русский"
     },
     "voice": {
       "title": "Voice Settings  (Voice Name - Custom Description)",
@@ -871,43 +870,36 @@
     },
     "title": "General Settings",
     "isAlwaysOnTop_global": {
-      "label": "Global Always on Top",
-      "description": "Globally control whether all Agent windows are always on top"
+      "label": "Global Always on Top"
     },
     "autoCloseOnBlur_global": {
-      "label": "Global Auto-close on Blur",
-      "description": "Globally control whether all Agent windows close automatically on blur"
+      "label": "Global Auto-close on Blur"
     },
     "autoSaveChat_global": {
-      "label": "Global Auto-save Chat",
-      "description": "Globally control whether all Agents automatically save chats locally"
+      "label": "Global Auto-save Chat"
     },
     "skipLineBreak": {
-      "label": "Skip Line Breaks on Send",
-      "description": "Enable to skip line breaks when selecting text."
+      "label": "Skip Line Breaks on Send"
     },
     "ctrlEnter": {
-      "label": "Ctrl+Enter to Send",
-      "description": "Enable to send messages by pressing Ctrl+Enter."
+      "label": "Ctrl+Enter to Send"
     },
     "darkMode": {
       "label": "Theme",
-      "description": "Light mode or dark mode",
       "dark": "Dark",
       "light": "Light",
       "system": "Follow System"
     },
     "fixPosition": {
-      "label": "Fix Window Position",
-      "description": "Enable to fix the position where the dialog window appears."
+      "label": "Fix Window Position"
     },
     "dataManagement": {
       "title": "Data Management",
       "exportLabel": "Export Configuration",
-      "exportDesc": "Export all current settings to a JSON file. Note: The configuration file contains sensitive information, do not share it.",
+      "exportDialogTitle": "Export configuration (contains sensitive information; do not share)",
       "exportButton": "Export",
       "importLabel": "Import Configuration",
-      "importDesc": "Import settings from a JSON file. This will overwrite current settings.",
+      "importDialogTitle": "Import configuration (replaces current settings)",
       "importButton": "Import",
       "localSkillPath": "Local SKILLS Path",
       "localSkillPathPlaceholder": "Please select a local folder to store Skills"
@@ -978,12 +970,10 @@
       },
       "server": {
         "label": "Proxy server",
-        "description": "Supports unauthenticated HTTP, HTTPS, or SOCKS5 proxies. A port is required.",
         "placeholder": "Example: http://127.0.0.1:7890 or socks5://127.0.0.1:1080"
       },
       "bypassRules": {
         "label": "Bypass rules",
-        "description": "Separate rules with commas. <local> bypasses localhost and local addresses by default.",
         "placeholder": "<local>,*.lan,192.168.1.0/24"
       },
       "serverRequired": "Enter a proxy server first.",
@@ -995,38 +985,31 @@
     "desktop": {
       "title": "Desktop Settings",
       "closeToTray": {
-        "label": "Close main window to tray",
-        "description": "When enabled, clicking the main window close button hides the app to the tray instead of quitting."
+        "label": "Close main window to tray"
       },
       "mainToggle": {
         "label": "Main window shortcut",
-        "description": "Shows the main window when triggered.",
         "placeholder": "Click to record shortcut"
       },
       "quickSummon": {
         "label": "Summon shortcut",
-        "description": "Opens the desktop Agent summon panel.",
         "placeholder": "Click to record shortcut"
       },
       "appendFollowUp": {
         "label": "Follow-up shortcut",
-        "description": "Triggers automatic follow-up; if only one window is open it appends directly, otherwise it opens the target selection panel.",
         "placeholder": "Click to record shortcut"
       },
       "toggleFocusedWindowAutoClose": {
         "label": "Standalone window auto-close shortcut",
-        "description": "When a standalone chat window is focused, toggles auto-close-on-blur for that window.",
         "placeholder": "Click to record shortcut"
       },
       "profile": {
         "nickname": {
           "label": "User name",
-          "description": "Set the displayed name on the user side of the standalone chat window, up to 12 characters.",
           "placeholder": "Enter user name"
         },
         "avatar": {
           "label": "User avatar",
-          "description": "Set the user avatar shown in the standalone chat window. Supports upload, drag-and-drop, paste and crop.",
           "uploadText": "Click, drag\nor paste avatar",
           "editTooltip": "Edit avatar",
           "removeTooltip": "Remove avatar",
@@ -1039,7 +1022,6 @@
       },
       "promptShortcuts": {
         "title": "Agent shortcut list",
-        "description": "Bind a global shortcut to an Agent and launch it directly.",
         "addButton": "Add Shortcut",
         "empty": "No Agent shortcuts configured yet.",
         "shortcutPlaceholder": "Click to record shortcut"

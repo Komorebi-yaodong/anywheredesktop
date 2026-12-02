@@ -542,6 +542,7 @@ const api = {
     invokeOrThrow('projects:mergeFileCloud', input, toPlainPayload(assignment)),
   handleCodeClick,
   hideConversationToTray: () => electronAPI.ipcRenderer.invoke('window:hideConversation'),
+  isDevToolsFocused: () => electronAPI.ipcRenderer.invoke('window:isDevToolsFocused'),
   minimizeWindow: (windowRef = '') => electronAPI.ipcRenderer.invoke('window:minimize', { windowRef }),
   maximizeOrRestoreWindow: (windowRef = '') => electronAPI.ipcRenderer.invoke('window:maximizeOrRestore', { windowRef }),
   closeWindow: (windowRef = '') => {

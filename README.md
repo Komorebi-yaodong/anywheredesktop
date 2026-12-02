@@ -132,6 +132,8 @@ AI Anywhere Desktop 是一个深度定制化的桌面 AI 智能体工作站。�
    * 可将任意软件中的文本、图片或文件直接继续发送到已打开的目标窗口中。
    * 请求进行中继续发送的消息会进入缓冲区，等待当前 AI 回复或工具调用完成后自动续接。
 
+在 Desktop 窗口内按 `Ctrl+Shift+I` 可打开或关闭该窗口的开发者工具（DevTools）；macOS 也支持 `⌘+⌥+I`。
+
 ### MCP 与工具调用
 
 * 原生支持 **Model Context Protocol (MCP)**；

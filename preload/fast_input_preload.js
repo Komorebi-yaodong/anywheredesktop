@@ -56,6 +56,7 @@ const api = {
   readClipboardText: () => invokeOrThrow('system:clipboard:readText'),
   getConfig: () => invokeOrThrow('data:getConfig'),
   shellOpenExternal: (url) => invokeOrThrow('system:shell:openExternal', url),
+  isDevToolsFocused: () => invokeOrThrow('window:isDevToolsFocused'),
   getDroppedFilePath: (file) => {
     try {
       return webUtils.getPathForFile(file) || ''

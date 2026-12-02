@@ -5668,8 +5668,11 @@ const handleChangeModel = (chosenModel) => {
   chatInputRef.value?.focus({ cursor: 'end' });
 };
 let hidingConversationUi = false;
-const handleAutoCloseOnBlur = () => {
-  if (!conversationUiHidden.value && !hidingConversationUi) return closePage(false);
+const handleAutoCloseOnBlur = async () => {
+  const devToolsFocused = await window.api.isDevToolsFocused().catch(() => false);
+  if (!devToolsFocused && !document.hasFocus() && autoCloseOnBlur.value && !loading.value
+    && !currentTaskConfig.value && !pendingAppendBuffer.value.length && !scheduledTaskQueueSaving
+    && !conversationUiHidden.value && !hidingConversationUi) return closePage(false);
 };
 const syncAutoCloseOnBlurListener = () => {
   window.removeEventListener('blur', handleAutoCloseOnBlur);
@@ -13495,24 +13498,6 @@ html.dark .mcp-tools-panel {
 
 html.dark .mcp-tool-row {
   border-bottom-color: var(--el-border-color-lighter);
-}
-
-html.dark .mcp-tool-row .el-switch {
-  --el-switch-off-color: #181818;
-  --el-switch-border-color: #4C4D4F;
-}
-
-html.dark .mcp-tool-row .el-switch .el-switch__core .el-switch__action {
-  background-color: #E5EAF3;
-}
-
-html.dark .mcp-tool-row .el-switch.is-checked .el-switch__core {
-  background-color: #E5EAF3;
-  border-color: #E5EAF3;
-}
-
-html.dark .mcp-tool-row .el-switch.is-checked .el-switch__core .el-switch__action {
-  background-color: #141414;
 }
 
 html.dark .mcp-server-list .el-checkbox__input.is-checked .el-checkbox__inner,

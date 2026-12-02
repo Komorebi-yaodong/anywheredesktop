@@ -373,6 +373,11 @@ export function registerIpcHandlers({
 
   const getSenderWindow = (event) => BrowserWindow.fromWebContents(event.sender) || undefined
 
+  handleInvoke('window:isDevToolsFocused', (event) => {
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false
+    return Boolean(getWindowRefByWebContentsId(event.sender.id) && event.sender.isDevToolsFocused())
+  })
+
   handleInvoke('system:input:pasteText', async (_event, text = '') => {
     return systemApi.pasteTextToActiveInput(text)
   })

@@ -80,8 +80,12 @@ function clearBlurAutoCloseTimer() {
 function scheduleBlurAutoClose() {
   clearBlurAutoCloseTimer()
   if (!isFinishedState.value) return
-  blurAutoCloseTimer = setTimeout(() => {
-    closeFastInput()
+  blurAutoCloseTimer = setTimeout(async () => {
+    const timer = blurAutoCloseTimer
+    const devToolsFocused = await window.api.isDevToolsFocused().catch(() => false)
+    if (timer !== blurAutoCloseTimer) return
+    blurAutoCloseTimer = null
+    if (!devToolsFocused && !document.hasFocus() && isFinishedState.value) closeFastInput()
   }, 3000)
 }
 

@@ -1,0 +1,32 @@
+/* Document-level selectors also cover dialogs teleported outside the Vue root. */
+html.dark .el-switch {
+  --el-switch-on-color: #fafafa;
+  --el-switch-off-color: #09090b;
+  --anywhere-switch-thumb: #a1a1aa;
+}
+
+html.dark .el-switch.is-checked {
+  --anywhere-switch-thumb: #09090b;
+}
+
+html.dark .el-switch .el-switch__core {
+  border-color: var(--el-switch-off-color);
+  background-color: var(--el-switch-off-color);
+}
+
+html.dark .el-switch.is-checked .el-switch__core {
+  border-color: var(--el-switch-on-color);
+  background-color: var(--el-switch-on-color);
+}
+
+html.dark .el-switch .el-switch__core .el-switch__action {
+  background-color: var(--anywhere-switch-thumb);
+}
+
+html.dark .el-switch .el-switch__core .el-switch__inner .is-text {
+  color: #fafafa;
+}
+
+html.dark .el-switch.is-checked .el-switch__core .el-switch__inner .is-text {
+  color: #09090b;
+}

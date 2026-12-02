@@ -10,6 +10,7 @@ import { startFastInputSession, getFastInputRecommendedBounds, cancelFastInputSe
 import { WINDOW_EVENT_CHANNEL } from './eventBus.js'
 import { shellOpenExternal } from './core/system.js'
 import { guardConversationNavigation } from './core/conversationNavigation.js'
+import { installDevToolsShortcut } from './core/devToolsShortcut.js'
 import { isConversationHidden, visibleConversationPosition } from './core/conversationVisibility.js'
 
 const __filename = fileURLToPath(import.meta.url)
@@ -855,6 +856,7 @@ function createBrowserWindow(type, config, titleSuffix = '', windowRef = '', ini
     },
     ...config.options
   })
+  installDevToolsShortcut(win.webContents)
 
   const browserWindowId = win.id
   const webContentsId = win.webContents?.id ?? null
@@ -901,7 +903,7 @@ function createBrowserWindow(type, config, titleSuffix = '', windowRef = '', ini
             if (Date.now() < Number(win.__suppressBlurUntil || 0)) {
               return
             }
-            if (!win.isDestroyed() && !win.isFocused()) {
+            if (!win.isDestroyed() && !win.isFocused() && !win.webContents.isDevToolsFocused()) {
               win.hide()
             }
           } catch {

@@ -3626,10 +3626,6 @@ html.dark .settings-card:hover {
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
-:deep(.el-switch.is-checked .el-switch__core) {
-  background: linear-gradient(135deg, #18181b, #18181b);
-}
-
 @keyframes shortcut-recording-pulse {
   50% { box-shadow: 0 0 0 5px rgba(24, 24, 27, 0.08), 0 10px 20px -14px rgba(24, 24, 27, 0.08); }
 }
@@ -3637,15 +3633,10 @@ html.dark .settings-card:hover {
 
 /* Keep active controls legible in dark mode while preserving the monochrome palette. */
 html.dark .collapse-icon.is-expanded,
-html.dark .shortcut-record-btn.is-recording,
-html.dark :deep(.el-switch.is-checked .el-switch__core) {
+html.dark .shortcut-record-btn.is-recording {
   background: #f4f4f5 !important;
   color: #18181b !important;
   box-shadow: 0 10px 20px -14px rgba(0, 0, 0, 0.72);
-}
-
-html.dark :deep(.el-switch.is-checked .el-switch__action) {
-  background-color: #18181b;
 }
 
 /* The proxy card has longer descriptions; keep controls from consuming the text column. */

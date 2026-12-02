@@ -462,20 +462,14 @@
       cursor: not-allowed;
     }
 
-    .el-switch .el-switch__core .el-switch__inner .is-text {
+    html:not(.dark) .el-switch .el-switch__core .el-switch__inner .is-text {
       color: var(--text-primary) !important;
     }
-    .el-switch.is-checked .el-switch__core .el-switch__inner .is-text {
-      color: #FFFFFF !important; /* 无论深浅，选中时文字为白（背景为黑/黑背景为白） */
-    }
-    
-    /* 深色模式下 switch 选中时，背景是白色，文字应该是黑色 */
-    html.dark .el-switch.is-checked .el-switch__core .el-switch__inner .is-text {
-        color: #000000 !important;
+    html:not(.dark) .el-switch.is-checked .el-switch__core .el-switch__inner .is-text {
+      color: #FFFFFF !important;
     }
 
-    /* FIX: Force switch 'on' state to use theme colors */
-    .el-switch.is-checked .el-switch__core {
+    html:not(.dark) .el-switch.is-checked .el-switch__core {
       background-color: var(--el-switch-on-color) !important;
       border-color: var(--el-switch-on-color) !important;
     }
@@ -526,22 +520,6 @@
     html.dark .el-button--danger.is-link {
       color: #FCA5A5; /* 浅红 */
     }
-    html.dark .el-switch.is-checked .el-switch__core {
-      background-color: var(--bg-accent) !important;
-      border-color: var(--bg-accent) !important;
-    }
-    html.dark .el-switch.is-checked .el-switch__core .el-switch__action {
-      background-color: var(--bg-primary) !important;
-    }
-
-    html.dark .el-switch:not(.is-checked) .el-switch__core {
-      background-color: #09090B !important;
-      border-color: #09090B !important;
-    }
-    html.dark .el-switch:not(.is-checked) .el-switch__core .el-switch__action {
-      background-color: #A1A1AA !important;
-    }
-
     html.dark .el-checkbox__input.is-checked .el-checkbox__inner {
       background-color: var(--bg-accent) !important;
       border-color: var(--bg-accent) !important;

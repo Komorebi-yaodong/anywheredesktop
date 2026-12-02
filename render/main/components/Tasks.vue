@@ -695,7 +695,7 @@ async function openTaskChat(logFile, conversationId = '') {
                                     </el-tooltip>
 
                                     <el-tooltip :content="t(selectedTask.showWindow === false ? 'tasks.windowHidden' : 'tasks.windowShown')" placement="top">
-                                        <el-button text circle :type="selectedTask.showWindow !== false ? 'primary' : 'default'"
+                                        <el-button class="task-window-toggle" text circle :type="selectedTask.showWindow !== false ? 'primary' : 'default'"
                                             :aria-label="t('tasks.showWindowLabel')" :aria-pressed="selectedTask.showWindow !== false"
                                             :icon="selectedTask.showWindow === false ? EyeClosed : EyeOpen"
                                             @click="saveTaskSetting('showWindow', selectedTask.showWindow === false).catch(() => refreshTaskConfigSilently().catch(() => {}))" />
@@ -1336,6 +1336,17 @@ async function openTaskChat(logFile, conversationId = '') {
     align-items: center;
     gap: 10px;
     flex-shrink: 0;
+}
+
+html.dark .task-window-toggle.el-button.is-text {
+    --el-button-text-color: #d4d4d8;
+    --el-button-hover-text-color: #fafafa;
+    --el-button-active-text-color: #fafafa;
+}
+
+html.dark .task-window-toggle.el-button.is-text[aria-pressed="true"] {
+    --el-button-text-color: #fafafa;
+    background-color: rgba(255, 255, 255, 0.12);
 }
 
 .control-label {

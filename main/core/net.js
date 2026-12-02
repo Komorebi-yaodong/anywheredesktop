@@ -63,7 +63,7 @@ async function applyProxyToSession(targetSession, proxyConfig) {
 async function applyNormalizedNetworkProxyConfig(config) {
   const proxyConfig = config.enabled
     ? { mode: 'fixed_servers', proxyRules: config.server, proxyBypassRules: config.bypassRules }
-    : { mode: 'direct' }
+    : { mode: 'system' }
 
   if (typeof app?.setProxy === 'function') {
     await app.setProxy(proxyConfig)

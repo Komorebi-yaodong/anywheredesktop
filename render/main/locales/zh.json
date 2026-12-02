@@ -975,7 +975,7 @@
       "title": "网络代理",
       "enabled": {
         "label": "启用独立代理",
-        "description": "仅影响 Anywhere Desktop 的模型请求、WebDAV 和内置联网工具；不影响系统全局代理。"
+        "description": "关闭时跟随系统代理；开启时，Anywhere Desktop 的模型请求、WebDAV、内置联网工具和自动更新使用下方代理。不更改系统代理设置。"
       },
       "server": {
         "label": "代理地址",

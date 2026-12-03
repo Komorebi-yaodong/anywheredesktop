@@ -1431,8 +1431,8 @@ html.dark .compaction-restore-btn:hover {
   :deep(.el-bubble-content-wrapper .el-bubble-content) {
     border-radius: var(--bubble-radius);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.58) 0%, rgba(248, 246, 241, 0.42) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.4);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
+    border: 1px solid var(--chat-surface-edge-strong);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
     backdrop-filter: blur(8px) saturate(118%);
     -webkit-backdrop-filter: blur(8px) saturate(118%);
     padding: 12px 16px 11px 16px;
@@ -1448,8 +1448,8 @@ html.dark .compaction-restore-btn:hover {
   :deep(.el-bubble-content-wrapper .el-bubble-content) {
     border-radius: calc(var(--bubble-radius) + 2px);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.18) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.3);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    border: 1px solid var(--chat-surface-edge);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     backdrop-filter: blur(8px) saturate(118%);
     -webkit-backdrop-filter: blur(8px) saturate(118%);
     padding: 14px 16px 12px 16px;
@@ -1800,6 +1800,13 @@ html.dark .chat-message .ai-bubble {
     }
   }
 
+  html:not(.dark) .chat-message:not(.screenshot-export) & :deep(.elx-xmarkdown-container blockquote) {
+    // Keep quoted text readable against bright and dark areas of custom wallpaper.
+    color: var(--chat-document-ink);
+    background-color: rgba(255, 255, 255, 0.66) !important;
+    border-left-color: rgba(0, 0, 0, 0.34);
+  }
+
   :deep(blockquote p) {
     margin-bottom: 0.5em;
   }
@@ -1861,11 +1868,17 @@ html.dark .chat-message .ai-bubble {
       background-color: transparent !important;
     }
 
-    // XMarkdown usually uses div.pre-md inside pre; don't draw two borders.
-    :deep(.elx-xmarkdown-container .pre-md.shiki),
+    // XMarkdown may nest <pre>s. Draw on the outer clipping frame, not the inset Shiki panel.
+    :deep(.elx-xmarkdown-container pre:has(.pre-md.shiki):not(pre pre)),
     :deep(pre.shiki:not(:has(.pre-md.shiki))) {
       border: 1px solid var(--chat-code-border);
-      border-radius: 12px;
+      border-radius: 12px !important;
+    }
+
+    :deep(.elx-xmarkdown-container pre:has(.pre-md.shiki) pre),
+    :deep(.elx-xmarkdown-container .pre-md.shiki) {
+      border: 0;
+      border-radius: 0;
     }
 
     :deep(.markdown-elxLanguage-header-div) {

@@ -98,7 +98,7 @@ async function run() {
   const html = `<!doctype html><meta charset="utf-8"><style>${glassCss}
 ${glassConflict}
 ${inputCss}
-${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switch__core,.el-switch__action{transition:none !important}</style><div id="fixture"></div><script type="module">
+${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switch__core,.el-switch__action,.model-pill{transition:none !important}</style><div id="fixture"></div><script type="module">
     import { createApp, h, ref } from 'vue';
     import ElementPlus, { ElMain, ElDialog, ElCheckbox, ElSwitch, ElButton } from 'element-plus';
     import ChatMessage from '/render/window/components/ChatMessage.vue';
@@ -259,7 +259,8 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     `document.querySelector('.ai-bubble .footer-actions button').click();document.getElementById('composer').focus()`
   )
   assert.ok(await runJs(`window.clicks===1 && document.activeElement.id==='composer'`))
-  const sampleCode = '```html\n<!doctype html>\n<p class="fixture">Sample</p>\n```'
+  const sampleCode =
+    '> A readable synthetic quote.\n\n```html\n<!doctype html>\n<p class="fixture">Sample</p>\n```'
   await runJs(`window.fixtureMarkdown.value=${JSON.stringify(sampleCode)}`)
   const findCodeStyles = () =>
     runJs(`(() => {
@@ -268,9 +269,12 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     const header=wrapper?.querySelector('.markdown-elxLanguage-header-div');
     if(!body || !header) return null;
     const codeNodes=[...body.querySelectorAll('code, code span, .line-numbers, .line-numbers span')];
-    const frame=getComputedStyle(body);
-    return {outer:getComputedStyle(body.closest('pre')).backgroundColor, body:frame.backgroundColor, header:getComputedStyle(header).backgroundColor,
+    const outer=wrapper.querySelector('pre:has(.pre-md.shiki):not(pre pre)');
+    const frame=getComputedStyle(outer), panel=getComputedStyle(body);
+    return {outer:frame.backgroundColor, body:panel.backgroundColor, header:getComputedStyle(header).backgroundColor,
       border:[frame.borderTopStyle,frame.borderTopWidth,frame.borderTopColor],
+      radii:['TopLeft','TopRight','BottomLeft','BottomRight'].map(p=>frame['border'+p+'Radius']),
+      innerBorder:panel.borderTopWidth,
       codeNodes:codeNodes.length, paintedCode:codeNodes.map(el=>getComputedStyle(el).backgroundColor).filter(color=>color!=='rgba(0, 0, 0, 0)'),
       tokens: [...new Set([...body.querySelectorAll('span[style]')].map(el=>getComputedStyle(el).color))].length,
       controlCount:header.querySelectorAll('button').length,source:body.textContent};
@@ -288,6 +292,8 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
       '1px',
       dark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(0, 0, 0, 0.24)'
     ])
+    assert.deepEqual(view.radii, ['12px', '12px', '12px', '12px'])
+    assert.equal(view.innerBorder, '0px')
     assert.ok(view.codeNodes > 3, 'sample must contain actual highlighted code descendants')
     assert.deepEqual(
       [...new Set(view.paintedCode)],
@@ -298,10 +304,77 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     assert.ok(view.controlCount > 0, 'toolbar controls must remain available')
     assert.match(view.source, /<!doctype html>/i)
   }
-  assertCodeFrame(code, true)
-  await runJs(`window.dark.value=false; document.documentElement.classList.remove('dark')`)
-  await frame()
-  assertCodeFrame(await findCodeStyles(), false)
+  const frameSelector = '.ai-bubble pre:has(.pre-md.shiki):not(pre pre)'
+  const assertPaintedCorners = async (dark) => {
+    const box = await runJs(`(() => {
+      const outer=document.querySelector(${JSON.stringify(frameSelector)});
+      outer.scrollIntoView({block:'center'});
+      const {left,top,right,bottom}=outer.getBoundingClientRect();
+      return {left,top,right,bottom};
+    })()`)
+    await frame()
+    const inset = await win.webContents.capturePage()
+    const hidden = await win.webContents.insertCSS(
+      `${frameSelector} {border-color:transparent !important}`
+    )
+    await frame()
+    const baseline = await win.webContents.capturePage()
+    await win.webContents.removeInsertedCSS(hidden)
+    const { width, height } = inset.getSize()
+    const viewport = await runJs('({width:innerWidth,height:innerHeight})')
+    const painted = inset.toBitmap(),
+      unpainted = baseline.toBitmap()
+    for (const [x, y, dx, dy] of [
+      [box.left, box.top, 1, 1],
+      [box.right, box.top, -1, 1],
+      [box.left, box.bottom, 1, -1],
+      [box.right, box.bottom, -1, -1]
+    ]) {
+      for (const angle of [25, 45, 65]) {
+        const rad = (angle * Math.PI) / 180
+        const px = Math.round(((x + dx * (12 - 11.5 * Math.cos(rad))) * width) / viewport.width)
+        const py = Math.round(((y + dy * (12 - 11.5 * Math.sin(rad))) * height) / viewport.height)
+        assert.ok(px > 1 && px < width - 2 && py > 1 && py < height - 2)
+        let peak = 0
+        for (let oy = -1; oy <= 1; oy++)
+          for (let ox = -1; ox <= 1; ox++) {
+            const i = ((py + oy) * width + px + ox) * 4
+            const delta =
+              painted[i] -
+              unpainted[i] +
+              (painted[i + 1] - unpainted[i + 1]) +
+              (painted[i + 2] - unpainted[i + 2])
+            peak = Math.max(peak, dark ? delta : -delta)
+          }
+        assert.ok(peak >= 18, `arc at ${x},${y} angle ${angle} was not painted (${peak})`)
+      }
+    }
+  }
+  for (const dark of [true, false]) {
+    await runJs(
+      `window.dark.value=${dark}; document.documentElement.classList.toggle('dark',${dark})`
+    )
+    await frame()
+    assertCodeFrame(await findCodeStyles(), dark)
+    const surfaces = await runJs(
+      `['.user-bubble .el-bubble-content','.ai-bubble .el-bubble-content','.chat-input-area-vertical','.model-header .expandable-pill','.model-header .prompt-pill','.model-header .task-pill'].map(selector=>getComputedStyle(document.querySelector(selector)).borderTopColor)`
+    )
+    assert.deepEqual(
+      surfaces,
+      dark
+        ? ['0.1', '0.08', '0.08', '0.12', '0.12', '0.12'].map(
+            (alpha) => 'rgba(255, 255, 255, ' + alpha + ')'
+          )
+        : ['0.27', '0.2', '0.27', '0.2', '0.2', '0.2'].map(
+            (alpha) => 'rgba(0, 0, 0, ' + alpha + ')'
+          )
+    )
+    await assertPaintedCorners(dark)
+  }
+  const quote = await runJs(
+    `(() => {const el=document.querySelector('.ai-bubble blockquote');const s=getComputedStyle(el);return [getComputedStyle(el.querySelector('p')).color,s.backgroundColor,s.borderLeftColor]})()`
+  )
+  assert.deepEqual(quote, ['rgb(48, 48, 48)', 'rgba(255, 255, 255, 0.66)', 'rgba(0, 0, 0, 0.34)'])
   await runJs('window.liveInput.value=true')
   const wait = async (selector) => {
     for (let i = 0; i < 80; i++) {

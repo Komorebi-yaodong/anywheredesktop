@@ -17,6 +17,8 @@ html:root {
   --chat-document-ink: #303030;
   --chat-document-rule: rgba(0, 0, 0, 0.15);
   --chat-code-border: rgba(0, 0, 0, 0.24);
+  --chat-surface-edge: rgba(0, 0, 0, 0.2);
+  --chat-surface-edge-strong: rgba(0, 0, 0, 0.27);
   --chat-document-tint: rgba(0, 0, 0, 0.04);
   --chat-document-emphasis: rgba(0, 0, 0, 0.08);
   --chat-chart-system: #333;

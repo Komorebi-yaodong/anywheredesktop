@@ -98,7 +98,7 @@ async function run() {
   const html = `<!doctype html><meta charset="utf-8"><style>${glassCss}
 ${glassConflict}
 ${inputCss}
-${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switch__core,.el-switch__action,.model-pill,.win-btn,.func-btn,.linux-btn{transition:none !important}</style><div id="fixture"></div><script type="module">
+${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switch__core,.el-switch__action,.model-pill,.win-btn,.func-btn,.linux-btn,.el-collapse-item__header{transition:none !important}</style><div id="fixture"></div><script type="module">
     import { createApp, h, ref } from 'vue';
     import ElementPlus, { ElMain, ElDialog, ElCheckbox, ElSwitch, ElButton } from 'element-plus';
     import ChatMessage from '/render/window/components/ChatMessage.vue';
@@ -115,6 +115,7 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     window.fixtureMarkdown=ref('');
     window.liveInput=ref(false);
     window.loadingFixture=ref(false);
+    window.toolFixture=ref(false);
     window.wallpaper=ref('repeating-linear-gradient(90deg, #007ae5 0 7px, #ff542d 7px 14px)');
     window.modal=ref(false);
     window.api={getConfig:async()=>({config:{voiceList:['Fixture Voice']}})};
@@ -133,6 +134,7 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
               h('div',{style:{height:'520px'}}),
               h(ChatMessage,{message:item('user'),index:0,isDarkMode:window.dark.value}),
               h(ChatMessage,{message:item('assistant'),index:1,isDarkMode:window.dark.value,onCopyText:()=>window.clicks++}),
+              window.toolFixture.value ? h(ChatMessage,{message:{role:'assistant',status:'end',content:'Synthetic tool call',tool_calls:[{id:'fixture-tool',name:'synthetic tool',approvalStatus:'finished',args:JSON.stringify({rows:Array.from({length:32},(_,i)=>'Fixture row '+i)}),result:'Fixture result'}]},index:2,isDarkMode:window.dark.value}) : null,
               window.loadingFixture.value ? h(ChatMessage,{message:{role:'assistant',status:'thinking',content:''},index:2,isDarkMode:window.dark.value,isLastMessage:true,isLoading:true}) : null
             ]),
             h('div',{...scope,class:'chat-edge-feather chat-edge-feather--top','aria-hidden':'true'}),
@@ -426,6 +428,50 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     runJs(
       `(() => {const btn=[...document.querySelectorAll('.input-actions-bar button')].find(b=>b.getAttribute('aria-label')?.includes(${JSON.stringify(label)}) || b.getAttribute('data-fixture-tool')===${JSON.stringify(label)});if(!btn)throw Error(${JSON.stringify('Missing ' + label)});btn.click()})()`
     )
+  await runJs('window.toolFixture.value=true')
+  await wait('.tool-collapse .el-collapse-item__header')
+  const toolStyles = () =>
+    runJs(`(() => {
+    const header=document.querySelector('.tool-collapse .el-collapse-item__header');
+    const wrap=document.querySelector('.tool-collapse .el-collapse-item__wrap');
+    const head=getComputedStyle(header), panel=getComputedStyle(wrap);
+    return {top:head.borderTopColor,bottom:head.borderBottomColor,side:head.borderLeftColor,wrap:panel.borderLeftColor,wrapBottom:panel.borderBottomColor,active:header.classList.contains('is-active'),blur:head.backdropFilter,headerFill:head.backgroundColor,panelFill:panel.backgroundColor};
+  })()`)
+  for (const dark of [false, true]) {
+    await runJs(
+      `window.dark.value=${dark};document.documentElement.classList.toggle('dark',${dark})`
+    )
+    await frame()
+    const collapsed = await toolStyles()
+    assert.equal(collapsed.active, false)
+    assert.equal(collapsed.top, dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.27)')
+    assert.equal(collapsed.side, collapsed.top)
+    assert.equal(collapsed.bottom, collapsed.top)
+    await runJs(`document.querySelector('.tool-collapse .el-collapse-item__header').click()`)
+    await wait('.tool-collapse .el-collapse-item__header.is-active')
+    const expanded = await toolStyles()
+    assert.equal(expanded.top, collapsed.top)
+    assert.match(expanded.blur, /blur\(16px\)/)
+    assert.equal(expanded.headerFill, collapsed.headerFill, 'opening the card must not add a fill')
+    assert.equal(expanded.panelFill, 'rgba(0, 0, 0, 0)')
+    const thumb = await runJs(`(() => {
+      const pre=document.querySelector('.tool-detail-section pre');
+      const thumb=getComputedStyle(pre,'::-webkit-scrollbar-thumb');
+      return [thumb.borderLeftColor,thumb.backgroundColor,getComputedStyle(pre,'::-webkit-scrollbar-track').backgroundColor,pre.scrollHeight>pre.clientHeight];
+    })()`)
+    assert.equal(thumb[0], 'rgba(0, 0, 0, 0)')
+    assert.equal(thumb[1], dark ? 'rgba(235, 235, 235, 0.38)' : 'rgba(38, 38, 38, 0.35)')
+    assert.equal(thumb[2], 'rgba(0, 0, 0, 0)')
+    assert.equal(thumb[3], true)
+    assert.equal(expanded.bottom, 'rgba(0, 0, 0, 0)')
+    assert.equal(expanded.wrap, collapsed.top)
+    assert.equal(expanded.wrapBottom, collapsed.top)
+    await runJs(`document.querySelector('.tool-collapse .el-collapse-item__header').click()`)
+    await wait('.tool-collapse .el-collapse-item__header:not(.is-active)')
+    const closedAgain = await toolStyles()
+    assert.equal(closedAgain.bottom, collapsed.top)
+  }
+  await runJs('window.toolFixture.value=false')
   await wait('.chat-textarea-vertical textarea')
   const wallpapers = [
     'none',

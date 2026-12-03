@@ -1161,13 +1161,13 @@ const truncateFilename = (filename, maxLength = 30) => {
                   <div class="tool-call-details">
                     <div class="tool-detail-section">
                       <strong>参数:</strong>
-                      <pre><code>{{ formatToolArgs(toolCall.args) }}</code></pre>
+                      <pre class="custom-scrollbar"><code>{{ formatToolArgs(toolCall.args) }}</code></pre>
                     </div>
                     <div class="tool-detail-section"
                       v-if="toolCall.result && toolCall.result !== '等待批准...' && toolCall.result !== '执行中...'">
                       <strong>结果:</strong>
                       <div class="tool-result-wrapper">
-                        <pre><code>{{ formatToolResult(toolCall.result) }}</code></pre>
+                        <pre class="custom-scrollbar"><code>{{ formatToolResult(toolCall.result) }}</code></pre>
                       </div>
                     </div>
                   </div>
@@ -2552,6 +2552,7 @@ html.dark .ai-bubble :deep(.el-thinking .content pre) {
   border: none;
   background: transparent;
   --el-collapse-header-height: 38px;
+  --tool-outline: var(--chat-surface-edge-strong);
 
   :deep(.el-collapse-item) {
     border: none;
@@ -2559,7 +2560,7 @@ html.dark .ai-bubble :deep(.el-thinking .content pre) {
 
   :deep(.el-collapse-item__header) {
     background-color: var(--el-fill-color-light);
-    border: 1px solid var(--el-border-color-lighter);
+    border: 1px solid var(--tool-outline);
     border-radius: var(--bubble-radius);
     padding: 0 12px;
     font-size: 13px;
@@ -2591,7 +2592,7 @@ html.dark .ai-bubble :deep(.el-thinking .content pre) {
     background-color: transparent !important;
     border-bottom-left-radius: var(--bubble-radius) !important;
     border-bottom-right-radius: var(--bubble-radius) !important;
-    border-bottom-color: var(--el-border-color-lighter) !important;
+    border-bottom-color: var(--tool-outline) !important;
   }
 
   :deep(.el-collapse-item.is-active > .el-collapse-item__header),
@@ -2605,7 +2606,7 @@ html.dark .ai-bubble :deep(.el-thinking .content pre) {
   :deep(.el-collapse-item.is-active > .el-collapse-item__wrap) {
     display: block;
     background-color: color-mix(in srgb, var(--el-fill-color-lighter) 78%, transparent);
-    border: 1px solid var(--el-border-color-lighter);
+    border: 1px solid var(--tool-outline);
     border-top: none;
     border-bottom-left-radius: var(--bubble-radius);
     border-bottom-right-radius: var(--bubble-radius);
@@ -2764,28 +2765,6 @@ html.dark .stop-btn-wrapper {
     border-radius: var(--bubble-radius);
 }
 
-.tool-call-details .tool-detail-section pre::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.tool-call-details .tool-detail-section pre::-webkit-scrollbar-track {
-  background: transparent;
-  border-radius: 4px;
-}
-
-.tool-call-details .tool-detail-section pre::-webkit-scrollbar-thumb {
-  background: var(--el-text-color-disabled, #c0c4cc);
-  border-radius: 4px;
-  border: 2px solid var(--el-fill-color-light);
-  background-clip: content-box;
-}
-
-.tool-call-details .tool-detail-section pre::-webkit-scrollbar-thumb:hover {
-  background: var(--el-text-color-secondary, #909399);
-  background-clip: content-box;
-}
-
 .tool-result-wrapper {
   display: flex;
   align-items: flex-start;
@@ -2796,13 +2775,10 @@ html.dark .stop-btn-wrapper {
 }
 
 html.dark .tool-collapse {
+  --tool-outline: rgba(255, 255, 255, 0.08);
+
   :deep(.el-collapse-item__header) {
     background-color: var(--el-fill-color-darker);
-    border-color: var(--el-border-color-dark);
-  }
-
-  :deep(.el-collapse-item__wrap) {
-    border-color: var(--el-border-color-dark);
   }
 }
 
@@ -2821,15 +2797,6 @@ html.dark .tool-call-details {
   .tool-detail-section pre {
     background-color: var(--el-fill-color-darker);
   }
-}
-
-html.dark .tool-call-details .tool-detail-section pre::-webkit-scrollbar-thumb {
-  background: #6b6b6b;
-  border-color: var(--el-fill-color-darker);
-}
-
-html.dark .tool-call-details .tool-detail-section pre::-webkit-scrollbar-thumb:hover {
-  background: #999;
 }
 
 :deep(.markdown-wrapper) {

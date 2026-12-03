@@ -13920,25 +13920,28 @@ html.dark .app-container :deep(.recording-status-text) {
 .app-container :deep(.tool-collapse .el-collapse-item__header),
 .app-container :deep(.tool-call-details .tool-detail-section pre) {
   background-color: rgba(255, 255, 255, 0.42) !important;
-  border-color: rgba(255, 255, 255, 0.28) !important;
   backdrop-filter: blur(16px) saturate(145%) !important;
   -webkit-backdrop-filter: blur(16px) saturate(145%) !important;
+}
+
+html:not(.dark) .app-container :deep(.el-thinking .trigger),
+html:not(.dark) .app-container :deep(.tool-call-details .tool-detail-section pre) {
+  border-color: rgba(255, 255, 255, 0.28) !important;
 }
 
 html.dark .app-container :deep(.el-thinking .trigger),
 html.dark .app-container :deep(.tool-collapse .el-collapse-item__header),
 html.dark .app-container :deep(.tool-call-details .tool-detail-section pre) {
   background-color: rgba(0, 0, 0, 0.3) !important;
+}
+
+html.dark .app-container :deep(.el-thinking .trigger),
+html.dark .app-container :deep(.tool-call-details .tool-detail-section pre) {
   border-color: rgba(255, 255, 255, 0.08) !important;
 }
 
 .app-container :deep(.tool-collapse .el-collapse-item__wrap) {
   background-color: transparent !important;
-  border-color: rgba(255, 255, 255, 0.14);
-}
-
-html.dark .app-container :deep(.tool-collapse .el-collapse-item__wrap) {
-  border-color: rgba(255, 255, 255, 0.08);
 }
 
 @media (max-height: 760px) {

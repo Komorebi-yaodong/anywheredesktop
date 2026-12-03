@@ -51,6 +51,21 @@ async function run() {
     preprocessLang: block.lang
   })
   assert.deepEqual(styleErrors, [])
+  const inputFile = path.join(root, 'render/window/components/ChatInput.vue')
+  const input = parse(await fs.readFile(inputFile, 'utf8'), { filename: inputFile })
+  assert.deepEqual(input.errors, [])
+  const inputStyle = input.descriptor.styles.find((style) =>
+    style.content.includes('.input-footer {')
+  )
+  assert.ok(inputStyle)
+  const { code: inputCss, errors: inputStyleErrors } = await compileStyleAsync({
+    source: inputStyle.content,
+    filename: inputFile,
+    id: 'data-v-test-input',
+    scoped: inputStyle.scoped,
+    preprocessLang: inputStyle.lang
+  })
+  assert.deepEqual(inputStyleErrors, [])
   const { createServer } = await import('vite')
   const { default: vue } = await import('@vitejs/plugin-vue')
   const windowTemplate = compileTemplate({
@@ -64,7 +79,8 @@ async function run() {
     /<\/el-main>\s*<div class="chat-edge-feather" aria-hidden="true">/
   )
   const entry = '/__settings_chat_polish__'
-  const html = `<!doctype html><meta charset="utf-8"><style>${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script type="module">
+  const html = `<!doctype html><meta charset="utf-8"><style>${inputCss}
+${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script type="module">
     import { createApp, h, ref } from 'vue';
     import { ElMain } from 'element-plus';
     import ChatMessage from '/render/window/components/ChatMessage.vue';
@@ -86,7 +102,7 @@ async function run() {
             ]),
             h('div',{...scope,class:'chat-edge-feather','aria-hidden':'true'})
           ]),
-          h('footer',{class:'input-footer'},[h('div',{class:'chat-input-area-vertical'},[h('input',{id:'composer',placeholder:'Synthetic composer'})])])
+          h('footer',{class:'input-footer','data-v-test-input':''},[h('div',{class:'chat-input-area-vertical','data-v-test-input':''},[h('input',{id:'composer',placeholder:'Synthetic composer'})])])
         ])
       ])
     ]}}).mount('#fixture');
@@ -129,9 +145,10 @@ async function run() {
       const area=document.querySelector('.chat-main'), btn=document.querySelector('.ai-bubble .footer-actions button');
       area.scrollTop=area.scrollHeight;
       const s=getComputedStyle(btn), a=getComputedStyle(area), stage=getComputedStyle(area.parentElement), f=getComputedStyle(document.querySelector('.chat-edge-feather'));
+      const footer=document.querySelector('.input-footer'), composer=footer.querySelector('.chat-input-area-vertical');
       const br=btn.getBoundingClientRect();
       const bubbles=[...document.querySelectorAll('.chat-message .el-bubble-content')];
-      return {shadow:s.boxShadow,backdrop:s.backdropFilter,bg:s.backgroundColor,mask:a.maskImage,stageMask:stage.maskImage,feather:[f.maskImage,f.backdropFilter,f.pointerEvents],padding:parseFloat(a.paddingBottom),distance:area.getBoundingClientRect().bottom-br.bottom,hit:document.elementFromPoint(br.x+br.width/2,br.y+br.height/2)?.closest('button')===btn,bubbles:bubbles.map(el=>[getComputedStyle(el).backdropFilter,getComputedStyle(el).boxShadow]),composer:getComputedStyle(document.querySelector('.chat-input-area-vertical')).boxShadow};
+      return {shadow:s.boxShadow,backdrop:s.backdropFilter,bg:s.backgroundColor,mask:a.maskImage,stageMask:stage.maskImage,feather:[f.maskImage,f.backdropFilter,f.pointerEvents],padding:parseFloat(a.paddingBottom),distance:area.getBoundingClientRect().bottom-br.bottom,hit:document.elementFromPoint(br.x+br.width/2,br.y+br.height/2)?.closest('button')===btn,bubbles:bubbles.map(el=>[getComputedStyle(el).backdropFilter,getComputedStyle(el).boxShadow]),composer:getComputedStyle(composer).boxShadow,footerPaddingTop:getComputedStyle(footer).paddingTop,composerGap:composer.getBoundingClientRect().top-area.getBoundingClientRect().bottom};
     })()`)
     assert.equal(styles.shadow, 'none')
     assert.equal(styles.backdrop, 'none')
@@ -142,6 +159,11 @@ async function run() {
     assert.match(styles.feather[1], /blur/)
     assert.equal(styles.feather[2], 'none')
     assert.equal(styles.padding, 16)
+    assert.equal(styles.footerPaddingTop, '0px')
+    assert.ok(
+      Math.abs(styles.composerGap) < 1,
+      'the composer must sit against the feathered scroll edge'
+    )
     assert.ok(styles.distance >= 15)
     assert.equal(styles.hit, true)
     assert.equal(styles.bubbles.length, 2)

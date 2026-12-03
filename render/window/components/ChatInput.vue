@@ -2056,7 +2056,7 @@ html.dark .drag-overlay {
 }
 
 .input-footer {
-    padding: 10px 5% 25px 5%;
+    padding: 0 5% 25px;
     height: auto;
     width: 100%;
     flex-shrink: 0;

@@ -2623,8 +2623,7 @@ html.dark .el-divider--vertical {
     --composer-placeholder: var(--chat-ink-secondary);
     display: flex;
     flex-direction: column;
-    /* A bounded tinted scrim keeps text readable over arbitrary glass wallpaper. */
-    background: var(--chat-glass-composer);
+    background: rgba(255, 255, 255, 0.12);
     border-radius: 24px;
     padding: 12px 14px;
     border: 1px solid var(--chat-surface-edge-strong);

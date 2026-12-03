@@ -1430,9 +1430,9 @@ html.dark .compaction-restore-btn:hover {
 .chat-message .user-bubble {
   :deep(.el-bubble-content-wrapper .el-bubble-content) {
     border-radius: var(--bubble-radius);
-    background: var(--chat-glass-bubble);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.58) 0%, rgba(248, 246, 241, 0.42) 100%);
     border: 1px solid var(--chat-surface-edge-strong);
-    box-shadow: inset 0 1px 0 var(--chat-highlight);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
     backdrop-filter: blur(8px) saturate(118%);
     -webkit-backdrop-filter: blur(8px) saturate(118%);
     padding: 12px 16px 11px 16px;
@@ -1447,9 +1447,9 @@ html.dark .compaction-restore-btn:hover {
 .chat-message .ai-bubble {
   :deep(.el-bubble-content-wrapper .el-bubble-content) {
     border-radius: calc(var(--bubble-radius) + 2px);
-    background: var(--chat-glass-bubble);
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.18) 100%);
     border: 1px solid var(--chat-surface-edge);
-    box-shadow: inset 0 1px 0 var(--chat-highlight);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     backdrop-filter: blur(8px) saturate(118%);
     -webkit-backdrop-filter: blur(8px) saturate(118%);
     padding: 14px 16px 12px 16px;
@@ -1540,6 +1540,22 @@ html.dark .compaction-restore-btn:hover {
 
 html.dark .chat-message .chat-avatar-top {
   box-shadow: 0 12px 24px rgba(0, 0, 0, 0.28);
+}
+
+html.dark .chat-message .user-bubble {
+  :deep(.el-bubble-content-wrapper .el-bubble-content) {
+    background: linear-gradient(180deg, rgba(52, 56, 64, 0.6) 0%, rgba(31, 34, 40, 0.48) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+}
+
+html.dark .chat-message .ai-bubble {
+  :deep(.el-bubble-content-wrapper .el-bubble-content) {
+    background: linear-gradient(180deg, rgba(29, 31, 36, 0.5) 0%, rgba(17, 18, 22, 0.36) 100%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
 }
 
 .markdown-wrapper {
@@ -1767,10 +1783,21 @@ html.dark .chat-message .chat-avatar-top {
   :deep(blockquote) {
     margin: 1em 0;
     padding: 0.5em 1em;
-    border-left: 3px solid var(--chat-code-border);
-    background-color: var(--chat-glass-quote) !important;
-    color: var(--chat-ink);
+    border-left: 4px solid #b3b3b3;
+    background-color: rgba(0, 0, 0, 0.035) !important;
+    color: var(--el-text-color-secondary);
     border-radius: 0 8px 8px 0;
+
+    html.dark & {
+      border-left-color: #656565;
+      background-color: rgba(255, 255, 255, 0.05) !important;
+    }
+  }
+
+  html:not(.dark) .chat-message:not(.screenshot-export) & :deep(.elx-xmarkdown-container blockquote) {
+    // Keep quoted text readable against bright and dark areas of custom wallpaper.
+    color: var(--chat-document-ink);
+    border-left-color: rgba(0, 0, 0, 0.34);
   }
 
   :deep(blockquote p) {
@@ -2263,22 +2290,6 @@ html.dark .user-name {
   justify-content: flex-start;
   gap: 10px;
   flex-wrap: wrap;
-}
-
-.chat-message:not(.screenshot-export) .message-footer:not(.compaction-footer) {
-  width: fit-content;
-  max-width: 100%;
-  padding-inline: 3px 8px;
-  box-sizing: border-box;
-  border-radius: 8px;
-  gap: 2px 6px;
-  background-color: var(--chat-glass-label);
-  backdrop-filter: blur(10px);
-}
-
-.chat-message:not(.screenshot-export) .user-bubble .message-footer {
-  margin-inline-start: auto;
-  padding-inline: 3px;
 }
 
 .footer-actions .el-button.is-circle {

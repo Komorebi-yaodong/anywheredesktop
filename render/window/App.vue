@@ -13883,6 +13883,20 @@ body .app-container.has-bg {
   box-shadow: none !important;
 }
 
+.app-container :deep(.chat-input-area-vertical) {
+  background: rgba(255, 255, 255, 0.12) !important;
+  border: 1px solid var(--chat-surface-edge-strong) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(10px) saturate(120%) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(120%) !important;
+}
+
+html.dark .app-container :deep(.chat-input-area-vertical) {
+  background: rgba(19, 20, 24, 0.26) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
 .app-container :deep(.waveform-display-area) {
   background: rgba(255, 255, 255, 0.62) !important;
   border: 1px solid rgba(255, 255, 255, 0.32) !important;

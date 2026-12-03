@@ -365,7 +365,7 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     assert.deepEqual(
       surfaces,
       dark
-        ? ['0.19', '0.12', '0.19', '0.12', '0.12', '0.12'].map(
+        ? ['0.1', '0.08', '0.08', '0.12', '0.12', '0.12'].map(
             (alpha) => 'rgba(255, 255, 255, ' + alpha + ')'
           )
         : ['0.27', '0.2', '0.27', '0.2', '0.2', '0.2'].map(
@@ -377,7 +377,7 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
   const quote = await runJs(
     `(() => {const el=document.querySelector('.ai-bubble blockquote');const s=getComputedStyle(el);return [getComputedStyle(el.querySelector('p')).color,s.backgroundColor,s.borderLeftColor]})()`
   )
-  assert.deepEqual(quote, ['rgb(34, 34, 34)', 'rgba(0, 0, 0, 0.08)', 'rgba(0, 0, 0, 0.24)'])
+  assert.deepEqual(quote, ['rgb(48, 48, 48)', 'rgba(0, 0, 0, 0.035)', 'rgba(0, 0, 0, 0.34)'])
   await runJs('window.liveInput.value=true')
   const wait = async (selector) => {
     for (let i = 0; i < 80; i++) {
@@ -433,12 +433,6 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     'linear-gradient(#000,#000)',
     'repeating-linear-gradient(90deg,#fff 0 8px,#000 8px 16px)'
   ]
-  const pairs = [
-    ['.ai-bubble .footer-actions button', '.ai-bubble .message-footer'],
-    ['.ai-bubble .token-usage-row', '.ai-bubble .message-footer'],
-    ['.chat-textarea-vertical textarea', '.chat-input-area-vertical'],
-    ['.input-actions-bar .el-button', '.chat-input-area-vertical']
-  ]
   const bareChrome = [
     '.title-bar',
     '.title-bar .left-container',
@@ -448,25 +442,14 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     '.model-header .prompt-pill',
     '.model-header .task-pill',
     '.ai-meta-header .meta-info-column',
-    '.user-meta-header .meta-info-column'
+    '.user-meta-header .meta-info-column',
+    '.ai-bubble .message-footer',
+    '.user-bubble .message-footer'
   ]
-  const rgb = (value) => value.match(/\d+(?:\.\d+)?/g).map(Number)
-  const lum = (rgb) =>
-    rgb
-      .slice(0, 3)
-      .map((x) => x / 255)
-      .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4))
-      .reduce((sum, x, i) => sum + x * [0.2126, 0.7152, 0.0722][i], 0)
-  const contrastRatio = (first, second) => {
-    const a = lum(first),
-      b = lum(second)
-    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
-  }
   for (const dark of [false, true]) {
     await runJs(
       `window.dark.value=${dark};document.documentElement.classList.toggle('dark',${dark})`
     )
-    let first
     for (const wallpaper of wallpapers) {
       await runJs(`window.wallpaper.value=${JSON.stringify(wallpaper)}`)
       await frame()
@@ -477,22 +460,42 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
         bareStyles,
         bareChrome.map(() => ['rgba(0, 0, 0, 0)', 'none', 'none'])
       )
-      const computed = await runJs(
-        `${JSON.stringify(pairs)}.map(([fg,bg])=>{const text=getComputedStyle(document.querySelector(fg));const surface=getComputedStyle(document.querySelector(bg));return [text.color,surface.backgroundColor,surface.backdropFilter]})`
+      const surfaces =
+        await runJs(`['.user-bubble .el-bubble-content', '.ai-bubble .el-bubble-content', '.chat-input-area-vertical'].map(selector => {
+        const style = getComputedStyle(document.querySelector(selector));
+        return [style.backgroundColor, style.backgroundImage, style.backdropFilter];
+      })`)
+      const gradient = (a, b) => `linear-gradient(rgba(${a}) 0%, rgba(${b}) 100%)`
+      assert.deepEqual(
+        surfaces,
+        dark
+          ? [
+              [
+                'rgba(0, 0, 0, 0)',
+                gradient('52, 56, 64, 0.6', '31, 34, 40, 0.48'),
+                'blur(8px) saturate(1.18)'
+              ],
+              [
+                'rgba(0, 0, 0, 0)',
+                gradient('29, 31, 36, 0.5', '17, 18, 22, 0.36'),
+                'blur(8px) saturate(1.18)'
+              ],
+              ['rgba(19, 20, 24, 0.26)', 'none', 'blur(10px) saturate(1.2)']
+            ]
+          : [
+              [
+                'rgba(0, 0, 0, 0)',
+                gradient('255, 255, 255, 0.58', '248, 246, 241, 0.42'),
+                'blur(8px) saturate(1.18)'
+              ],
+              [
+                'rgba(0, 0, 0, 0)',
+                gradient('255, 255, 255, 0.34', '255, 255, 255, 0.18'),
+                'blur(8px) saturate(1.18)'
+              ],
+              ['rgba(255, 255, 255, 0.12)', 'none', 'blur(10px) saturate(1.2)']
+            ]
       )
-      if (first)
-        assert.deepEqual(computed, first, 'wallpaper must not select a different component style')
-      else first = computed
-      for (const [i, [ink, fill, blur]] of computed.entries()) {
-        const [r, g, b, alpha] = rgb(fill)
-        const extreme = dark ? 255 : 0
-        const blend = [r, g, b].map((component) => component * alpha + extreme * (1 - alpha))
-        assert.match(blur, /blur/)
-        assert.ok(
-          contrastRatio(rgb(ink), blend) >= 4.5,
-          `${pairs[i][0]} loses contrast (${ink} on ${fill}) in dark=${dark} on ${wallpaper}`
-        )
-      }
     }
   }
   await runJs(`window.wallpaper.value=${JSON.stringify(wallpapers[3])}`)

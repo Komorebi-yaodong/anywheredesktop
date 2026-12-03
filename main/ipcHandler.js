@@ -83,7 +83,7 @@ const liveSignalControllers = new Map()
 
 
 // Bind the codec to the originating top-level chat frame, not a window ID from tool arguments.
-function bindSubAgentImageCodec(event, context) {
+function bindSubAgentImageCodec(event, context, resolveWindowRef) {
   if (!context) return null
   const frame = event.senderFrame
   const sender = event.sender
@@ -91,7 +91,7 @@ function bindSubAgentImageCodec(event, context) {
   return {
     ...context,
     // Only Main can identify the top-level window that invoked the MCP tool.
-    agentCallerWindowId: frame && frame === sender.mainFrame ? getWindowRefByWebContentsId(sender.id) || '' : '',
+    agentCallerWindowId: frame && frame === sender.mainFrame ? resolveWindowRef(sender.id) || '' : '',
     optimizeSubAgentImage: async (result, signal) => {
       if (!frameUrl || sender.isDestroyed() || frame.detached || frame !== sender.mainFrame || frame.url !== frameUrl) {
         throw new Error('The originating chat frame is unavailable.')
@@ -1000,7 +1000,7 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
   })
 
   handleInvoke('mcp:invokeTool', async (event, toolName = '', toolArgs = {}, context = null) => {
-    return mcpApi.invokeMcpTool(toolName, toolArgs, null, bindSubAgentImageCodec(event, context))
+    return mcpApi.invokeMcpTool(toolName, toolArgs, null, bindSubAgentImageCodec(event, context, getWindowRefByWebContentsId))
   })
 
   
@@ -1018,7 +1018,7 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
       controller.abort()
     }
 
-    const nextContext = bindSubAgentImageCodec(event, context)
+    const nextContext = bindSubAgentImageCodec(event, context, getWindowRefByWebContentsId)
 
     if (nextContext && callbackToken) {
       nextContext.onUpdate = (payload) => {
@@ -1242,7 +1242,7 @@ handleInvoke('mcp:closeClient', async (event, meta = {}) => {
           )
         }
 
-        const subAgentResult = await mcpApi.invokeMcpTool('sub_agent', result.subAgentArgs, null, bindSubAgentImageCodec(event, globalContext))
+        const subAgentResult = await mcpApi.invokeMcpTool('sub_agent', result.subAgentArgs, null, bindSubAgentImageCodec(event, globalContext, getWindowRefByWebContentsId))
         return subAgentResult
       }
 
@@ -1288,7 +1288,7 @@ handleInvoke('mcp:closeClient', async (event, meta = {}) => {
           return JSON.stringify([{ type: 'text', text: 'Error: Sub-Agent skill requires execution context (API Key, etc).' }], null, 2)
         }
 
-        const nextContext = bindSubAgentImageCodec(event, context)
+        const nextContext = bindSubAgentImageCodec(event, context, getWindowRefByWebContentsId)
         if (callbackToken) {
           nextContext.onUpdate = (payload) => {
             try {

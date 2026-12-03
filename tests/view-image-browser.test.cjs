@@ -130,7 +130,7 @@ app
     if (desktop) {
       const ipc = fs.readFileSync(path.join(root, 'main', 'ipcHandler.js'), 'utf8')
       const bind = vm.runInNewContext(ipc.slice(ipc.indexOf('function bindSubAgentImageCodec('), ipc.indexOf('function getLiveSignalKey(')) + '\nbindSubAgentImageCodec')
-      optimize = bind({senderFrame: win.webContents.mainFrame, sender: win.webContents}, {}).optimizeSubAgentImage
+      optimize = bind({senderFrame: win.webContents.mainFrame, sender: win.webContents}, {}, () => 'synthetic-window').optimizeSubAgentImage
     } else {
       const preload = fs.readFileSync(path.join(path.dirname(backendPath), 'window_preload.js'), 'utf8')
       assert.match(preload, /optimizeSubAgentImage: window\.__AGENT_API__\?\.optimizeSubAgentImage/)

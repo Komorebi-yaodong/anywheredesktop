@@ -173,7 +173,7 @@ assert.match(
 )
 assert.match(
   ipc,
-  /\.\.\.context,\s*\/\/[^\n]*\n\s*agentCallerWindowId: frame && frame === sender\.mainFrame \? getWindowRefByWebContentsId\(sender\.id\)/
+  /\.\.\.context,\s*\/\/[^\n]*\n\s*agentCallerWindowId: frame && frame === sender\.mainFrame \? resolveWindowRef\(sender\.id\)/
 )
 console.log(
   'PASS summon/read receipt: saved local ID, short wait, scope/retarget, paging, timeout and abort'

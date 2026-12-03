@@ -18,6 +18,7 @@ import { createConversationDeleteRecovery } from './utils/conversationDeleteReco
 import { prepareViewImageBatch, prepareViewImagePayload, prepareDraftImageAttachment } from './utils/viewImageCompression.js';
 import { attachmentPathPart, isAttachmentPathPart, localAttachmentPath } from './utils/attachmentPathContext.js';
 import { useModelLogo } from './utils/useModelLogo.js';
+import { resolvePromptBackground } from '../../shared/promptBackground.js';
 
 import {replaceConversationEditableText} from './utils/conversationEditableText.js';
 import { createLinkedUserMessagePair } from './utils/linkedUserMessage.js';
@@ -3710,17 +3711,7 @@ const windowBackgroundImage = computed(() => {
   return backgroundLoadState.value === 'ready' ? backgroundResolvedSource.value : '';
 });
 
-const windowBackgroundOpacity = computed(() => {
-  if (!CODE.value || !currentConfig.value?.prompts) return 0.5;
-  const promptConfig = currentConfig.value.prompts[CODE.value];
-  return promptConfig?.backgroundOpacity ?? 0.5;
-});
-
-const windowBackgroundBlur = computed(() => {
-  if (!CODE.value || !currentConfig.value?.prompts) return 0;
-  const promptConfig = currentConfig.value.prompts[CODE.value];
-  return promptConfig?.backgroundBlur ?? 0;
-});
+const windowBackgroundStyle = computed(() => resolvePromptBackground(currentConfig.value?.prompts?.[CODE.value]));
 
 const clearCachedBackgroundBlobUrl = () => {
   if (cachedBackgroundBlobUrl.value && cachedBackgroundBlobUrl.value.startsWith('blob:')) {
@@ -12267,8 +12258,8 @@ const scrollToMessageByIndex = async (index) => {
     <div v-if="backgroundLoadState === 'ready' && windowBackgroundImage" class="window-bg-base"></div>
     <div class="window-bg-layer" :class="{ 'is-visible': backgroundLoadState === 'ready' && !!windowBackgroundImage }" :style="{
       backgroundImage: backgroundLoadState === 'ready' && windowBackgroundImage ? `url('${windowBackgroundImage}')` : 'none',
-      opacity: backgroundLoadState === 'ready' && windowBackgroundImage ? windowBackgroundOpacity : 0,
-      filter: `blur(${windowBackgroundBlur}px)`
+      opacity: backgroundLoadState === 'ready' && windowBackgroundImage ? windowBackgroundStyle.backgroundOpacity : 0,
+      filter: `blur(${windowBackgroundStyle.backgroundBlur}px)`
     }">
     </div>
     <el-container class="app-container" :class="{ 'has-bg': backgroundLoadState === 'ready' && !!windowBackgroundImage }">

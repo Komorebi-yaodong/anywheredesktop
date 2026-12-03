@@ -16,6 +16,7 @@ html:root {
   --chat-scroll-thumb-hover: rgba(38, 38, 38, 0.62);
   --chat-document-ink: #303030;
   --chat-document-rule: rgba(0, 0, 0, 0.15);
+  --chat-code-border: rgba(0, 0, 0, 0.24);
   --chat-document-tint: rgba(0, 0, 0, 0.04);
   --chat-document-emphasis: rgba(0, 0, 0, 0.08);
   --chat-chart-system: #333;
@@ -40,6 +41,7 @@ html:root.dark {
   --chat-scroll-thumb-hover: rgba(235, 235, 235, 0.65);
   --chat-document-ink: #ececec;
   --chat-document-rule: rgba(255, 255, 255, 0.16);
+  --chat-code-border: rgba(255, 255, 255, 0.22);
   --chat-document-tint: rgba(255, 255, 255, 0.04);
   --chat-document-emphasis: rgba(255, 255, 255, 0.09);
   --chat-chart-system: #eee;

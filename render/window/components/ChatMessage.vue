@@ -1852,17 +1852,20 @@ html.dark .chat-message .ai-bubble {
     }
   }
 
-  html:not(.dark) & :deep(pre.shiki) {
-    background-color: #f6f8fa !important;
-  }
-
-  html.dark .chat-message:not(.screenshot-export) & {
-    // Shiki also applies the block's dark background to its line and token spans.
-    :deep(pre.shiki),
-    :deep(.pre-md.shiki),
+  .chat-message:not(.screenshot-export) & {
+    // Clear both the theme surface and Shiki's per-line/token backgrounds.
+    :deep(.elx-xmarkdown-container pre:has(.pre-md.shiki)),
+    :deep(.shiki),
     :deep(.shiki :is(code, code span, .line-numbers, .line-numbers span)),
     :deep(.markdown-elxLanguage-header-div) {
       background-color: transparent !important;
+    }
+
+    // XMarkdown usually uses div.pre-md inside pre; don't draw two borders.
+    :deep(.elx-xmarkdown-container .pre-md.shiki),
+    :deep(pre.shiki:not(:has(.pre-md.shiki))) {
+      border: 1px solid var(--chat-code-border);
+      border-radius: 12px;
     }
 
     :deep(.markdown-elxLanguage-header-div) {
@@ -1992,10 +1995,6 @@ html.dark .chat-message .ai-bubble {
     :deep(td) {
       border-color: #373A40;
       min-width: 60px;
-    }
-
-    :deep(.pre-md) {
-      border: 0px solid #373A40;
     }
 
     :deep(.inline-code-tag) {

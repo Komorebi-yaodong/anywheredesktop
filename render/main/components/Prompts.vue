@@ -3,6 +3,7 @@ import { ref, reactive, computed, inject, watch, nextTick, onMounted } from 'vue
 import { Plus, Delete, Close, ChatLineRound, UploadFilled, Position, QuestionFilled, Switch, Refresh, Edit, Download } from '@element-plus/icons-vue';
 import { useI18n } from 'vue-i18n';
 import { ElMessage } from 'element-plus';
+import { resolvePromptBackground } from '../../../shared/promptBackground.js';
 
 const { t } = useI18n();
 
@@ -164,8 +165,7 @@ const editingPrompt = reactive({
   autoCloseOnBlur: true,
   matchRegex: "",
   backgroundImage: "",
-  backgroundOpacity: 0.6,
-  backgroundBlur: 0,
+  ...resolvePromptBackground(),
   autoSaveChat: false,
   autoSaveProjectId: '',
 });
@@ -565,8 +565,7 @@ function prepareAddPrompt() {
     autoCloseOnBlur: currentConfig.value.autoCloseOnBlur_global,
     matchRegex: "",
     backgroundImage: "",
-    backgroundOpacity: 0.6,
-    backgroundBlur: 0,
+    ...resolvePromptBackground(),
     autoSaveChat: currentConfig.value.autoSaveChat_global ?? false,
     autoSaveProjectId: '',
   });
@@ -614,8 +613,7 @@ async function prepareEditPrompt(promptKey, currentTagName = null) {
     isAlwaysOnTop: p.isAlwaysOnTop ?? true, autoCloseOnBlur: p.autoCloseOnBlur ?? true,
     matchRegex: p.matchRegex || "",
     backgroundImage: p.backgroundImage || "",
-    backgroundOpacity: p.backgroundOpacity ?? 0.6,
-    backgroundBlur: p.backgroundBlur ?? 0,
+    ...resolvePromptBackground(p.backgroundImage ? p : undefined),
     autoSaveChat: p.autoSaveChat ?? false,
     autoSaveProjectId: p.autoSaveProjectId ?? '',
   });

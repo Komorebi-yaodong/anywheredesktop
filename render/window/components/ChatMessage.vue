@@ -1825,6 +1825,19 @@ html.dark .chat-message .ai-bubble {
     background-color: #f6f8fa !important;
   }
 
+  html.dark .chat-message:not(.screenshot-export) & {
+    // XMarkdown paints the highlighted surface and the toolbar separately.
+    :deep(pre.shiki),
+    :deep(.pre-md.shiki),
+    :deep(.markdown-elxLanguage-header-div) {
+      background-color: transparent !important;
+    }
+
+    :deep(.markdown-elxLanguage-header-div) {
+      box-shadow: none;
+    }
+  }
+
   :deep(.code-block-wrapper) {
     position: relative;
     margin: 0.75em 0;

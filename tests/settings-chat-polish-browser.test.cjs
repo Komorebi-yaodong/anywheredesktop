@@ -88,7 +88,8 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
     import 'element-plus/theme-chalk/dark/css-vars.css';
     window.clicks=0;
     window.dark=ref(false);
-    const item=(role)=>({role,status:'end',content:'Synthetic bubble with enough width for sampling. '.repeat(3)});
+    window.fixtureMarkdown=ref('');
+    const item=(role)=>({role,status:'end',content: (role==='assistant' && window.fixtureMarkdown.value) || 'Synthetic bubble with enough width for sampling. '.repeat(3)});
     const scope={'data-v-polish':''};
     createApp({render(){return [
       h('div',{...scope,class:'window-bg-layer',style:{opacity:1,backgroundImage:'repeating-linear-gradient(90deg, #007ae5 0 7px, #ff542d 7px 14px)'}}),
@@ -198,8 +199,33 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
     `document.querySelector('.ai-bubble .footer-actions button').click();document.getElementById('composer').focus()`
   )
   assert.ok(await runJs(`window.clicks===1 && document.activeElement.id==='composer'`))
+  const sampleCode = '```html\n<!doctype html>\n<p class="fixture">Sample</p>\n```'
+  await runJs(`window.fixtureMarkdown.value=${JSON.stringify(sampleCode)}`)
+  const findCodeStyles = () =>
+    runJs(`(() => {
+    const wrapper=document.querySelector('.ai-bubble .markdown-wrapper');
+    const body=wrapper?.querySelector('.pre-md.shiki');
+    const header=wrapper?.querySelector('.markdown-elxLanguage-header-div');
+    if(!body || !header) return null;
+    return {body:getComputedStyle(body).backgroundColor,header:getComputedStyle(header).backgroundColor,
+      tokens: [...new Set([...body.querySelectorAll('span[style]')].map(el=>getComputedStyle(el).color))].length,
+      controlCount:header.querySelectorAll('button').length,source:body.textContent};
+  })()`)
+  let code
+  for (let i = 0; i < 100 && !(code = await findCodeStyles()); i++)
+    await new Promise((resolve) => setTimeout(resolve, 75))
+  assert.ok(code, 'the actual XMarkdown toolbar and highlighted code must render')
+  assert.equal(code.body, 'rgba(0, 0, 0, 0)')
+  assert.equal(code.header, 'rgba(0, 0, 0, 0)')
+  assert.ok(code.tokens > 1, 'syntax color tokens must remain distinct')
+  assert.ok(code.controlCount > 0, 'toolbar controls must remain available')
+  assert.match(code.source, /<!doctype html>/i)
+  await runJs(`window.dark.value=false; document.documentElement.classList.remove('dark')`)
+  await frame()
+  const light = await findCodeStyles()
+  assert.notEqual(light.body, 'rgba(0, 0, 0, 0)', 'light mode is unchanged')
   console.log(
-    'PASS settings template/locales and real Electron styles: real frosted bubbles, shadow-free controls, feather edge and input focus'
+    'PASS settings template/locales and real Electron styles: real frosted bubbles, shadow-free controls, feather edge, input focus and transparent dark code'
   )
 }
 app

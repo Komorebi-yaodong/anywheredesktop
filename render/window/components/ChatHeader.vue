@@ -171,9 +171,8 @@ const logoColor = computed(() => {
   gap: 6px;
   padding: 4px 8px;
   color: var(--chat-ink);
-  background-color: var(--chat-glass-label);
+  background-color: transparent;
   border: 1px solid var(--chat-surface-edge);
-  backdrop-filter: blur(14px);
   border-radius: 12px;
   cursor: pointer;
   transition: all 0.3s cubic-bezier(0.25, 0.8, 0.5, 1);
@@ -184,7 +183,7 @@ const logoColor = computed(() => {
 }
 
 .model-pill:hover {
-  background-color: var(--chat-glass-composer);/* Hover 显示背景 */
+  background-color: var(--chat-action-hover);
 }
 
 .model-pill:active {
@@ -217,7 +216,6 @@ const logoColor = computed(() => {
 .expandable-pill:hover,
 .expandable-pill.is-loading {
   padding-right: 12px; 
-  background-color: var(--chat-glass-composer);/* 加载时保持背景色 */
 }
 
 /* 旋转动画 */
@@ -259,10 +257,6 @@ const logoColor = computed(() => {
 .prompt-pill {
   flex: 1; 
   min-width: 0; 
-}
-
-.prompt-pill:hover {
-  background-color: var(--chat-glass-composer);
 }
 
 .prompt-icon {
@@ -307,7 +301,6 @@ const logoColor = computed(() => {
 }
 
 .icon-pill:hover {
-  background-color: var(--chat-glass-composer);
   color: var(--el-text-color-primary);
 }
 

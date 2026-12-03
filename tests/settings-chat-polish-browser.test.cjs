@@ -436,13 +436,19 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
   const pairs = [
     ['.ai-bubble .footer-actions button', '.ai-bubble .message-footer'],
     ['.ai-bubble .token-usage-row', '.ai-bubble .message-footer'],
-    ['.ai-meta-header .ai-name', '.ai-meta-header .meta-info-column'],
-    ['.ai-meta-header .timestamp-row', '.ai-meta-header .meta-info-column'],
-    ['.title-bar .conversation-title', '.title-bar .left-container'],
-    ['.title-bar .win-btn', '.title-bar .right-container'],
-    ['.model-header .prompt-text', '.model-header .prompt-pill'],
     ['.chat-textarea-vertical textarea', '.chat-input-area-vertical'],
     ['.input-actions-bar .el-button', '.chat-input-area-vertical']
+  ]
+  const bareChrome = [
+    '.title-bar',
+    '.title-bar .left-container',
+    '.title-bar .right-container',
+    '.model-header',
+    '.model-header .expandable-pill',
+    '.model-header .prompt-pill',
+    '.model-header .task-pill',
+    '.ai-meta-header .meta-info-column',
+    '.user-meta-header .meta-info-column'
   ]
   const rgb = (value) => value.match(/\d+(?:\.\d+)?/g).map(Number)
   const lum = (rgb) =>
@@ -464,6 +470,13 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     for (const wallpaper of wallpapers) {
       await runJs(`window.wallpaper.value=${JSON.stringify(wallpaper)}`)
       await frame()
+      const bareStyles = await runJs(
+        `${JSON.stringify(bareChrome)}.map(selector=>{const style=getComputedStyle(document.querySelector(selector));return [style.backgroundColor,style.backgroundImage,style.backdropFilter]})`
+      )
+      assert.deepEqual(
+        bareStyles,
+        bareChrome.map(() => ['rgba(0, 0, 0, 0)', 'none', 'none'])
+      )
       const computed = await runJs(
         `${JSON.stringify(pairs)}.map(([fg,bg])=>{const text=getComputedStyle(document.querySelector(fg));const surface=getComputedStyle(document.querySelector(bg));return [text.color,surface.backgroundColor,surface.backdropFilter]})`
       )

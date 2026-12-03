@@ -1384,13 +1384,6 @@ html.dark .compaction-restore-btn:hover {
   gap: 0;
 }
 
-.chat-message:not(.screenshot-export) .meta-info-column {
-  padding: 3px 7px;
-  border-radius: 8px;
-  background-color: var(--chat-glass-label);
-  backdrop-filter: blur(10px);
-}
-
 .meta-name-row {
   display: flex;
   align-items: center;

@@ -248,18 +248,6 @@ html.dark .title-bar-dropdown .el-dropdown-menu__item:hover {
   margin-left: auto; /* 将右侧容器推到最右边，中间留出拖拽空隙 */
 }
 
-/* Only the controls need a tint; the area between them remains draggable. */
-.left-container,
-.right-container {
-  border-radius: 8px;
-  background-color: var(--chat-glass-label);
-  backdrop-filter: blur(10px);
-}
-
-.right-container {
-  height: auto;
-}
-
 /* App Info & Conversation Title */
 .app-info-inner, .conversation-inner {
   display: flex;

@@ -16,8 +16,8 @@ import { fetchWebResource } from './webFetch.js'
 import * as MarkitdownModule from 'markitdown-js'
 import { encode as encodeTokens, decode as decodeTokens } from 'gpt-tokenizer'
 import { normalizeSummonTarget } from './conversationReferences.js'
-import { canReadSummonReceipt, rememberSummonCaller, waitForSummonConversationId } from './summonConversationReceipt.js'
-import { openSavedConversationWindow, openWindow, getWindowByRef, getSavedSummonConversationId, listWindows } from '../windowManager.js'
+import { agentConversationFields, canReadSummonReceipt, rememberSummonCaller, waitForSummonValue } from './summonConversationReceipt.js'
+import { openSavedConversationWindow, openWindow, getWindowByRef, getAgentChatMetadata, getSavedSummonConversationId, listWindows } from '../windowManager.js'
 import { dispatchWindowEvent } from '../eventBus.js'
 import { MEMORY_TOOLS, createMemoryHandlers, memorySummaryDescription } from './memory.js'
 
@@ -1322,7 +1322,7 @@ IMPORTANT:
         },
         {
             name: "summon_agent",
-            description: "Open an existing saved LOCAL conversation by conversation_id, or summon a NEW blank agent with agent_name + text. Choose exactly one mode.\n\nExisting conversation: pass ONLY conversation_id explicitly disclosed by the user (or already known from the current conversation). Do not guess IDs or enumerate other saved conversations. Reuses its open window without changing visibility or focus (including windows hidden in the tray), or loads it if not already open. Does not send a message, change settings, or clear history/drafts. Returns window_id and the saved conversation_id after initialization; then use read_agent_chats / continue_agent_chats with window_id. No text, agent_name, file_paths, enable_tools or model_route in this mode. A missing target is an error, never a new blank conversation.\n\nNew agent: requires agent_name and text; sends the initial task in a new blank window. Returns window_id and, after a short wait, conversation_id if saved locally. Use read_agent_chats on this window to obtain the ID after a later save. Close only temporary NEW agent windows when finished; do not automatically close a user's existing conversation.",
+            description: "Open an existing saved LOCAL conversation by conversation_id, or summon a NEW blank agent with agent_name + text. Choose exactly one mode.\n\nExisting conversation: pass ONLY conversation_id explicitly disclosed by the user (or already known from the current conversation). Do not guess IDs or enumerate other saved conversations. Reuses its open window without changing visibility or focus (including windows hidden in the tray), or loads it if not already open. Does not send a message, change settings, or clear history/drafts. Returns window_id, the saved local conversation_id and conversation_name if named; then use read_agent_chats / continue_agent_chats with window_id. No text, agent_name, file_paths, enable_tools or model_route in this mode. A missing target is an error, never a new blank conversation.\n\nNew agent: requires agent_name and text; sends the initial task in a new blank window. Returns window_id and conversation_name if available, plus conversation_id if saved locally after a short wait. Use read_agent_chats on this window to obtain the ID after a later save. Close only temporary NEW agent windows when finished; do not automatically close a user's existing conversation.",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -1338,7 +1338,7 @@ IMPORTANT:
         },
         {
             name: "list_agent_chats",
-            description: "【Collaboration Info】List all CURRENTLY ACTIVE standalone agent windows and their 'window_id's（including your own）. \n\nBEST PRACTICE: Always check this list to see if an agent is already open. If so, REUSE it via 'continue_agent_chats' instead of summoning a new one. It also marks which window_id belongs to YOU.",
+            description: "【Collaboration Info】List currently open standalone agent windows, including your own and windows hidden in the tray. Each row includes a window ID, the conversation name if available, and the conversation_id only for a saved conversation in the configured local store. Does not enumerate closed histories or cloud-only IDs. \n\nBEST PRACTICE: Always check this list to see if an agent is already open. If so, REUSE it via 'continue_agent_chats' instead of summoning a new one. It also marks which window_id belongs to YOU.",
             inputSchema: { type: "object", properties: {} }
         },
         {
@@ -3537,7 +3537,13 @@ ${agentStr}`;
                 const {config} = await getConfig();
                 if (!config?.webdav?.localChatPath) return 'Error: conversation_local_storage_required';
                 const windowId = await openSavedConversationWindow({dirPath: config.webdav.localChatPath, conversationId: target.conversationId, signal});
-                return `Existing conversation opened. Window ID: ${windowId}. No message was sent. Use read_agent_chats or continue_agent_chats with this window_id.\nconversation_id: ${target.conversationId}`;
+                const {conversationName} = getAgentChatMetadata(windowId);
+                return [
+                    'Existing conversation opened.',
+                    ...agentConversationFields({conversationId: target.conversationId, conversationName}),
+                    `Window ID: ${windowId}`,
+                    'Use read_agent_chats or continue_agent_chats with this window_id.'
+                ].join('\n');
             } catch (error) { return `Error opening conversation: ${error.message}`; }
         }
         const { agent_name, text, file_paths, enable_tools, model_route } = args || {};
@@ -3583,23 +3589,33 @@ ${agentStr}`;
         rememberSummonCaller(win, context);
         const localDirectory = windowConfig.webdav?.localChatPath;
         const hasLocalStorage = typeof localDirectory === 'string' && Boolean(localDirectory.trim());
-        const conversationId = win && hasLocalStorage ? await waitForSummonConversationId({
-            readId: () => getSavedSummonConversationId(senderId, win),
+        const ready = win ? await waitForSummonValue({
+            readValue: () => hasLocalStorage
+                ? getSavedSummonConversationId(senderId, win)
+                : getAgentChatMetadata(senderId).conversationName,
             isAlive: () => !win.isDestroyed(),
             signal
         }) : '';
-        const receipt = conversationId
-            ? `\nconversation_id: ${conversationId}`
-            : hasLocalStorage
-                ? '\nLocal save not confirmed yet. read_agent_chats can return conversation_id once saved.'
-                : '\nNo local conversation directory configured; no conversation_id yet.';
-        return `Agent summoned successfully. Window ID: ${senderId}${receipt}`;
+        const conversationId = hasLocalStorage ? ready : '';
+        const {conversationName} = getAgentChatMetadata(senderId);
+        return [
+            'Agent summoned successfully.',
+            ...agentConversationFields({conversationId, conversationName}),
+            `Window ID: ${senderId}`,
+            'Use read_agent_chats or continue_agent_chats with this window_id.',
+            ...(conversationId ? [] : [hasLocalStorage
+                ? 'Local save not confirmed yet. read_agent_chats can return conversation_id once saved.'
+                : 'No local conversation directory configured; no conversation_id yet.'])
+        ].join('\n');
     },
 
     list_agent_chats: async (args, context, signal) => {
         let result = "Active Agent Windows:\n";
         const callerId = context?.senderId || args?._callerId || null;
 
+        // If configuration cannot be read, still list active windows and names.
+        let localDir;
+        try { localDir = (await getConfig())?.config?.webdav?.localChatPath; } catch { /* omit IDs */ }
         const windows = listWindows('window');
         for (const item of windows) {
             const win = getWindowByRef(item.id);
@@ -3612,6 +3628,9 @@ ${agentStr}`;
             }
             const isMe = callerId && callerId === item.id ? "  <-- [This is YOU]" : "";
             result += `- Window ID: ${item.id} | Agent: ${title}${isMe}\n`;
+            for (const field of agentConversationFields(getAgentChatMetadata(item.id, localDir))) {
+                result += `  ${field}\n`;
+            }
         }
 
         if (result === "Active Agent Windows:\n") result = "No active agent windows.";

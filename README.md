@@ -48,6 +48,7 @@ AI Anywhere Desktop 是一个深度定制化的桌面 AI 智能体工作站。�
 * 对话底部的“会话”打开“当前会话”面板；已保存到本地的会话可点击“当前会话”标题旁的复制图标，复制 `[会话名称-ID](真实会话ID)`。历史列表中聊天按钮右侧的信息按钮也可复制同一引用；未本地保存或仅云端的会话不显示。
 * 在输入框任意一行的起始位置输入 `>`，可按项目名/会话名筛选已保存的本地会话，用方向键选择、Tab 插入引用。候选仅供用户选择，不会自动向 AI 披露其他会话 ID。
 * `summon_agent({conversation_id: "用户披露的ID"})` 只打开或复用已有会话，返回 `window_id` 和 `conversation_id`。复用不会改变可见性或焦点（隐藏到托盘的窗口仍保持隐藏）；不会发送初始提示词或覆盖历史、草稿、模型和工具设置。随后用 `read_agent_chats` 读取、`continue_agent_chats` 投递任务。新建空白 Agent 仍使用 `agent_name + text`，不能与 `conversation_id` 混用。新召唤最多等待两秒以附带已保存的本地 `conversation_id`；来不及时，发起会话可在后续 `read_agent_chats` 的结果中拿到，无需重新召唤。
+* `list_agent_chats` 仅列当前打开的窗口（包括隐藏到托盘的窗口），有名称时附 `conversation_name`，已保存到当前本地会话目录且可以按 ID 重开时附 `conversation_id`。`summon_agent` 回执也逐行返回这两个字段（若有），`Window ID` 另列一行。
 * 目标忙碌时，协作来信先进入缓冲区，在完整工具结果后的下一次请求前合并，或本轮结束后续发；Desktop 即使由 Mobile/Remote 控制也可接收，不接管控制权、不启动并发回合。可据此让定时唤醒的路由 AI 将任务投递给用户指定的长期会话。
 
 ### MCP 支持（内置强大工具满足智能体（Agent）基本功能）

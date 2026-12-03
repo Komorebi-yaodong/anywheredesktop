@@ -2637,6 +2637,7 @@ const conversationInstanceId = (typeof crypto !== 'undefined' && typeof crypto.r
   : `window_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 let conversationLeaseHeartbeatTimer = null;
 
+const remoteConversationDeleted = ref(false);
 let conversationStatusSyncTimer = null;
 let lastConversationStatusFingerprint = '';
 
@@ -2646,6 +2647,8 @@ const buildConversationWindowStatus = () => ({
   conversationId: typeof currentConversationStorage.value?.conversationId === 'string'
     ? currentConversationStorage.value.conversationId
     : '',
+  localConversationSaved: currentConversationStorage.value?.format === 'sqlite'
+    && currentConversationStorage.value?.storageMode === 'local' && !remoteConversationDeleted.value,
   summonedConversationSaved: Boolean(summonConversationOwnerId && summonConversationOwnerId === conversationOwnerId.value
     && currentConversationStorage.value?.format === 'sqlite'
     && currentConversationStorage.value?.storageMode === 'local' && !remoteConversationDeleted.value),
@@ -2678,6 +2681,9 @@ watch([
   remoteCommandAdapterReady,
   () => currentConversationStorage.value?.conversationId,
   () => currentConversationStorage.value?.revision,
+  () => currentConversationStorage.value?.dirPath,
+  () => currentConversationStorage.value?.storageMode,
+  remoteConversationDeleted,
   conversationOwnerId,
   defaultConversationName,
   loading,
@@ -2696,7 +2702,6 @@ const pendingRemoteConfigPatch = ref(null);
 const mergeRemoteConfigPatch = (left, right) => JSON.parse(JSON.stringify({...(left || {}), ...right,
   ...((left?.compact || right?.compact) ? {compact: {...left?.compact, ...right?.compact}} : {})}));
 const remoteHiddenWriter = ref(false);
-const remoteConversationDeleted = ref(false);
 
 const emitRemoteRendererEvent = (event, command = {}, payload = {}) => {
   if (!window.api?.emitRemoteRendererEvent) return;

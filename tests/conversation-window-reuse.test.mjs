@@ -4,6 +4,7 @@ import vm from 'node:vm'
 import path from 'node:path'
 import { isConversationHidden } from '../main/core/conversationVisibility.js'
 import { normalizeSummonTarget } from '../main/core/conversationReferences.js'
+import { agentConversationFields } from '../main/core/summonConversationReceipt.js'
 
 const source = await readFile(new URL('../main/windowManager.js', import.meta.url), 'utf8')
 const mcp = await readFile(new URL('../main/core/mcp_builtin.js', import.meta.url), 'utf8')
@@ -67,6 +68,8 @@ const context = {
   },
   isConversationHidden,
   normalizeSummonTarget,
+  agentConversationFields,
+  getAgentChatMetadata: () => ({ conversationName: '托盘会话' }),
   getConfig: async () => ({ config: { webdav: { localChatPath: requested } } }),
   revealRemoteConversationWindow(ref) {
     reveals++

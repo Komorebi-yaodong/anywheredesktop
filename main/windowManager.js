@@ -1810,6 +1810,22 @@ export function getConversationWindowDirectory(windowRef, conversationId) {
 }
 
 
+// Collaboration tools project only the current window, not the saved history catalog.
+export function getAgentChatMetadata(windowRef, localDir) {
+  const win = multiStore.get(windowRef)
+  const status = windowMetadataStore.get(windowRef)
+  if (!win || win.isDestroyed() || !status) return {}
+  const location = conversationDirectoryStore.get(windowRef)
+  const conversationId = normalizeConversationMetadataId(status.conversationId)
+  const canReopen = status.rendererReady && conversationId && location?.savedLocal
+    && location.conversationId === conversationId
+    && findLocalConversationWindow(localDir, conversationId) === windowRef
+  return {
+    conversationName: status.conversationTitle || '',
+    conversationId: canReopen ? conversationId : ''
+  }
+}
+
 // Single live window only. Storage details remain private to Main.
 export function getSavedSummonConversationId(windowRef, win) {
   if (multiStore.get(windowRef) !== win || !win || win.isDestroyed()) return ''
@@ -1832,8 +1848,12 @@ export function updateConversationWindowMetadata(windowRef = '', input = {}) {
 
   const dirPath = typeof source.dirPath === 'string' ? source.dirPath.trim() : ''
   if (dirPath) {
-    conversationDirectoryStore.set(normalizedRef, {conversationId, dirPath, savedSummon: source.summonedConversationSaved === true})
-  } else if (!conversationId) {
+    conversationDirectoryStore.set(normalizedRef, {
+      conversationId, dirPath,
+      savedLocal: source.localConversationSaved === true,
+      savedSummon: source.summonedConversationSaved === true
+    })
+  } else {
     conversationDirectoryStore.delete(normalizedRef)
   }
   const title = typeof source.title === 'string' ? source.title.trim().slice(0, 240) : ''

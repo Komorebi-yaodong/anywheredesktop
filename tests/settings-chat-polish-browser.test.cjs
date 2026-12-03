@@ -443,6 +443,13 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     )
     await frame()
     const collapsed = await toolStyles()
+    assert.deepEqual(
+      await runJs(`(() => {
+        const style=getComputedStyle(document.querySelector('.tool-calls-container'));
+        return [style.marginTop,style.marginBottom,style.rowGap];
+      })()`),
+      ['4px', '4px', '12px']
+    )
     assert.equal(collapsed.active, false)
     assert.equal(collapsed.top, dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.27)')
     assert.equal(collapsed.side, collapsed.top)

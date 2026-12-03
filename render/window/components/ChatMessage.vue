@@ -2533,7 +2533,8 @@ html.dark .ai-bubble :deep(.el-thinking .content pre) {
 }
 
 .tool-calls-container {
-  margin-top: 8px;
+  margin-top: 4px;
+  margin-bottom: 4px;
   display: flex;
   flex-direction: column;
   gap: 12px;

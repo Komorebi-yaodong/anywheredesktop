@@ -1815,10 +1815,41 @@ html.dark .chat-message .ai-bubble {
   }
 
   :deep(.inline-code-tag) {
-    padding: 0.2em 0.4em;
     margin: 0;
+    padding: 0.15em 0.4em;
     border-radius: 4px;
-    background-color: rgba(175, 184, 193, 0.2);
+  }
+
+  // The Markdown library ships opaque table rows and hard-coded blue inline code.
+  // Keep this scoped to the live bubble; exports have their own palette.
+  .chat-message:not(.screenshot-export) & {
+    :deep(.elx-xmarkdown-container .inline-code-tag) {
+      color: var(--chat-document-ink);
+      background-color: var(--chat-document-emphasis);
+      border-color: transparent;
+    }
+
+    :deep(.elx-xmarkdown-container .inline-code-tag:hover) {
+      background-color: var(--chat-document-rule);
+    }
+
+    :deep(.elx-xmarkdown-container th) {
+      background-color: var(--chat-document-emphasis);
+      border-color: var(--chat-document-rule);
+    }
+
+    :deep(.elx-xmarkdown-container tbody tr:nth-child(n)) {
+      background-color: transparent;
+      border-color: var(--chat-document-rule);
+    }
+
+    :deep(.elx-xmarkdown-container tbody tr:nth-child(even)) {
+      background-color: var(--chat-document-tint);
+    }
+
+    :deep(.elx-xmarkdown-container td) {
+      border-color: var(--chat-document-rule);
+    }
   }
 
   html:not(.dark) & :deep(pre.shiki) {

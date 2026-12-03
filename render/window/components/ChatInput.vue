@@ -1360,7 +1360,7 @@ defineExpose({ focus, senderRef, isRecording });
             </div>
         </template>
 
-        <div class="compact-dialog-scroll">
+        <div class="compact-dialog-scroll custom-scrollbar">
             <!-- 压缩进行中：关闭仅切换为后台继续，取消才会中断压缩 -->
             <div v-if="compacting" class="compact-section-card compact-progress-block">
                 <div class="compact-progress-heading">
@@ -1578,37 +1578,6 @@ defineExpose({ focus, senderRef, isRecording });
     border-top: 1px solid var(--el-border-color-extra-light);
 }
 
-.compact-dialog-scroll {
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: min(56vh, 480px);
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    overflow-y: auto;
-    overflow-x: hidden;
-    padding-right: 4px;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-}
-
-.compact-dialog-scroll::-webkit-scrollbar {
-    width: 6px;
-}
-
-.compact-dialog-scroll::-webkit-scrollbar-thumb {
-    background: var(--el-border-color);
-    border-radius: 999px;
-}
-
-.compact-dialog-scroll::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-html.dark .compact-dialog-scroll::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.18);
-}
-
 .compact-dialog-header {
     display: flex;
     align-items: center;
@@ -1755,17 +1724,17 @@ html.dark .compact-dialog-scroll::-webkit-scrollbar-thumb {
 
 .compact-prompt-segment.is-system,
 .compact-prompt-legend i.is-system {
-    background: #7c3aed;
+    background: var(--chat-chart-system);
 }
 
 .compact-prompt-segment.is-conversation,
 .compact-prompt-legend i.is-conversation {
-    background: #2563eb;
+    background: var(--chat-chart-conversation);
 }
 
 .compact-prompt-segment.is-tool,
 .compact-prompt-legend i.is-tool {
-    background: #f59e0b;
+    background: var(--chat-chart-tools);
 }
 
 .compact-prompt-threshold {
@@ -3345,23 +3314,10 @@ html.dark .subagent-detail-dialog .subagent-detail-output-scroll::-webkit-scroll
     overflow-x: hidden;
     padding-right: 4px;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
-}
-
-.compact-config-dialog .compact-dialog-scroll::-webkit-scrollbar {
-    width: 6px;
-}
-
-.compact-config-dialog .compact-dialog-scroll::-webkit-scrollbar-thumb {
-    background: var(--el-border-color);
-    border-radius: 999px;
 }
 
 html.dark .compact-config-dialog .el-dialog__footer {
     border-top-color: rgba(255, 255, 255, 0.08);
 }
 
-html.dark .compact-config-dialog .compact-dialog-scroll::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.18);
-}
 </style>

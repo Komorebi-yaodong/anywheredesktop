@@ -1,0 +1,130 @@
+/* Only loaded by the conversation renderer. Root tokens also reach teleported controls. */
+html:root {
+  --el-color-primary: #262626;
+  --el-color-primary-rgb: 38, 38, 38;
+  --el-color-primary-dark-2: #141414;
+  --el-color-primary-light-3: #494949;
+  --el-color-primary-light-5: #6c6c6c;
+  --el-color-primary-light-7: #a5a5a5;
+  --el-color-primary-light-8: #cecece;
+  --el-color-primary-light-9: #ebebeb;
+  --el-color-primary-light-10: #f5f5f5;
+  --chat-control-on-ink: #fff;
+  --chat-control-off-track: #707070;
+  --chat-control-off-thumb: #fff;
+  --chat-scroll-thumb: rgba(38, 38, 38, 0.35);
+  --chat-scroll-thumb-hover: rgba(38, 38, 38, 0.62);
+  --chat-document-ink: #303030;
+  --chat-document-rule: rgba(0, 0, 0, 0.15);
+  --chat-document-tint: rgba(0, 0, 0, 0.04);
+  --chat-document-emphasis: rgba(0, 0, 0, 0.08);
+  --chat-chart-system: #333;
+  --chat-chart-conversation: #656565;
+  --chat-chart-tools: #858585;
+}
+
+html:root.dark {
+  --el-color-primary: #f5f5f5;
+  --el-color-primary-rgb: 245, 245, 245;
+  --el-color-primary-dark-2: #e0e0e0;
+  --el-color-primary-light-3: #d0d0d0;
+  --el-color-primary-light-5: #858585;
+  --el-color-primary-light-7: #5b5b5b;
+  --el-color-primary-light-8: #464646;
+  --el-color-primary-light-9: #343434;
+  --el-color-primary-light-10: #292929;
+  --chat-control-on-ink: #202020;
+  --chat-control-off-track: #353535;
+  --chat-control-off-thumb: #b5b5b5;
+  --chat-scroll-thumb: rgba(235, 235, 235, 0.38);
+  --chat-scroll-thumb-hover: rgba(235, 235, 235, 0.65);
+  --chat-document-ink: #ececec;
+  --chat-document-rule: rgba(255, 255, 255, 0.16);
+  --chat-document-tint: rgba(255, 255, 255, 0.04);
+  --chat-document-emphasis: rgba(255, 255, 255, 0.09);
+  --chat-chart-system: #eee;
+  --chat-chart-conversation: #bdbdbd;
+  --chat-chart-tools: #888;
+}
+
+html .el-button--primary:not(.is-plain, .is-text, .is-link) {
+  --el-button-text-color: var(--chat-control-on-ink);
+  --el-button-hover-text-color: var(--chat-control-on-ink);
+  --el-button-active-text-color: var(--chat-control-on-ink);
+}
+
+.el-checkbox .el-checkbox__input.is-checked:not(.is-disabled) .el-checkbox__inner,
+.el-checkbox .el-checkbox__input.is-indeterminate:not(.is-disabled) .el-checkbox__inner {
+  background-color: var(--el-color-primary);
+  border-color: var(--el-color-primary);
+}
+
+.el-checkbox .el-checkbox__input.is-checked:not(.is-disabled) .el-checkbox__inner::after {
+  border-color: var(--chat-control-on-ink);
+}
+
+.el-checkbox .el-checkbox__input.is-indeterminate:not(.is-disabled) .el-checkbox__inner::before {
+  background-color: var(--chat-control-on-ink);
+}
+
+html.dark .el-radio__input.is-checked .el-radio__inner::after {
+  background-color: var(--chat-control-on-ink);
+}
+
+/* Reuse the MCP list geometry: transparent track and a 4px inset pill. */
+:is(.custom-scrollbar, .system-prompt-full-content .el-textarea__inner) {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+:is(.custom-scrollbar, .system-prompt-full-content .el-textarea__inner)::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+:is(.custom-scrollbar, .system-prompt-full-content .el-textarea__inner)::-webkit-scrollbar-track,
+:is(.custom-scrollbar, .system-prompt-full-content .el-textarea__inner)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:is(.custom-scrollbar, .system-prompt-full-content .el-textarea__inner)::-webkit-scrollbar-button {
+  display: none;
+}
+
+:is(.custom-scrollbar, .system-prompt-full-content .el-textarea__inner)::-webkit-scrollbar-thumb {
+  background-color: var(--chat-scroll-thumb);
+  background-clip: content-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+}
+
+:is(
+    .custom-scrollbar,
+    .system-prompt-full-content .el-textarea__inner
+  )::-webkit-scrollbar-thumb:hover {
+  background-color: var(--chat-scroll-thumb-hover);
+}
+
+.el-scrollbar {
+  --el-scrollbar-bg-color: var(--chat-scroll-thumb);
+  --el-scrollbar-hover-bg-color: var(--chat-scroll-thumb-hover);
+  --el-scrollbar-opacity: 1;
+  --el-scrollbar-hover-opacity: 1;
+}
+
+/* The shared stylesheet still owns the main settings window's switch theme. */
+html .el-switch,
+html.dark .el-switch {
+  --el-switch-on-color: var(--el-color-primary);
+  --el-switch-off-color: var(--chat-control-off-track);
+  --anywhere-switch-thumb: var(--chat-control-off-thumb);
+}
+
+html .el-switch.is-checked,
+html.dark .el-switch.is-checked {
+  --anywhere-switch-thumb: var(--chat-control-on-ink);
+}
+
+.el-switch .el-switch__core .el-switch__action {
+  background-color: var(--anywhere-switch-thumb);
+}

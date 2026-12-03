@@ -2,7 +2,7 @@
 .chat-glass,
 .el-dialog.chat-glass,
 .el-message-box {
-  --chat-glass-surface: rgba(249, 251, 255, 0.62);
+  --chat-glass-surface: rgba(250, 250, 250, 0.62);
   --chat-glass-edge: rgba(255, 255, 255, 0.38);
   --chat-glass-card: rgba(255, 255, 255, 0.19);
   --chat-glass-active: rgba(255, 255, 255, 0.4);
@@ -15,14 +15,14 @@
 html.dark .chat-glass,
 html.dark .el-dialog.chat-glass,
 html.dark .el-message-box {
-  --chat-glass-surface: rgba(20, 24, 31, 0.68);
+  --chat-glass-surface: rgba(23, 23, 23, 0.68);
   --chat-glass-edge: rgba(255, 255, 255, 0.13);
   --chat-glass-card: rgba(255, 255, 255, 0.055);
   --chat-glass-active: rgba(255, 255, 255, 0.13);
 }
 
 .el-overlay.chat-glass-overlay {
-  background-color: rgba(14, 20, 29, 0.16);
+  background-color: rgba(20, 20, 20, 0.16);
 }
 
 html.dark .el-overlay.chat-glass-overlay {

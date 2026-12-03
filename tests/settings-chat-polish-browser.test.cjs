@@ -98,18 +98,22 @@ async function run() {
   const html = `<!doctype html><meta charset="utf-8"><style>${glassCss}
 ${glassConflict}
 ${inputCss}
-${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script type="module">
+${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switch__core,.el-switch__action{transition:none !important}</style><div id="fixture"></div><script type="module">
     import { createApp, h, ref } from 'vue';
-    import ElementPlus, { ElMain, ElDialog } from 'element-plus';
+    import ElementPlus, { ElMain, ElDialog, ElCheckbox, ElSwitch, ElButton } from 'element-plus';
     import ChatMessage from '/render/window/components/ChatMessage.vue';
     import ChatHeader from '/render/window/components/ChatHeader.vue';
     import ChatInput from '/render/window/components/ChatInput.vue';
     import 'element-plus/dist/index.css';
     import 'element-plus/theme-chalk/dark/css-vars.css';
+    import '/render/window/assets/dark.css';
+    import '/render/shared/dark-switch.css';
+    import '/render/window/assets/chat-theme.css';
     window.clicks=0;
     window.dark=ref(false);
     window.fixtureMarkdown=ref('');
     window.liveInput=ref(false);
+    window.loadingFixture=ref(false);
     window.modal=ref(false);
     window.api={getConfig:async()=>({config:{voiceList:['Fixture Voice']}})};
     const draft=ref('');
@@ -122,10 +126,11 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
         h(ChatHeader,{model:'fixture',modelMap:{},systemPrompt:'Synthetic prompt',hasTaskTool:true}),
         h('div',{...scope,class:'main-area-wrapper'},[
           h('div',{...scope,class:'chat-scroll-stage'},[
-            h(ElMain,{...scope,class:'chat-main'},()=>[
+            h(ElMain,{...scope,class:'chat-main custom-scrollbar'},()=>[
               h('div',{style:{height:'520px'}}),
               h(ChatMessage,{message:item('user'),index:0,isDarkMode:window.dark.value}),
-              h(ChatMessage,{message:item('assistant'),index:1,isDarkMode:window.dark.value,onCopyText:()=>window.clicks++})
+              h(ChatMessage,{message:item('assistant'),index:1,isDarkMode:window.dark.value,onCopyText:()=>window.clicks++}),
+              window.loadingFixture.value ? h(ChatMessage,{message:{role:'assistant',status:'thinking',content:''},index:2,isDarkMode:window.dark.value,isLastMessage:true,isLoading:true}) : null
             ]),
             h('div',{...scope,class:'chat-edge-feather chat-edge-feather--top','aria-hidden':'true'}),
             h('div',{...scope,class:'chat-edge-feather chat-edge-feather--bottom','aria-hidden':'true'})
@@ -133,7 +138,7 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
           window.liveInput.value ? h(ChatInput,{prompt:draft.value,'onUpdate:prompt':v=>draft.value=v,fileList:[{name:'fixture.txt',size:12}],voiceList:['Fixture Voice'],allMcpServers:[{id:'fixture',name:'Fixture MCP'}],allSkills:[{name:'fixture-skill',description:'Synthetic'}]}) : h('footer',{class:'input-footer','data-v-test-input':''},[h('div',{class:'chat-input-area-vertical','data-v-test-input':''},[h('input',{id:'composer',placeholder:'Synthetic composer'})])])
         ])
       ]),
-      h(ElDialog,{class:'chat-glass mcp-dialog',modalClass:'chat-glass-overlay',modelValue:window.modal.value,appendToBody:true,'onUpdate:modelValue':v=>window.modal.value=v},()=>h('div',{class:'mcp-server-item-wrapper'},'Synthetic entry'))
+      h(ElDialog,{class:'chat-glass mcp-dialog',modalClass:'chat-glass-overlay',modelValue:window.modal.value,appendToBody:true,'onUpdate:modelValue':v=>window.modal.value=v},()=>[h('div',{class:'mcp-server-list custom-scrollbar',style:{height:'40px',overflowY:'auto'}},[h('div',{class:'mcp-server-item-wrapper',style:{height:'90px'}},'Synthetic entry')]),h(ElCheckbox,{modelValue:true},()=> 'Synthetic checkbox'),h(ElSwitch,{modelValue:true}),h(ElSwitch,{modelValue:false}),h(ElButton,{type:'primary'},()=> 'Apply'),h(ElButton,{type:'danger'},()=> 'Cancel')])
     ]}}).use(ElementPlus).mount('#fixture');
   </script>`
   server = await createServer({
@@ -284,6 +289,34 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
     assert.match(actual[0], /rgba\(.*0\.(62|68)\)/, `${selector}: ${JSON.stringify(actual)}`)
     assert.match(actual[1], /blur\(16px\)/)
   }
+  const styleOf = async (selector, property, pseudo = null) => {
+    await wait(selector)
+    return runJs(
+      `getComputedStyle(document.querySelector(${JSON.stringify(selector)}), ${JSON.stringify(pseudo)}).getPropertyValue(${JSON.stringify(property)})`
+    )
+  }
+  const channels = (color) => color.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? []
+  const assertMono = (color) => {
+    const [r, g, b] = channels(color)
+    assert.ok(r !== undefined && r === g && g === b, `expected grayscale, got ${color}`)
+  }
+  const luminance = (color) => {
+    const [component] = channels(color)
+    return component <= 10.31475 ? component / 3294.6 : ((component / 255 + 0.055) / 1.055) ** 2.4
+  }
+  const contrast = (a, b) => {
+    const values = [luminance(a), luminance(b)].sort((x, y) => x - y)
+    return (values[1] + 0.05) / (values[0] + 0.05)
+  }
+  const sampleTable = [
+    '| Parameter | Meaning |',
+    '|---|---|',
+    '| `--ar 16:9` | Synthetic text |',
+    '| `--v 6.1` | A second row |'
+  ].join('\n')
+  await runJs(
+    `window.fixtureMarkdown.value=${JSON.stringify(sampleTable)};window.loadingFixture.value=true`
+  )
   const trigger = async (label) =>
     runJs(
       `(() => {const btn=[...document.querySelectorAll('.input-actions-bar button')].find(b=>b.getAttribute('aria-label')?.includes(${JSON.stringify(label)}) || b.getAttribute('data-fixture-tool')===${JSON.stringify(label)});if(!btn)throw Error(${JSON.stringify('Missing ' + label)});btn.click()})()`
@@ -306,9 +339,15 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
     )
     await trigger('思维')
     await assertGlass('.reasoning-depth-selector')
+    assertMono(await styleOf('.reasoning-depth-node.active', 'color'))
+    assert.match(
+      await styleOf('.reasoning-depth-node.active .reasoning-depth-dot', 'box-shadow'),
+      dark ? /rgb\(245, 245, 245\)/ : /rgb\(38, 38, 38\)/
+    )
     await runJs(`document.querySelector('.reasoning-depth-node').click()`)
     await trigger('语音')
     await assertGlass('.option-selector-wrapper')
+    assertMono(await styleOf('.option-selector-wrapper .el-button--primary', 'background-color'))
     await runJs(`document.querySelector('.option-selector-content button').click()`)
     await runJs(`window.draft.value='@'`)
     await assertGlass('.mcp-quick-select')
@@ -323,6 +362,42 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
     await runJs(`window.draft.value=''`)
     await trigger('压缩')
     await assertGlass('.compact-config-dialog.el-dialog')
+    const compactScroll = '.compact-config-dialog .compact-dialog-scroll'
+    assert.equal(await styleOf(compactScroll, 'scrollbar-width'), 'auto')
+    assert.equal(await styleOf(compactScroll, 'width', '::-webkit-scrollbar'), '8px')
+    assert.equal(
+      await styleOf(compactScroll, 'background-color', '::-webkit-scrollbar-track'),
+      'rgba(0, 0, 0, 0)'
+    )
+    const thumb = await styleOf(compactScroll, 'background-color', '::-webkit-scrollbar-thumb')
+    assertMono(thumb)
+    assert.equal(
+      await styleOf(compactScroll, 'border-radius', '::-webkit-scrollbar-thumb'),
+      '999px'
+    )
+    assert.ok(
+      await runJs(
+        `(()=>{const el=document.querySelector('.compact-dialog-scroll'); el.scrollTop=80;return el.scrollTop>0})()`
+      )
+    )
+    const track = await styleOf(
+      '.compact-config-dialog .el-switch.is-checked .el-switch__core',
+      'background-color'
+    )
+    const handle = await styleOf(
+      '.compact-config-dialog .el-switch.is-checked .el-switch__action',
+      'background-color'
+    )
+    assertMono(track)
+    assertMono(handle)
+    assert.ok(contrast(track, handle) >= 4.5)
+    const series = []
+    for (const kind of ['system', 'conversation', 'tool'])
+      series.push(await styleOf('.compact-prompt-legend .is-' + kind, 'background-color'))
+    series.forEach(assertMono)
+    assert.equal(new Set(series).size, 3)
+    const threshold = channels(await styleOf('.compact-prompt-threshold-dot', 'background-color'))
+    assert.ok(threshold[0] > threshold[1] + 30, 'threshold retains its warning color')
     assert.equal(
       await runJs(
         `document.querySelector('.compact-config-dialog.el-dialog').closest('.app-container') === null`
@@ -334,6 +409,46 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
     )
     await assertGlass('.mcp-dialog.el-dialog')
     assert.equal(
+      await styleOf(
+        '.mcp-dialog .custom-scrollbar',
+        'background-color',
+        '::-webkit-scrollbar-thumb'
+      ),
+      thumb
+    )
+    assert.equal(
+      await styleOf('.chat-main', 'background-color', '::-webkit-scrollbar-thumb'),
+      thumb
+    )
+    const button = '.mcp-dialog .el-button--primary'
+    const fill = await styleOf(button, 'background-color'),
+      ink = await styleOf(button, 'color')
+    assertMono(fill)
+    assertMono(ink)
+    assert.ok(contrast(fill, ink) >= 4.5)
+    const check = '.mcp-dialog .el-checkbox.is-checked .el-checkbox__inner'
+    const checkFill = await styleOf(check, 'background-color'),
+      checkInk = await styleOf(check, 'border-top-color', '::after')
+    assertMono(checkFill)
+    assertMono(checkInk)
+    assert.ok(contrast(checkFill, checkInk) >= 4.5, `checkbox contrast: ${checkFill}, ${checkInk}`)
+    const danger = channels(await styleOf('.mcp-dialog .el-button--danger', 'background-color'))
+    assert.ok(danger[0] > danger[1] + 30, 'danger buttons remain distinct')
+    const accent = dark ? 'rgb(245, 245, 245)' : 'rgb(38, 38, 38)'
+    assert.equal(fill, accent)
+    assert.equal(
+      await styleOf('.ai-bubble .el-bubble-content-loading .dot', 'background-color'),
+      accent
+    )
+    assertMono(await styleOf('.markdown-wrapper table .inline-code-tag', 'color'))
+    const tableHead = await styleOf('.markdown-wrapper table th', 'background-color')
+    assert.match(tableHead, /^rgba\(/, 'table header must let the bubble show through')
+    assertMono(tableHead)
+    const odd = await styleOf('.markdown-wrapper table tbody tr:first-child', 'background-color')
+    const even = await styleOf('.markdown-wrapper table tbody tr:nth-child(2)', 'background-color')
+    assert.notEqual(odd, even)
+    assert.match(even, /^rgba\(/, 'striped rows must not be opaque')
+    assert.equal(
       await runJs(
         `document.querySelector('.mcp-dialog a')===null && document.querySelector('.mcp-dialog').closest('.app-container')===null`
       ),
@@ -342,7 +457,7 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
     await runJs('window.modal.value=false')
   }
   console.log(
-    'PASS settings template/locales and real Electron styles: real frosted bubbles, shadow-free controls, feather edge, input focus, frosted panels and transparent dark code'
+    'PASS settings template/locales and real Electron styles: real frosted bubbles, shadow-free controls, feather edge, input focus, frosted panels, monochrome controls, matching scrollbars and transparent code'
   )
 }
 app

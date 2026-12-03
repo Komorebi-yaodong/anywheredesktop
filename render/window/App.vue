@@ -13010,37 +13010,6 @@ html.dark .filename-prompt-dialog .el-input-group__append {
   height: 100% !important;
 }
 
-.system-prompt-full-content .el-textarea__inner::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.system-prompt-full-content .el-textarea__inner::-webkit-scrollbar-track {
-  background: transparent;
-  border-radius: 4px;
-}
-
-.system-prompt-full-content .el-textarea__inner::-webkit-scrollbar-thumb {
-  background: var(--el-text-color-disabled, #c0c4cc);
-  border-radius: 4px;
-  border: 2px solid transparent;
-  background-clip: content-box;
-}
-
-.system-prompt-full-content .el-textarea__inner::-webkit-scrollbar-thumb:hover {
-  background: var(--el-text-color-secondary, #909399);
-  background-clip: content-box;
-}
-
-html.dark .system-prompt-full-content .el-textarea__inner::-webkit-scrollbar-thumb {
-  background: #6b6b6b;
-  background-clip: content-box;
-}
-
-html.dark .system-prompt-full-content .el-textarea__inner::-webkit-scrollbar-thumb:hover {
-  background: #999;
-}
-
 /* MCP Dialog Styles */
 .mcp-dialog .mcp-dialog-content p {
   margin-top: 0;
@@ -13787,38 +13756,6 @@ html.dark {
     background: linear-gradient(90deg, #ffd666 0%, #faad14 100%);
     box-shadow: 0 0 8px rgba(250, 173, 20, 0.5);
   }
-}
-
-.custom-scrollbar::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-track {
-  background: transparent;
-  border-radius: 4px;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(154, 145, 129, 0.45);
-  border-radius: 999px;
-  border: 2px solid transparent;
-  background-clip: content-box;
-}
-
-.custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(118, 110, 96, 0.68);
-  background-clip: content-box;
-}
-
-html.dark .custom-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(138, 142, 156, 0.52);
-  background-clip: content-box;
-}
-
-html.dark .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(168, 173, 190, 0.72);
-  background-clip: content-box;
 }
 
 .mcp-dialog-footer {

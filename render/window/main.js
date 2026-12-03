@@ -6,6 +6,7 @@ import 'element-plus/dist/index.css'
 import './assets/dark.css'
 import './assets/chat-glass.css'
 import '../shared/dark-switch.css'
+import './assets/chat-theme.css'
 import App from './App.vue'
 
 const app = createApp(App)

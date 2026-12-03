@@ -2278,7 +2278,6 @@ html.dark .user-name {
   justify-content: flex-end;
   align-items: center;
   width: 100%;
-  margin-top: 8px;
 }
 
 .ai-bubble .message-footer {

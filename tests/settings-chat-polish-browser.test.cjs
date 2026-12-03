@@ -214,6 +214,17 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     assert.ok(styles.distance >= 15)
     assert.equal(styles.hit, true)
     assert.equal(styles.bubbles.length, 2)
+    const footerGaps = await runJs(`['.user-bubble', '.ai-bubble'].map(selector => {
+      const bubble = document.querySelector(selector)
+      const content = bubble.querySelector('.el-bubble-content').getBoundingClientRect()
+      const button = bubble.querySelector('.footer-actions button').getBoundingClientRect()
+      return Math.round(button.top - content.bottom)
+    })`)
+    assert.deepEqual(
+      footerGaps,
+      [4, 4],
+      'only the bubble footer should contribute vertical spacing'
+    )
     for (const [blur, shadow] of styles.bubbles) {
       assert.match(blur, /blur/)
       assert.match(shadow, /inset/)

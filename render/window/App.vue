@@ -13883,20 +13883,6 @@ body .app-container.has-bg {
   box-shadow: none !important;
 }
 
-.app-container :deep(.chat-input-area-vertical) {
-  background: rgba(255, 255, 255, 0.12) !important;
-  border: 1px solid var(--chat-surface-edge-strong) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(10px) saturate(120%) !important;
-  -webkit-backdrop-filter: blur(10px) saturate(120%) !important;
-}
-
-html.dark .app-container :deep(.chat-input-area-vertical) {
-  background: rgba(19, 20, 24, 0.26) !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-}
-
 .app-container :deep(.waveform-display-area) {
   background: rgba(255, 255, 255, 0.62) !important;
   border: 1px solid rgba(255, 255, 255, 0.32) !important;
@@ -13914,43 +13900,6 @@ html.dark .app-container :deep(.waveform-display-area) {
 
 html.dark .app-container :deep(.recording-status-text) {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
-}
-
-.app-container :deep(.model-pill) {
-  background-color: rgba(255, 255, 255, 0.52);
-  border: 1px solid var(--chat-surface-edge);
-  backdrop-filter: blur(14px) saturate(145%);
-  -webkit-backdrop-filter: blur(14px) saturate(145%);
-}
-
-.app-container :deep(.model-pill:hover) {
-  background-color: rgba(255, 255, 255, 0.68);
-}
-
-html.dark .app-container :deep(.model-pill) {
-  background-color: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.12);
-}
-
-html.dark .app-container :deep(.model-pill:hover) {
-  background-color: rgba(255, 255, 255, 0.14);
-}
-
-.app-container :deep(.footer-actions .el-button.is-circle) {
-  background-color: transparent;
-  border-color: transparent;
-  box-shadow: none !important;
-  filter: none;
-}
-
-.app-container :deep(.footer-actions .el-button.is-circle:hover) {
-  background-color: var(--el-fill-color-light);
-  border-color: var(--el-border-color);
-}
-
-.app-container :deep(.footer-actions .el-button.is-circle:focus-visible) {
-  outline: 2px solid var(--el-color-primary);
-  outline-offset: 2px;
 }
 
 .app-container :deep(.el-thinking .trigger),

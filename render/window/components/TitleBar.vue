@@ -215,7 +215,7 @@ html.dark .title-bar-dropdown .el-dropdown-menu__item:hover {
   box-sizing: border-box;
   padding: 0 0 0 16px;
   font-size: 13px;
-  color: var(--el-text-color-primary);
+  color: var(--chat-ink);
   flex-shrink: 0;
   z-index: 100;
   background-color: transparent;
@@ -246,6 +246,18 @@ html.dark .title-bar-dropdown .el-dropdown-menu__item:hover {
   flex-shrink: 0;
   height: 100%;
   margin-left: auto; /* 将右侧容器推到最右边，中间留出拖拽空隙 */
+}
+
+/* Only the controls need a tint; the area between them remains draggable. */
+.left-container,
+.right-container {
+  border-radius: 8px;
+  background-color: var(--chat-glass-label);
+  backdrop-filter: blur(10px);
+}
+
+.right-container {
+  height: auto;
 }
 
 /* App Info & Conversation Title */
@@ -288,7 +300,7 @@ html.dark .title-bar-dropdown .el-dropdown-menu__item:hover {
 .conversation-title {
   font-weight: 500;
   font-size: 13px;
-  color: var(--el-text-color-regular);
+  color: var(--chat-ink-secondary);
   max-width: 90px; 
   white-space: nowrap;
   overflow: hidden;
@@ -299,7 +311,7 @@ html.dark .title-bar-dropdown .el-dropdown-menu__item:hover {
 
 .download-icon {
   font-size: 13px;
-  color: var(--el-text-color-secondary);
+  color: var(--chat-ink-secondary);
   flex-shrink: 0;
 }
 
@@ -327,14 +339,14 @@ html.dark .title-bar-dropdown .el-dropdown-menu__item:hover {
   justify-content: center;
   border-radius: 6px;
   cursor: default;
-  color: var(--el-text-color-secondary);
+  color: var(--chat-ink-secondary);
   transition: background-color 0.1s;
   background-color: transparent;
 }
 
 .func-btn:hover {
   background-color: rgba(0, 0, 0, 0.05);
-  color: var(--el-text-color-primary);
+  color: var(--chat-ink);
 }
 
 .dark-mode .func-btn:hover {
@@ -350,7 +362,7 @@ html.dark .title-bar-dropdown .el-dropdown-menu__item:hover {
 
 .dropdown-subtext {
   font-size: 10px;
-  color: var(--el-text-color-secondary);
+  color: var(--chat-ink-secondary);
   max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -396,14 +408,14 @@ html.dark .title-bar-dropdown .el-dropdown-menu__item:hover {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  color: var(--el-text-color-secondary);
+  color: var(--chat-ink-secondary);
   transition: all 0.1s;
   font-size: 12px; 
 }
 
 .win-btn:hover {
   background-color: var(--el-fill-color);
-  color: var(--el-text-color-primary);
+  color: var(--chat-ink);
 }
 
 .win-btn.close:hover {
@@ -494,7 +506,7 @@ html.dark .title-bar-dropdown .el-dropdown-menu__item:hover {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  color: var(--el-text-color-regular);
+  color: var(--chat-ink-secondary);
   background-color: transparent;
   transition: all 0.2s;
   font-size: 12px; 
@@ -502,7 +514,7 @@ html.dark .title-bar-dropdown .el-dropdown-menu__item:hover {
 
 .linux-btn:hover {
   background-color: var(--el-fill-color-dark);
-  color: var(--el-text-color-primary);
+  color: var(--chat-ink);
   transform: scale(1.1);
 }
 

@@ -98,11 +98,12 @@ async function run() {
   const html = `<!doctype html><meta charset="utf-8"><style>${glassCss}
 ${glassConflict}
 ${inputCss}
-${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switch__core,.el-switch__action,.model-pill{transition:none !important}</style><div id="fixture"></div><script type="module">
+${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switch__core,.el-switch__action,.model-pill,.win-btn,.func-btn,.linux-btn{transition:none !important}</style><div id="fixture"></div><script type="module">
     import { createApp, h, ref } from 'vue';
     import ElementPlus, { ElMain, ElDialog, ElCheckbox, ElSwitch, ElButton } from 'element-plus';
     import ChatMessage from '/render/window/components/ChatMessage.vue';
     import ChatHeader from '/render/window/components/ChatHeader.vue';
+    import TitleBar from '/render/window/components/TitleBar.vue';
     import ChatInput from '/render/window/components/ChatInput.vue';
     import 'element-plus/dist/index.css';
     import 'element-plus/theme-chalk/dark/css-vars.css';
@@ -114,15 +115,17 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     window.fixtureMarkdown=ref('');
     window.liveInput=ref(false);
     window.loadingFixture=ref(false);
+    window.wallpaper=ref('repeating-linear-gradient(90deg, #007ae5 0 7px, #ff542d 7px 14px)');
     window.modal=ref(false);
     window.api={getConfig:async()=>({config:{voiceList:['Fixture Voice']}})};
     const draft=ref('');
     window.draft=draft;
-    const item=(role)=>({role,status:'end',content: (role==='assistant' && window.fixtureMarkdown.value) || 'Synthetic bubble with enough width for sampling. '.repeat(3)});
+    const item=(role)=>({role,status:'end',aiName:'Synthetic model',timestamp:'2026-12-03T12:00:00',tokenUsage:{prompt_tokens:150,completion_tokens:40},content: (role==='assistant' && window.fixtureMarkdown.value) || 'Synthetic bubble with enough width for sampling. '.repeat(3)});
     const scope={'data-v-polish':''};
     createApp({render(){return [
-      h('div',{...scope,class:'window-bg-layer',style:{opacity:1,backgroundImage:'repeating-linear-gradient(90deg, #007ae5 0 7px, #ff542d 7px 14px)'}}),
-      h('div',{...scope,class:'app-container has-bg'},[
+      h('div',{...scope,class:'window-bg-layer',style:{opacity:window.wallpaper.value==='none'?0:1,backgroundImage:window.wallpaper.value}}),
+      h('div',{...scope,class:['app-container', {'has-bg':window.wallpaper.value!=='none'}]},[
+        h(TitleBar,{os:'win',promptName:'Synthetic Agent',conversationName:'Synthetic conversation',isDarkMode:window.dark.value}),
         h(ChatHeader,{model:'fixture',modelMap:{},systemPrompt:'Synthetic prompt',hasTaskTool:true}),
         h('div',{...scope,class:'main-area-wrapper'},[
           h('div',{...scope,class:'chat-scroll-stage'},[
@@ -362,7 +365,7 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     assert.deepEqual(
       surfaces,
       dark
-        ? ['0.1', '0.08', '0.08', '0.12', '0.12', '0.12'].map(
+        ? ['0.19', '0.12', '0.19', '0.12', '0.12', '0.12'].map(
             (alpha) => 'rgba(255, 255, 255, ' + alpha + ')'
           )
         : ['0.27', '0.2', '0.27', '0.2', '0.2', '0.2'].map(
@@ -374,7 +377,7 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
   const quote = await runJs(
     `(() => {const el=document.querySelector('.ai-bubble blockquote');const s=getComputedStyle(el);return [getComputedStyle(el.querySelector('p')).color,s.backgroundColor,s.borderLeftColor]})()`
   )
-  assert.deepEqual(quote, ['rgb(48, 48, 48)', 'rgba(255, 255, 255, 0.66)', 'rgba(0, 0, 0, 0.34)'])
+  assert.deepEqual(quote, ['rgb(34, 34, 34)', 'rgba(0, 0, 0, 0.08)', 'rgba(0, 0, 0, 0.24)'])
   await runJs('window.liveInput.value=true')
   const wait = async (selector) => {
     for (let i = 0; i < 80; i++) {
@@ -423,6 +426,63 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     runJs(
       `(() => {const btn=[...document.querySelectorAll('.input-actions-bar button')].find(b=>b.getAttribute('aria-label')?.includes(${JSON.stringify(label)}) || b.getAttribute('data-fixture-tool')===${JSON.stringify(label)});if(!btn)throw Error(${JSON.stringify('Missing ' + label)});btn.click()})()`
     )
+  await wait('.chat-textarea-vertical textarea')
+  const wallpapers = [
+    'none',
+    'linear-gradient(#fff,#fff)',
+    'linear-gradient(#000,#000)',
+    'repeating-linear-gradient(90deg,#fff 0 8px,#000 8px 16px)'
+  ]
+  const pairs = [
+    ['.ai-bubble .footer-actions button', '.ai-bubble .message-footer'],
+    ['.ai-bubble .token-usage-row', '.ai-bubble .message-footer'],
+    ['.ai-meta-header .ai-name', '.ai-meta-header .meta-info-column'],
+    ['.ai-meta-header .timestamp-row', '.ai-meta-header .meta-info-column'],
+    ['.title-bar .conversation-title', '.title-bar .left-container'],
+    ['.title-bar .win-btn', '.title-bar .right-container'],
+    ['.model-header .prompt-text', '.model-header .prompt-pill'],
+    ['.chat-textarea-vertical textarea', '.chat-input-area-vertical'],
+    ['.input-actions-bar .el-button', '.chat-input-area-vertical']
+  ]
+  const rgb = (value) => value.match(/\d+(?:\.\d+)?/g).map(Number)
+  const lum = (rgb) =>
+    rgb
+      .slice(0, 3)
+      .map((x) => x / 255)
+      .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, x, i) => sum + x * [0.2126, 0.7152, 0.0722][i], 0)
+  const contrastRatio = (first, second) => {
+    const a = lum(first),
+      b = lum(second)
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+  }
+  for (const dark of [false, true]) {
+    await runJs(
+      `window.dark.value=${dark};document.documentElement.classList.toggle('dark',${dark})`
+    )
+    let first
+    for (const wallpaper of wallpapers) {
+      await runJs(`window.wallpaper.value=${JSON.stringify(wallpaper)}`)
+      await frame()
+      const computed = await runJs(
+        `${JSON.stringify(pairs)}.map(([fg,bg])=>{const text=getComputedStyle(document.querySelector(fg));const surface=getComputedStyle(document.querySelector(bg));return [text.color,surface.backgroundColor,surface.backdropFilter]})`
+      )
+      if (first)
+        assert.deepEqual(computed, first, 'wallpaper must not select a different component style')
+      else first = computed
+      for (const [i, [ink, fill, blur]] of computed.entries()) {
+        const [r, g, b, alpha] = rgb(fill)
+        const extreme = dark ? 255 : 0
+        const blend = [r, g, b].map((component) => component * alpha + extreme * (1 - alpha))
+        assert.match(blur, /blur/)
+        assert.ok(
+          contrastRatio(rgb(ink), blend) >= 4.5,
+          `${pairs[i][0]} loses contrast (${ink} on ${fill}) in dark=${dark} on ${wallpaper}`
+        )
+      }
+    }
+  }
+  await runJs(`window.wallpaper.value=${JSON.stringify(wallpapers[3])}`)
   await wait('.custom-file-card')
   assert.deepEqual(
     await runJs(

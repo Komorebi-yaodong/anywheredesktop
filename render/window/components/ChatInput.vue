@@ -2619,27 +2619,18 @@ html.dark .el-divider--vertical {
 
 /* --- Vertical Layout (Chat Input Area) --- */
 .chat-input-area-vertical {
-    --composer-ink: #183e52;
-    --composer-placeholder: #426477;
+    --composer-ink: var(--chat-ink);
+    --composer-placeholder: var(--chat-ink-secondary);
     display: flex;
     flex-direction: column;
     /* A bounded tinted scrim keeps text readable over arbitrary glass wallpaper. */
-    background: rgba(246, 251, 253, 0.88);
+    background: var(--chat-glass-composer);
     border-radius: 24px;
     padding: 12px 14px;
-    border: 1px solid rgba(255, 255, 255, 0.34);
+    border: 1px solid var(--chat-surface-edge-strong);
     position: relative;
-    box-shadow: 0 8px 20px rgba(101, 80, 50, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.24);
-    backdrop-filter: blur(8px) saturate(118%);
-    -webkit-backdrop-filter: blur(8px) saturate(118%);
-}
-
-html.dark .chat-input-area-vertical {
-    --composer-ink: #f0f9ff;
-    --composer-placeholder: #97bacd;
-    background: rgba(13, 34, 46, 0.90);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    box-shadow: 0 24px 48px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 var(--chat-highlight);
+    backdrop-filter: blur(10px) saturate(120%);
 }
 
 .chat-textarea-vertical {
@@ -2705,28 +2696,19 @@ html.dark .chat-input-area-vertical {
     background: transparent;
     border: none;
     border-radius: 999px;
-    transition: all 0.2s ease;
+    transition: background-color 0.2s ease;
 }
 
-.chat-input-area-vertical .input-actions-bar .el-button:hover {
-    background-color: rgba(255, 255, 255, 0.26);
+.chat-input-area-vertical .input-actions-bar .el-button:not(.is-disabled) {
+    color: var(--chat-ink);
 }
 
-html.dark .chat-input-area-vertical .input-actions-bar .el-button:hover {
-    background-color: rgba(255, 255, 255, 0.1);
+.chat-input-area-vertical .input-actions-bar .el-button:not(.is-disabled):hover {
+    background-color: var(--chat-action-hover);
 }
 
-.chat-input-area-vertical .action-buttons-left .el-button.is-active-special {
-    color: var(--el-color-warning);
-}
-
-.chat-input-area-vertical .action-buttons-left .el-button:hover {
-    color: var(--text-on-accent);
-    background-color: rgba(64, 158, 255, 0.18);
-}
-
-.chat-input-area-vertical .action-buttons-right .el-button:hover {
-    color: var(--text-on-accent);
+.chat-input-area-vertical .input-actions-bar .el-button.is-active-special:not(.is-disabled) {
+    color: var(--chat-active-ink);
 }
 
 /* --- Common Styles --- */

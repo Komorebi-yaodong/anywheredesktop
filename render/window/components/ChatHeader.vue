@@ -170,7 +170,10 @@ const logoColor = computed(() => {
   align-items: center;
   gap: 6px;
   padding: 4px 8px;
-  background-color: transparent; /* 默认透明 */
+  color: var(--chat-ink);
+  background-color: var(--chat-glass-label);
+  border: 1px solid var(--chat-surface-edge);
+  backdrop-filter: blur(14px);
   border-radius: 12px;
   cursor: pointer;
   transition: all 0.3s cubic-bezier(0.25, 0.8, 0.5, 1);
@@ -181,7 +184,7 @@ const logoColor = computed(() => {
 }
 
 .model-pill:hover {
-  background-color: var(--el-fill-color); /* Hover 显示背景 */
+  background-color: var(--chat-glass-composer);/* Hover 显示背景 */
 }
 
 .model-pill:active {
@@ -214,7 +217,7 @@ const logoColor = computed(() => {
 .expandable-pill:hover,
 .expandable-pill.is-loading {
   padding-right: 12px; 
-  background-color: var(--el-fill-color); /* 加载时保持背景色 */
+  background-color: var(--chat-glass-composer);/* 加载时保持背景色 */
 }
 
 /* 旋转动画 */
@@ -254,35 +257,27 @@ const logoColor = computed(() => {
 
 /* === 系统提示词样式 === */
 .prompt-pill {
-  color: var(--el-text-color-regular); 
-  background-color: transparent; 
-  
   flex: 1; 
   min-width: 0; 
 }
 
 .prompt-pill:hover {
-  background-color: var(--el-fill-color); 
+  background-color: var(--chat-glass-composer);
 }
 
 .prompt-icon {
-  color: var(--el-text-color-secondary);
+  color: var(--chat-ink-secondary);
   flex-shrink: 0;
 }
 
 .prompt-text {
   font-size: 12px;
-  color: var(--el-text-color-regular); 
+  color: var(--chat-ink);
   padding-right: 4px; /* 防止斜体或部分字体被截断 */
 }
 
-/* 深色模式下的文字颜色修正 */
-html.dark .prompt-text {
-  color: var(--el-text-color-primary);
-}
-
 .prompt-text.placeholder {
-  color: var(--el-text-color-placeholder);
+  color: var(--chat-ink-secondary);
   font-style: italic;
 }
 
@@ -298,13 +293,13 @@ html.dark .prompt-text {
 /* 箭头和加载图标 */
 .loading-icon, .arrow-icon {
   font-size: 12px;
-  color: var(--el-text-color-secondary);
+  color: var(--chat-ink-secondary);
   flex-shrink: 0;
 }
 
 /* 新增：图标按钮样式 */
 .icon-pill {
-  color: var(--el-text-color-secondary);
+  color: var(--chat-ink-secondary);
   flex: 0 0 auto; 
   width: 28px;
   justify-content: center;
@@ -312,7 +307,7 @@ html.dark .prompt-text {
 }
 
 .icon-pill:hover {
-  background-color: var(--el-fill-color);
+  background-color: var(--chat-glass-composer);
   color: var(--el-text-color-primary);
 }
 

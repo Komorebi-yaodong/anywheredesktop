@@ -267,7 +267,9 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     const body=wrapper?.querySelector('.pre-md.shiki');
     const header=wrapper?.querySelector('.markdown-elxLanguage-header-div');
     if(!body || !header) return null;
+    const codeNodes=[...body.querySelectorAll('code, code span, .line-numbers, .line-numbers span')];
     return {body:getComputedStyle(body).backgroundColor,header:getComputedStyle(header).backgroundColor,
+      codeNodes:codeNodes.length, paintedCode:codeNodes.map(el=>getComputedStyle(el).backgroundColor).filter(color=>color!=='rgba(0, 0, 0, 0)'),
       tokens: [...new Set([...body.querySelectorAll('span[style]')].map(el=>getComputedStyle(el).color))].length,
       controlCount:header.querySelectorAll('button').length,source:body.textContent};
   })()`)
@@ -277,6 +279,12 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
   assert.ok(code, 'the actual XMarkdown toolbar and highlighted code must render')
   assert.equal(code.body, 'rgba(0, 0, 0, 0)')
   assert.equal(code.header, 'rgba(0, 0, 0, 0)')
+  assert.ok(code.codeNodes > 3, 'sample must contain actual highlighted code descendants')
+  assert.deepEqual(
+    [...new Set(code.paintedCode)],
+    [],
+    'highlighted lines must not paint opaque strips'
+  )
   assert.ok(code.tokens > 1, 'syntax color tokens must remain distinct')
   assert.ok(code.controlCount > 0, 'toolbar controls must remain available')
   assert.match(code.source, /<!doctype html>/i)

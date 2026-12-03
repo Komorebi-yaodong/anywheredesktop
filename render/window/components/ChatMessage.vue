@@ -1857,9 +1857,10 @@ html.dark .chat-message .ai-bubble {
   }
 
   html.dark .chat-message:not(.screenshot-export) & {
-    // XMarkdown paints the highlighted surface and the toolbar separately.
+    // Shiki also applies the block's dark background to its line and token spans.
     :deep(pre.shiki),
     :deep(.pre-md.shiki),
+    :deep(.shiki :is(code, code span, .line-numbers, .line-numbers span)),
     :deep(.markdown-elxLanguage-header-div) {
       background-color: transparent !important;
     }

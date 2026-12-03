@@ -12279,20 +12279,23 @@ const scrollToMessageByIndex = async (index) => {
       <TaskPanel :tasks="taskList" :visible="taskPanelVisible" @close="taskPanelVisible = false" />
 
       <div class="main-area-wrapper">
-        <el-main ref="chatContainerRef" class="chat-main custom-scrollbar" @click="handleMainClick"
-          @wheel.passive="markUserScrollIntent" @touchstart.passive="markUserScrollIntent"
-          @pointerdown="markUserScrollIntent" @scroll="handleScroll">
-          <ChatMessage v-for="{ message, index } in renderedChatMessages" :key="message.id" :is-auto-approve="isAutoApproveTools"
-            @update-auto-approve="handleToggleAutoApprove" @confirm-tool="handleToolApproval"
-            @reject-tool="handleToolApproval" :ref="el => setMessageRef(el, message.id)" :message="message"
-            :index="index" :is-last-message="index === chat_show.length - 1" :is-loading="loading"
-            :user-avatar="UserAvart" :user-nickname="userNickname" :ai-avatar="AIAvart" :is-collapsed="isCollapsed(index)"
-            :is-dark-mode="currentConfig.isDarkMode" @delete-message="handleDeleteMessage" @copy-text="handleCopyText"
-            @re-ask="handleReAsk" @toggle-collapse="handleToggleCollapse" @show-system-prompt="handleShowSystemPrompt"
-            @avatar-click="onAvatarClick" @fork-message="onForkMessage" @edit-message-requested="handleEditStart" @edit-finished="handleEditEnd"
-            @edit-message="handleEditMessage" @cancel-tool-call="handleCancelToolCall"
-            @submit-choice="handleChoiceSubmit" @restore-compact="handleRestoreCompact" />
-        </el-main>
+        <div class="chat-scroll-stage">
+          <el-main ref="chatContainerRef" class="chat-main custom-scrollbar" @click="handleMainClick"
+            @wheel.passive="markUserScrollIntent" @touchstart.passive="markUserScrollIntent"
+            @pointerdown="markUserScrollIntent" @scroll="handleScroll">
+            <ChatMessage v-for="{ message, index } in renderedChatMessages" :key="message.id" :is-auto-approve="isAutoApproveTools"
+              @update-auto-approve="handleToggleAutoApprove" @confirm-tool="handleToolApproval"
+              @reject-tool="handleToolApproval" :ref="el => setMessageRef(el, message.id)" :message="message"
+              :index="index" :is-last-message="index === chat_show.length - 1" :is-loading="loading"
+              :user-avatar="UserAvart" :user-nickname="userNickname" :ai-avatar="AIAvart" :is-collapsed="isCollapsed(index)"
+              :is-dark-mode="currentConfig.isDarkMode" @delete-message="handleDeleteMessage" @copy-text="handleCopyText"
+              @re-ask="handleReAsk" @toggle-collapse="handleToggleCollapse" @show-system-prompt="handleShowSystemPrompt"
+              @avatar-click="onAvatarClick" @fork-message="onForkMessage" @edit-message-requested="handleEditStart" @edit-finished="handleEditEnd"
+              @edit-message="handleEditMessage" @cancel-tool-call="handleCancelToolCall"
+              @submit-choice="handleChoiceSubmit" @restore-compact="handleRestoreCompact" />
+          </el-main>
+          <div class="chat-edge-feather" aria-hidden="true"></div>
+        </div>
 
         <div class="unified-nav-sidebar" v-if="chat_show.length > 0">
 
@@ -13564,19 +13567,37 @@ html.dark .app-container {
   --window-nav-height: 62vh !important;
 }
 
-.chat-main {
-  flex-grow: 1;
+.chat-scroll-stage {
   --chat-edge-fade: 16px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.chat-main {
+  /* A mask on this scrolling ancestor would isolate the bubbles from the wallpaper. */
+  flex-grow: 1;
+  min-height: 0;
   padding: 8px 18px var(--chat-edge-fade) 12px;
   margin: 0;
   overflow-y: auto;
-  /* Keep the last message and its controls above the feather when scrolled to the bottom. */
-  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--chat-edge-fade)), transparent);
   scroll-behavior: auto !important;
   background-color: transparent !important;
   scrollbar-gutter: stable;
   will-change: scroll-position;
   transform: translateZ(0);
+}
+
+.chat-edge-feather {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--chat-edge-fade);
+  z-index: 1;
+  pointer-events: none;
+  backdrop-filter: blur(5px);
+  mask-image: linear-gradient(to bottom, transparent, #000);
 }
 
 .unified-nav-sidebar {
@@ -13926,7 +13947,7 @@ body .app-container.has-bg {
 .app-container :deep(.chat-input-area-vertical) {
   background: rgba(255, 255, 255, 0.12) !important;
   border: 1px solid rgba(255, 255, 255, 0.22) !important;
-  box-shadow: 0 10px 24px rgba(99, 80, 52, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
   backdrop-filter: blur(10px) saturate(120%) !important;
   -webkit-backdrop-filter: blur(10px) saturate(120%) !important;
 }
@@ -13934,7 +13955,7 @@ body .app-container.has-bg {
 html.dark .app-container :deep(.chat-input-area-vertical) {
   background: rgba(19, 20, 24, 0.26) !important;
   border-color: rgba(255, 255, 255, 0.08) !important;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .app-container :deep(.el-dialog),

@@ -1,4 +1,4 @@
-// Synthetic setting labels, message scroll area and Element Plus controls only.
+// Synthetic settings and an isolated renderer with real message bubbles and a striped wallpaper.
 // pnpm exec electron tests/settings-chat-polish-browser.test.cjs
 const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
@@ -52,22 +52,44 @@ async function run() {
   })
   assert.deepEqual(styleErrors, [])
   const { createServer } = await import('vite')
+  const { default: vue } = await import('@vitejs/plugin-vue')
+  const windowTemplate = compileTemplate({
+    source: descriptor.template.content,
+    filename,
+    id: 'data-v-polish'
+  })
+  assert.deepEqual(windowTemplate.errors, [])
+  assert.match(
+    descriptor.template.content,
+    /<\/el-main>\s*<div class="chat-edge-feather" aria-hidden="true">/
+  )
   const entry = '/__settings_chat_polish__'
   const html = `<!doctype html><meta charset="utf-8"><style>${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script type="module">
-    import { createApp, h } from 'vue';
-    import { ElButton } from 'element-plus';
+    import { createApp, h, ref } from 'vue';
+    import { ElMain } from 'element-plus';
+    import ChatMessage from '/render/window/components/ChatMessage.vue';
     import 'element-plus/dist/index.css';
     import 'element-plus/theme-chalk/dark/css-vars.css';
     window.clicks=0;
-    createApp({render(){return h('div',{class:'app-container','data-v-polish':''},[
-      h('div',{class:'main-area-wrapper','data-v-polish':''},[
-        h('main',{class:'chat-main','data-v-polish':'',style:{height:'160px',flex:'none'}},[
-          h('div',{style:{height:'220px'}},'Synthetic message'),
-          h('div',{class:'footer-actions'},[h(ElButton,{circle:true,onClick:()=>window.clicks++},()=> 'Copy')])
-        ]),
-        h('footer',{class:'input-footer'},[h('input',{id:'composer',placeholder:'Synthetic composer'})])
+    window.dark=ref(false);
+    const item=(role)=>({role,status:'end',content:'Synthetic bubble with enough width for sampling. '.repeat(3)});
+    const scope={'data-v-polish':''};
+    createApp({render(){return [
+      h('div',{...scope,class:'window-bg-layer',style:{opacity:1,backgroundImage:'repeating-linear-gradient(90deg, #007ae5 0 7px, #ff542d 7px 14px)'}}),
+      h('div',{...scope,class:'app-container has-bg'},[
+        h('div',{...scope,class:'main-area-wrapper'},[
+          h('div',{...scope,class:'chat-scroll-stage'},[
+            h(ElMain,{...scope,class:'chat-main'},()=>[
+              h('div',{style:{height:'520px'}}),
+              h(ChatMessage,{message:item('user'),index:0,isDarkMode:window.dark.value}),
+              h(ChatMessage,{message:item('assistant'),index:1,isDarkMode:window.dark.value,onCopyText:()=>window.clicks++})
+            ]),
+            h('div',{...scope,class:'chat-edge-feather','aria-hidden':'true'})
+          ]),
+          h('footer',{class:'input-footer'},[h('div',{class:'chat-input-area-vertical'},[h('input',{id:'composer',placeholder:'Synthetic composer'})])])
+        ])
       ])
-    ])}}).mount('#fixture');
+    ]}}).mount('#fixture');
   </script>`
   server = await createServer({
     root,
@@ -76,6 +98,7 @@ async function run() {
     logLevel: 'error',
     server: { host: '127.0.0.1', hmr: false, port: 0 },
     plugins: [
+      vue(),
       {
         name: 'synthetic-style-fixture',
         configureServer(dev) {
@@ -98,28 +121,63 @@ async function run() {
     i++
   )
     await new Promise((resolve) => setTimeout(resolve, 100))
+  const frame = () =>
+    runJs('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
   for (const dark of [false, true]) {
-    const styles = await runJs(`(() => { document.documentElement.classList.toggle('dark',${dark});
-      const area=document.querySelector('.chat-main'), btn=document.querySelector('.footer-actions button');
+    const styles =
+      await runJs(`(() => { document.documentElement.classList.toggle('dark',${dark});window.dark.value=${dark};
+      const area=document.querySelector('.chat-main'), btn=document.querySelector('.ai-bubble .footer-actions button');
       area.scrollTop=area.scrollHeight;
-      const s=getComputedStyle(btn), a=getComputedStyle(area);
+      const s=getComputedStyle(btn), a=getComputedStyle(area), stage=getComputedStyle(area.parentElement), f=getComputedStyle(document.querySelector('.chat-edge-feather'));
       const br=btn.getBoundingClientRect();
-      return {shadow:s.boxShadow,backdrop:s.backdropFilter,bg:s.backgroundColor,mask:a.maskImage,padding:parseFloat(a.paddingBottom),distance:area.getBoundingClientRect().bottom-br.bottom,hit:document.elementFromPoint(br.x+br.width/2,br.y+br.height/2).closest('button')===btn};
+      const bubbles=[...document.querySelectorAll('.chat-message .el-bubble-content')];
+      return {shadow:s.boxShadow,backdrop:s.backdropFilter,bg:s.backgroundColor,mask:a.maskImage,stageMask:stage.maskImage,feather:[f.maskImage,f.backdropFilter,f.pointerEvents],padding:parseFloat(a.paddingBottom),distance:area.getBoundingClientRect().bottom-br.bottom,hit:document.elementFromPoint(br.x+br.width/2,br.y+br.height/2)?.closest('button')===btn,bubbles:bubbles.map(el=>[getComputedStyle(el).backdropFilter,getComputedStyle(el).boxShadow]),composer:getComputedStyle(document.querySelector('.chat-input-area-vertical')).boxShadow};
     })()`)
     assert.equal(styles.shadow, 'none')
     assert.equal(styles.backdrop, 'none')
     assert.equal(styles.bg, 'rgba(0, 0, 0, 0)')
-    assert.match(styles.mask, /linear-gradient/)
+    assert.equal(styles.mask, 'none')
+    assert.equal(styles.stageMask, 'none')
+    assert.match(styles.feather[0], /linear-gradient/)
+    assert.match(styles.feather[1], /blur/)
+    assert.equal(styles.feather[2], 'none')
     assert.equal(styles.padding, 16)
     assert.ok(styles.distance >= 15)
     assert.equal(styles.hit, true)
+    assert.equal(styles.bubbles.length, 2)
+    for (const [blur, shadow] of styles.bubbles) {
+      assert.match(blur, /blur/)
+      assert.match(shadow, /inset/)
+      assert.equal((shadow.match(/rgba?\(/g) || []).length, 1)
+    }
+    assert.match(styles.composer, /inset/)
+    assert.equal((styles.composer.match(/rgba?\(/g) || []).length, 1)
+
+    // A computed backdrop-filter alone can still sample nothing. Compare actual
+    // pixels in a text-free strip of the bubble with filtering on and off.
+    await frame()
+    const region = await runJs(
+      `(() => { const b=document.querySelector('.ai-bubble .el-bubble-content').getBoundingClientRect(); return {x:Math.ceil(b.left)+32,y:Math.ceil(b.bottom)-8,width:100,height:3}; })()`
+    )
+    const blurred = (await win.webContents.capturePage(region)).toBitmap()
+    const unblurCss = await win.webContents.insertCSS(
+      '.ai-bubble .el-bubble-content { backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }'
+    )
+    await frame()
+    const plain = (await win.webContents.capturePage(region)).toBitmap()
+    await win.webContents.removeInsertedCSS(unblurCss)
+    assert.ok(blurred.length > 0 && blurred.length === plain.length)
+    let delta = 0
+    for (let i = 0; i < plain.length; i += 4)
+      for (let c = 0; c < 3; c++) delta += Math.abs(blurred[i + c] - plain[i + c])
+    assert.ok(delta / (plain.length * 0.75) > 5, 'bubble must actually blur wallpaper pixels')
   }
   await runJs(
-    `document.querySelector('.footer-actions button').click();document.getElementById('composer').focus()`
+    `document.querySelector('.ai-bubble .footer-actions button').click();document.getElementById('composer').focus()`
   )
   assert.ok(await runJs(`window.clicks===1 && document.activeElement.id==='composer'`))
   console.log(
-    'PASS settings template/locales and real Electron styles: flat actions, feather edge, readable last row and input focus'
+    'PASS settings template/locales and real Electron styles: real frosted bubbles, shadow-free controls, feather edge and input focus'
   )
 }
 app

@@ -1432,7 +1432,7 @@ html.dark .compaction-restore-btn:hover {
     border-radius: var(--bubble-radius);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.58) 0%, rgba(248, 246, 241, 0.42) 100%);
     border: 1px solid rgba(255, 255, 255, 0.4);
-    box-shadow: 0 8px 20px rgba(104, 81, 45, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.26);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
     backdrop-filter: blur(8px) saturate(118%);
     -webkit-backdrop-filter: blur(8px) saturate(118%);
     padding: 12px 16px 11px 16px;
@@ -1449,7 +1449,7 @@ html.dark .compaction-restore-btn:hover {
     border-radius: calc(var(--bubble-radius) + 2px);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.18) 100%);
     border: 1px solid rgba(255, 255, 255, 0.3);
-    box-shadow: 0 8px 20px rgba(104, 81, 45, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
     backdrop-filter: blur(8px) saturate(118%);
     -webkit-backdrop-filter: blur(8px) saturate(118%);
     padding: 14px 16px 12px 16px;
@@ -1552,7 +1552,7 @@ html.dark .chat-message .user-bubble {
   :deep(.el-bubble-content-wrapper .el-bubble-content) {
     background: linear-gradient(180deg, rgba(52, 56, 64, 0.6) 0%, rgba(31, 34, 40, 0.48) 100%);
     border: 1px solid rgba(255, 255, 255, 0.1);
-    box-shadow: 0 22px 44px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
 }
 
@@ -1560,7 +1560,7 @@ html.dark .chat-message .ai-bubble {
   :deep(.el-bubble-content-wrapper .el-bubble-content) {
     background: linear-gradient(180deg, rgba(29, 31, 36, 0.5) 0%, rgba(17, 18, 22, 0.36) 100%);
     border: 1px solid rgba(255, 255, 255, 0.08);
-    box-shadow: 0 24px 50px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
 }
 

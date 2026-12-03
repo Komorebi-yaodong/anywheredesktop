@@ -3,6 +3,7 @@ import { BrowserWindow, screen, nativeTheme } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
+import { realpathSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import icon from '../resources/icon.png?asset'
 import { getConfig, defaultConfig, saveSetting } from './core/data.js'
@@ -995,11 +996,28 @@ const conversationTaskDelivery = createConversationTaskDelivery({send: async (wi
 export const completeConversationTask = (windowId, result) => conversationTaskDelivery.complete(windowId, result)
 
 export function findLocalConversationWindow(dirPath, conversationId) {
-  if (!dirPath || !normalizeConversationMetadataId(conversationId)) return ''
+  if (typeof dirPath !== 'string' || !dirPath.trim() || !normalizeConversationMetadataId(conversationId)) return ''
+  const requestedDir = path.resolve(dirPath.trim())
+  const candidates = []
   for (const [windowId, location] of conversationDirectoryStore) {
     const win = multiStore.get(windowId)
-    if (location.conversationId === conversationId && location.dirPath
-      && path.resolve(location.dirPath) === path.resolve(dirPath) && win && !win.isDestroyed()) return windowId
+    if (location.conversationId !== conversationId || typeof location.dirPath !== 'string'
+      || !location.dirPath.trim() || !win || win.isDestroyed()) continue
+    const existingDir = path.resolve(location.dirPath.trim())
+    if (existingDir === requestedDir) return windowId
+    candidates.push([windowId, existingDir])
+  }
+
+  // Only resolve aliases for a live window with the same ID. Keep the final
+  // lookup synchronous so concurrent opens cannot create two writers.
+  if (candidates.length) {
+    let realDir
+    try { realDir = realpathSync.native(requestedDir) } catch { return '' }
+    for (const [windowId, existingDir] of candidates) {
+      try {
+        if (realpathSync.native(existingDir) === realDir) return windowId
+      } catch { /* An unresolved path is not evidence of the same store. */ }
+    }
   }
   return ''
 }
@@ -1245,12 +1263,11 @@ const dynamicBaseConfig =
   const conversationDir = openPayload?.conversation?.dirPath || openPayload?.conversation?.worktreeDir
     || openPayload?.conversation?.sessionData?.conversationStorage?.dirPath || fullConfig?.webdav?.localChatPath || ''
   if (targetType === 'window' && conversationId && conversationDir) {
-    for (const [existingId, location] of conversationDirectoryStore) {
-      if (location.conversationId !== conversationId || !location.dirPath
-        || path.resolve(location.dirPath) !== path.resolve(conversationDir)) continue
-      const existing = multiStore.get(existingId)
-      if (!existing || existing.isDestroyed()) continue
-      if (!isConversationHidden(openPayload) && openPayload?.preserveExistingVisibility !== true) revealRemoteConversationWindow(existingId)
+    const existingId = findLocalConversationWindow(conversationDir, conversationId)
+    if (existingId) {
+      if (openPayload.preserveExistingVisibility !== true && !isConversationHidden(openPayload)) {
+        revealRemoteConversationWindow(existingId)
+      }
       return { ok: true, type: targetType, id: existingId, reused: true }
     }
   }

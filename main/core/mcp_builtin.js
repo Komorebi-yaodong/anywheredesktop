@@ -16,7 +16,8 @@ import { fetchWebResource } from './webFetch.js'
 import * as MarkitdownModule from 'markitdown-js'
 import { encode as encodeTokens, decode as decodeTokens } from 'gpt-tokenizer'
 import { normalizeSummonTarget } from './conversationReferences.js'
-import { openSavedConversationWindow, openWindow, getWindowByRef, listWindows } from '../windowManager.js'
+import { canReadSummonReceipt, rememberSummonCaller, waitForSummonConversationId } from './summonConversationReceipt.js'
+import { openSavedConversationWindow, openWindow, getWindowByRef, getSavedSummonConversationId, listWindows } from '../windowManager.js'
 import { dispatchWindowEvent } from '../eventBus.js'
 import { MEMORY_TOOLS, createMemoryHandlers, memorySummaryDescription } from './memory.js'
 
@@ -1321,12 +1322,12 @@ IMPORTANT:
         },
         {
             name: "summon_agent",
-            description: "Open an existing saved LOCAL conversation by conversation_id, or summon a NEW blank agent with agent_name + text. Choose exactly one mode.\n\nExisting conversation: pass ONLY conversation_id explicitly disclosed by the user (or already known from the current conversation). Do not guess IDs or enumerate other saved conversations. Reuses its open window, or loads it without sending any message, changing settings, or clearing history/drafts. Returns window_id after initialization; then use read_agent_chats / continue_agent_chats. No text, agent_name, file_paths, enable_tools or model_route in this mode. A missing target is an error, never a new blank conversation.\n\nNew agent: requires agent_name and text; sends the initial task in a new blank window. Close only temporary NEW agent windows when finished; do not automatically close a user's existing conversation.",
+            description: "Open an existing saved LOCAL conversation by conversation_id, or summon a NEW blank agent with agent_name + text. Choose exactly one mode.\n\nExisting conversation: pass ONLY conversation_id explicitly disclosed by the user (or already known from the current conversation). Do not guess IDs or enumerate other saved conversations. Reuses its open window, or loads it without sending any message, changing settings, or clearing history/drafts. Returns window_id and the saved conversation_id after initialization; then use read_agent_chats / continue_agent_chats with window_id. No text, agent_name, file_paths, enable_tools or model_route in this mode. A missing target is an error, never a new blank conversation.\n\nNew agent: requires agent_name and text; sends the initial task in a new blank window. Returns window_id and, after a short wait, conversation_id if saved locally. Use read_agent_chats on this window to obtain the ID after a later save. Close only temporary NEW agent windows when finished; do not automatically close a user's existing conversation.",
             inputSchema: {
                 type: "object",
                 properties: {
                     agent_name: { type: "string", description: "New blank conversation only: exact agent name; mutually exclusive with conversation_id." },
-                    conversation_id: { type: "string", description: "Existing saved local conversation ID explicitly provided by the user. Pass this field alone; no initial message is sent. Returns its window_id." },
+                    conversation_id: { type: "string", description: "Existing saved local conversation ID explicitly provided by the user. Pass this field alone; no initial message is sent. Returns its window_id and conversation_id." },
                     text: { type: "string", description: "Required for a NEW agent only. Omit entirely when opening by conversation_id." },
                     file_paths: { type: "array", items: { type: "string" }, description: "Optional. Local absolute file paths to attach. Use this field ONLY when you already know the real absolute local paths (for example, paths explicitly provided by the user or returned by a tool). Never invent, guess, or infer paths from images/files visible in the current chat. If the user uploaded an image but no actual local path is available, DO NOT generate a path and DO NOT include this field." },
                     enable_tools: { type: "boolean", description: "Optional. If true, the summoned agent will be granted access to all built-in MCP tools (like file system, shell, web search, etc.), thereby expanding its local control capabilities." },
@@ -1342,7 +1343,7 @@ IMPORTANT:
         },
         {
             name: "read_agent_chats",
-            description: "Read chat history from an open window, including an existing conversation opened by summon_agent(conversation_id). Use the returned window_id, not the conversation_id. \nSMART BLOCKING: If you request the LATEST message (e.g. index=-1) and the agent is currently generating (Busy), this tool will BLOCK and WAIT until the generation is finished, then return the complete response. You don't need to poll repeatedly.\n\nINDEX RULES:\n- 0: System Prompt（if exists）.\n- 1: First user message.\n- -1: Latest message.\n\nUSAGE:\n1. Call WITHOUT 'message_index' to get the chat outline.\n2. Call WITH 'message_index=-1' to get the latest reply (will auto-wait if busy). AI Agent may return multiple messages (e.g. `message_index` may be `-2`, `-3`, etc.). which can include tool calls or other intermediate process information, so make sure to retrieve the specific message you actually need.",
+            description: "Read chat history from an open window, including an existing conversation opened by summon_agent(conversation_id). Use the returned window_id, not the conversation_id. Saved local conversation_id metadata is included for windows summoned by this conversation when available. \nSMART BLOCKING: If you request the LATEST message (e.g. index=-1) and the agent is currently generating (Busy), this tool will BLOCK and WAIT until the generation is finished, then return the complete response. You don't need to poll repeatedly.\n\nINDEX RULES:\n- 0: System Prompt（if exists）.\n- 1: First user message.\n- -1: Latest message.\n\nUSAGE:\n1. Call WITHOUT 'message_index' to get the chat outline.\n2. Call WITH 'message_index=-1' to get the latest reply (will auto-wait if busy). AI Agent may return multiple messages (e.g. `message_index` may be `-2`, `-3`, etc.). which can include tool calls or other intermediate process information, so make sure to retrieve the specific message you actually need.",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -3536,7 +3537,7 @@ ${agentStr}`;
                 const {config} = await getConfig();
                 if (!config?.webdav?.localChatPath) return 'Error: conversation_local_storage_required';
                 const windowId = await openSavedConversationWindow({dirPath: config.webdav.localChatPath, conversationId: target.conversationId, signal});
-                return `Existing conversation opened. Window ID: ${windowId}. No message was sent. Use read_agent_chats or continue_agent_chats with this window_id.`;
+                return `Existing conversation opened. Window ID: ${windowId}. No message was sent. Use read_agent_chats or continue_agent_chats with this window_id.\nconversation_id: ${target.conversationId}`;
             } catch (error) { return `Error opening conversation: ${error.message}`; }
         }
         const { agent_name, text, file_paths, enable_tools, model_route } = args || {};
@@ -3578,7 +3579,21 @@ ${agentStr}`;
             return `Error: Failed to create agent window.`;
         }
 
-        return `Agent summoned successfully. Window ID: ${senderId}`;
+        const win = getWindowByRef(senderId);
+        rememberSummonCaller(win, context);
+        const localDirectory = windowConfig.webdav?.localChatPath;
+        const hasLocalStorage = typeof localDirectory === 'string' && Boolean(localDirectory.trim());
+        const conversationId = win && hasLocalStorage ? await waitForSummonConversationId({
+            readId: () => getSavedSummonConversationId(senderId, win),
+            isAlive: () => !win.isDestroyed(),
+            signal
+        }) : '';
+        const receipt = conversationId
+            ? `\nconversation_id: ${conversationId}`
+            : hasLocalStorage
+                ? '\nLocal save not confirmed yet. read_agent_chats can return conversation_id once saved.'
+                : '\nNo local conversation directory configured; no conversation_id yet.';
+        return `Agent summoned successfully. Window ID: ${senderId}${receipt}`;
     },
 
     list_agent_chats: async (args, context, signal) => {
@@ -3621,10 +3636,14 @@ ${agentStr}`;
 
         if (!win || win.isDestroyed()) return `[System Notice]: Target Window (ID: ${window_id}) is already closed or does not exist.`;
 
+        const withSummonReceipt = (text) => {
+            const id = canReadSummonReceipt(win, context) ? getSavedSummonConversationId(window_id, win) : '';
+            return id ? `conversation_id: ${id}\n\n${text}` : text;
+        };
         try {
             const apiReady = await win.webContents.executeJavaScript('Boolean(window.__AGENT_API__)').catch(() => false);
             if (!apiReady) {
-                return `[System Notice]: Could not read chats from window ${window_id}. API not ready.`;
+                return withSummonReceipt(`[System Notice]: Could not read chats from window ${window_id}. API not ready.`);
             }
 
             const chatLength = await win.webContents.executeJavaScript('window.__AGENT_API__.getChatLength()').catch(() => 0);
@@ -3658,14 +3677,14 @@ ${agentStr}`;
 
             if (message_index === undefined || message_index === null) {
                 const outline = await win.webContents.executeJavaScript('window.__AGENT_API__.getOutline()').catch(() => null);
-                if (!outline) return `[System Notice]: Could not read chats from window ${window_id}. API not ready.${timeoutMsg}`;
-                return `${String(outline).slice(safeOffset, safeOffset + safeLength)}${timeoutMsg}`;
+                if (!outline) return withSummonReceipt(`[System Notice]: Could not read chats from window ${window_id}. API not ready.${timeoutMsg}`);
+                return withSummonReceipt(`${String(outline).slice(safeOffset, safeOffset + safeLength)}${timeoutMsg}`);
             }
 
             const msg = await win.webContents.executeJavaScript(`window.__AGENT_API__.readChatMessage(${JSON.stringify(message_index)}, ${safeOffset}, ${safeLength})`).catch(() => null);
-            if (!msg) return `[System Notice]: Could not read chats from window ${window_id}. API not ready.${timeoutMsg}`;
+            if (!msg) return withSummonReceipt(`[System Notice]: Could not read chats from window ${window_id}. API not ready.${timeoutMsg}`);
 
-            return `${msg}${timeoutMsg}`;
+            return withSummonReceipt(`${msg}${timeoutMsg}`);
 
         } catch (e) {
             return `Error communicating with window: ${e.message}`;

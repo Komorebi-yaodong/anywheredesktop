@@ -1793,6 +1793,15 @@ export function getConversationWindowDirectory(windowRef, conversationId) {
 }
 
 
+// Single live window only. Storage details remain private to Main.
+export function getSavedSummonConversationId(windowRef, win) {
+  if (multiStore.get(windowRef) !== win || !win || win.isDestroyed()) return ''
+  const location = conversationDirectoryStore.get(windowRef)
+  const status = windowMetadataStore.get(windowRef)
+  if (!status?.rendererReady || !location?.savedSummon || !location.dirPath || status.conversationId !== location.conversationId) return ''
+  return normalizeConversationMetadataId(location.conversationId)
+}
+
 export function updateConversationWindowMetadata(windowRef = '', input = {}) {
   const normalizedRef = typeof windowRef === 'string' ? windowRef.trim() : ''
   const current = windowMetadataStore.get(normalizedRef)
@@ -1804,7 +1813,12 @@ export function updateConversationWindowMetadata(windowRef = '', input = {}) {
   const source = input && typeof input === 'object' && !Array.isArray(input) ? input : {}
   const conversationId = normalizeConversationMetadataId(source.conversationId)
 
-  if (typeof source.dirPath === 'string' && source.dirPath.trim()) conversationDirectoryStore.set(normalizedRef, {conversationId, dirPath: source.dirPath.trim()})
+  const dirPath = typeof source.dirPath === 'string' ? source.dirPath.trim() : ''
+  if (dirPath) {
+    conversationDirectoryStore.set(normalizedRef, {conversationId, dirPath, savedSummon: source.summonedConversationSaved === true})
+  } else if (!conversationId) {
+    conversationDirectoryStore.delete(normalizedRef)
+  }
   const title = typeof source.title === 'string' ? source.title.trim().slice(0, 240) : ''
   const next = {
     ...current,

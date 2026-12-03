@@ -645,6 +645,7 @@ const AIAvart = ref(defaultAiAvatarUrl);
 const favicon = ref(defaultAiAvatarUrl);
 const CODE = ref("");
 const conversationOwnerId = ref('');
+let summonConversationOwnerId = '';
 
 const ensureConversationOwnerId = () => {
   if (typeof conversationOwnerId.value === 'string' && conversationOwnerId.value.trim()) {
@@ -2644,6 +2645,9 @@ const buildConversationWindowStatus = () => ({
   conversationId: typeof currentConversationStorage.value?.conversationId === 'string'
     ? currentConversationStorage.value.conversationId
     : '',
+  summonedConversationSaved: Boolean(summonConversationOwnerId && summonConversationOwnerId === conversationOwnerId.value
+    && currentConversationStorage.value?.format === 'sqlite'
+    && currentConversationStorage.value?.storageMode === 'local' && !remoteConversationDeleted.value),
   title: typeof defaultConversationName.value === 'string' ? defaultConversationName.value : '',
   revision: Math.max(0, Number(currentConversationStorage.value?.revision) || 0),
   busy: loading.value || compacting.value || isPreparingSend.value,
@@ -2673,6 +2677,7 @@ watch([
   remoteCommandAdapterReady,
   () => currentConversationStorage.value?.conversationId,
   () => currentConversationStorage.value?.revision,
+  conversationOwnerId,
   defaultConversationName,
   loading,
   compacting,
@@ -6717,6 +6722,7 @@ onMounted(async () => {
   };
 
   const initializeWindow = async (data = null) => {
+    summonConversationOwnerId = '';
     remoteHiddenWriter.value = data?.remoteHidden === true;
     mobileControlActive.value = data?.mobileControlled === true || data?.remoteHidden === true;
     conversationUiHidden.value = data?.desktopHidden === true || data?.remoteHidden === true;
@@ -6846,6 +6852,7 @@ onMounted(async () => {
         // 标记需要直接发送
         shouldDirectSend = true;
       } else if (data.type === "summon") {
+        summonConversationOwnerId = ensureConversationOwnerId();
         defaultConversationName.value = buildConversationTimestampedBasename('召唤', { force: false, includeCode: true, includeSummonPrefix: false }) || `召唤-${CODE.value}-${buildConversationTimestampSuffix()}`;
         if (data.summonData) {
           const { text, file_paths, enable_tools } = data.summonData;

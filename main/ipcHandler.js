@@ -90,6 +90,8 @@ function bindSubAgentImageCodec(event, context) {
   const frameUrl = frame?.url
   return {
     ...context,
+    // Only Main can identify the top-level window that invoked the MCP tool.
+    agentCallerWindowId: frame && frame === sender.mainFrame ? getWindowRefByWebContentsId(sender.id) || '' : '',
     optimizeSubAgentImage: async (result, signal) => {
       if (!frameUrl || sender.isDestroyed() || frame.detached || frame !== sender.mainFrame || frame.url !== frameUrl) {
         throw new Error('The originating chat frame is unavailable.')

@@ -187,7 +187,7 @@ const getProviderStyle = (providerName) => {
         :model-value="modelValue" 
         @update:model-value="handleClose" 
         width="70%"
-        custom-class="model-dialog no-header-dialog adaptive-dialog" 
+        class="model-dialog no-header-dialog adaptive-dialog chat-glass" modal-class="chat-glass-overlay"
         @opened="handleOpened"
         :show-close="false"
     >

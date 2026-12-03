@@ -12294,7 +12294,8 @@ const scrollToMessageByIndex = async (index) => {
               @edit-message="handleEditMessage" @cancel-tool-call="handleCancelToolCall"
               @submit-choice="handleChoiceSubmit" @restore-compact="handleRestoreCompact" />
           </el-main>
-          <div class="chat-edge-feather" aria-hidden="true"></div>
+          <div class="chat-edge-feather chat-edge-feather--top" aria-hidden="true"></div>
+          <div class="chat-edge-feather chat-edge-feather--bottom" aria-hidden="true"></div>
         </div>
 
         <div class="unified-nav-sidebar" v-if="chat_show.length > 0">
@@ -12401,7 +12402,7 @@ const scrollToMessageByIndex = async (index) => {
     @update:provider-collapse-states="handleProviderCollapseStatesChange"
     @select="handleChangeModel" @save-model="handleSaveModel" />
 
-  <el-dialog v-model="systemPromptDialogVisible" title="" custom-class="system-prompt-dialog" width="60%"
+  <el-dialog v-model="systemPromptDialogVisible" title="" class="system-prompt-dialog chat-glass" modal-class="chat-glass-overlay" width="60%"
     :show-close="false" :lock-scroll="false" :append-to-body="true" center :close-on-click-modal="true"
     :close-on-press-escape="true">
     <template #header="{ close, titleId, titleClass }">
@@ -12425,7 +12426,7 @@ const scrollToMessageByIndex = async (index) => {
       @click="handleDownloadImageFromViewer(imageViewerSrcList[currentImageViewerIndex])" title="下载图片" />
   </div>
 
-  <el-dialog v-model="isMcpDialogVisible" width="80%" custom-class="mcp-dialog no-header-dialog" @close="focusOnInput"
+  <el-dialog v-model="isMcpDialogVisible" width="80%" class="mcp-dialog no-header-dialog chat-glass" modal-class="chat-glass-overlay" @close="focusOnInput"
     :show-close="false">
     <template #header>
       <div style="display: none;"></div>
@@ -12550,7 +12551,7 @@ const scrollToMessageByIndex = async (index) => {
     </template>
   </el-dialog>
 
-  <el-dialog v-model="isSkillDialogVisible" width="80%" custom-class="mcp-dialog no-header-dialog" :show-close="false">
+  <el-dialog v-model="isSkillDialogVisible" width="80%" class="mcp-dialog no-header-dialog chat-glass" modal-class="chat-glass-overlay" :show-close="false">
     <template #header>
       <div style="display: none;"></div>
     </template>
@@ -12699,10 +12700,9 @@ html.dark {
 .el-dialog {
   border-radius: 8px !important;
   overflow: hidden;
-  background-color: var(--el-bg-color) !important;
 }
 
-html.dark .el-dialog {
+.el-dialog:not(.chat-glass) {
   background-color: var(--el-bg-color) !important;
 }
 
@@ -12849,7 +12849,6 @@ html.dark .system-prompt-dialog .el-dialog__header {
 }
 
 .system-prompt-dialog {
-  background-color: var(--el-bg-color-overlay) !important;
   border-radius: 12px !important;
   box-shadow: var(--el-box-shadow-light);
 }
@@ -12878,12 +12877,7 @@ html.dark .system-prompt-dialog {
 
 .system-prompt-full-content .el-textarea__inner {
   box-shadow: none !important;
-  background-color: var(--el-fill-color-light) !important;
   max-height: 60vh;
-}
-
-html.dark .system-prompt-full-content .el-textarea__inner {
-  background-color: var(--el-fill-color-dark) !important;
 }
 
 /* Filename Prompt Dialog */
@@ -13580,7 +13574,8 @@ html.dark .app-container {
   /* A mask on this scrolling ancestor would isolate the bubbles from the wallpaper. */
   flex-grow: 1;
   min-height: 0;
-  padding: 8px 18px var(--chat-edge-fade) 12px;
+  padding: 0 18px var(--chat-edge-fade) 12px;
+  scroll-padding-block: var(--chat-edge-fade);
   margin: 0;
   overflow-y: auto;
   scroll-behavior: auto !important;
@@ -13592,11 +13587,20 @@ html.dark .app-container {
 
 .chat-edge-feather {
   position: absolute;
-  inset: auto 0 0;
+  inset-inline: 0;
   height: var(--chat-edge-fade);
   z-index: 1;
   pointer-events: none;
   backdrop-filter: blur(5px);
+}
+
+.chat-edge-feather--top {
+  top: 0;
+  mask-image: linear-gradient(to bottom, #000, transparent);
+}
+
+.chat-edge-feather--bottom {
+  bottom: 0;
   mask-image: linear-gradient(to bottom, transparent, #000);
 }
 
@@ -13958,48 +13962,15 @@ html.dark .app-container :deep(.chat-input-area-vertical) {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
-.app-container :deep(.el-dialog),
-.app-container :deep(.el-message-box),
-.app-container :deep(.option-selector-wrapper),
-.app-container :deep(.waveform-display-area),
-.app-container :deep(.mcp-quick-select) {
+.app-container :deep(.waveform-display-area) {
   background: rgba(255, 255, 255, 0.62) !important;
   border: 1px solid rgba(255, 255, 255, 0.32) !important;
-  box-shadow: 0 12px 28px rgba(99, 80, 52, 0.08) !important;
-  backdrop-filter: blur(12px) saturate(125%) !important;
-  -webkit-backdrop-filter: blur(12px) saturate(125%) !important;
+  backdrop-filter: blur(12px) saturate(125%);
 }
 
-html.dark .app-container :deep(.el-dialog),
-html.dark .app-container :deep(.el-message-box),
-html.dark .app-container :deep(.option-selector-wrapper),
-html.dark .app-container :deep(.waveform-display-area),
-html.dark .app-container :deep(.mcp-quick-select) {
+html.dark .app-container :deep(.waveform-display-area) {
   background: rgba(20, 21, 25, 0.72) !important;
   border-color: rgba(255, 255, 255, 0.12) !important;
-  box-shadow: 0 24px 54px rgba(0, 0, 0, 0.34) !important;
-}
-
-.app-container :deep(.el-dialog__header),
-.app-container :deep(.el-dialog__body),
-.app-container :deep(.el-dialog__footer),
-.app-container :deep(.el-message-box__header),
-.app-container :deep(.el-message-box__content),
-.app-container :deep(.el-message-box__btns),
-.app-container :deep(.option-selector-wrapper .el-scrollbar__view) {
-  background-color: transparent !important;
-}
-
-.app-container :deep(.el-dialog .el-textarea__inner),
-.app-container :deep(.el-dialog .el-input__wrapper) {
-  background-color: rgba(255, 255, 255, 0.36) !important;
-  backdrop-filter: blur(8px) saturate(118%) !important;
-  -webkit-backdrop-filter: blur(8px) saturate(118%) !important;
-}
-
-html.dark .app-container :deep(.el-dialog .el-textarea__inner),
-html.dark .app-container :deep(.el-dialog .el-input__wrapper) {
-  background-color: rgba(0, 0, 0, 0.28) !important;
 }
 
 .app-container :deep(.recording-status-text) {

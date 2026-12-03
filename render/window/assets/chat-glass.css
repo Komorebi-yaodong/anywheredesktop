@@ -1,0 +1,52 @@
+/* Conversation window only. Explicit classes also reach dialogs teleported to body. */
+.chat-glass,
+.el-dialog.chat-glass,
+.el-message-box {
+  --chat-glass-surface: rgba(249, 251, 255, 0.62);
+  --chat-glass-edge: rgba(255, 255, 255, 0.38);
+  --chat-glass-card: rgba(255, 255, 255, 0.19);
+  --chat-glass-active: rgba(255, 255, 255, 0.4);
+  background: var(--chat-glass-surface) !important;
+  border: 1px solid var(--chat-glass-edge) !important;
+  backdrop-filter: blur(16px) saturate(130%);
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
+}
+
+html.dark .chat-glass,
+html.dark .el-dialog.chat-glass,
+html.dark .el-message-box {
+  --chat-glass-surface: rgba(20, 24, 31, 0.68);
+  --chat-glass-edge: rgba(255, 255, 255, 0.13);
+  --chat-glass-card: rgba(255, 255, 255, 0.055);
+  --chat-glass-active: rgba(255, 255, 255, 0.13);
+}
+
+.el-overlay.chat-glass-overlay {
+  background-color: rgba(14, 20, 29, 0.16);
+}
+
+html.dark .el-overlay.chat-glass-overlay {
+  background-color: rgba(0, 0, 0, 0.24);
+}
+
+.chat-glass.el-dialog :is(.el-dialog__header, .el-dialog__body, .el-dialog__footer),
+.chat-glass.option-selector-wrapper .el-scrollbar__view {
+  background: transparent;
+}
+
+.chat-glass :is(.el-input__wrapper, .el-textarea__inner, .el-select__wrapper),
+.el-dialog.chat-glass .mcp-server-item-wrapper,
+.el-dialog.chat-glass .mcp-tools-panel,
+.el-dialog.chat-glass .compact-section-card {
+  background-color: var(--chat-glass-card);
+}
+
+.el-dialog.chat-glass .mcp-server-item-wrapper:hover,
+.el-dialog.chat-glass .mcp-server-item.is-checked,
+.chat-glass :is(.el-input__wrapper, .el-textarea__inner, .el-select__wrapper).is-focus {
+  background-color: var(--chat-glass-active);
+}
+
+.chat-glass.el-dialog .el-textarea__inner:focus {
+  background-color: var(--chat-glass-active);
+}

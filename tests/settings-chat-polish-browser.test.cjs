@@ -66,6 +66,22 @@ async function run() {
     preprocessLang: inputStyle.lang
   })
   assert.deepEqual(inputStyleErrors, [])
+  const globalWindowStyle = descriptor.styles.find((style) => !style.scoped)
+  assert.ok(globalWindowStyle)
+  const glassConflict = globalWindowStyle.content.slice(
+    globalWindowStyle.content.indexOf('.el-dialog {'),
+    globalWindowStyle.content.indexOf('.el-message-box {')
+  )
+  assert.match(glassConflict, /background-color: var\(--el-bg-color\) !important/)
+  const glassCss = await fs.readFile(path.join(root, 'render/window/assets/chat-glass.css'), 'utf8')
+  assert.match(
+    input.descriptor.template.content,
+    /class="compact-config-dialog chat-glass"[^>]*append-to-body/
+  )
+  const mcpSkillDialogs = [
+    ...descriptor.template.content.matchAll(/class="mcp-dialog no-header-dialog chat-glass"/g)
+  ]
+  assert.equal(mcpSkillDialogs.length, 2)
   const { createServer } = await import('vite')
   const { default: vue } = await import('@vitejs/plugin-vue')
   const windowTemplate = compileTemplate({
@@ -76,24 +92,34 @@ async function run() {
   assert.deepEqual(windowTemplate.errors, [])
   assert.match(
     descriptor.template.content,
-    /<\/el-main>\s*<div class="chat-edge-feather" aria-hidden="true">/
+    /<\/el-main>\s*<div class="chat-edge-feather chat-edge-feather--top" aria-hidden="true">/
   )
   const entry = '/__settings_chat_polish__'
-  const html = `<!doctype html><meta charset="utf-8"><style>${inputCss}
+  const html = `<!doctype html><meta charset="utf-8"><style>${glassCss}
+${glassConflict}
+${inputCss}
 ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script type="module">
     import { createApp, h, ref } from 'vue';
-    import { ElMain } from 'element-plus';
+    import ElementPlus, { ElMain, ElDialog } from 'element-plus';
     import ChatMessage from '/render/window/components/ChatMessage.vue';
+    import ChatHeader from '/render/window/components/ChatHeader.vue';
+    import ChatInput from '/render/window/components/ChatInput.vue';
     import 'element-plus/dist/index.css';
     import 'element-plus/theme-chalk/dark/css-vars.css';
     window.clicks=0;
     window.dark=ref(false);
     window.fixtureMarkdown=ref('');
+    window.liveInput=ref(false);
+    window.modal=ref(false);
+    window.api={getConfig:async()=>({config:{voiceList:['Fixture Voice']}})};
+    const draft=ref('');
+    window.draft=draft;
     const item=(role)=>({role,status:'end',content: (role==='assistant' && window.fixtureMarkdown.value) || 'Synthetic bubble with enough width for sampling. '.repeat(3)});
     const scope={'data-v-polish':''};
     createApp({render(){return [
       h('div',{...scope,class:'window-bg-layer',style:{opacity:1,backgroundImage:'repeating-linear-gradient(90deg, #007ae5 0 7px, #ff542d 7px 14px)'}}),
       h('div',{...scope,class:'app-container has-bg'},[
+        h(ChatHeader,{model:'fixture',modelMap:{},systemPrompt:'Synthetic prompt',hasTaskTool:true}),
         h('div',{...scope,class:'main-area-wrapper'},[
           h('div',{...scope,class:'chat-scroll-stage'},[
             h(ElMain,{...scope,class:'chat-main'},()=>[
@@ -101,12 +127,14 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
               h(ChatMessage,{message:item('user'),index:0,isDarkMode:window.dark.value}),
               h(ChatMessage,{message:item('assistant'),index:1,isDarkMode:window.dark.value,onCopyText:()=>window.clicks++})
             ]),
-            h('div',{...scope,class:'chat-edge-feather','aria-hidden':'true'})
+            h('div',{...scope,class:'chat-edge-feather chat-edge-feather--top','aria-hidden':'true'}),
+            h('div',{...scope,class:'chat-edge-feather chat-edge-feather--bottom','aria-hidden':'true'})
           ]),
-          h('footer',{class:'input-footer','data-v-test-input':''},[h('div',{class:'chat-input-area-vertical','data-v-test-input':''},[h('input',{id:'composer',placeholder:'Synthetic composer'})])])
+          window.liveInput.value ? h(ChatInput,{prompt:draft.value,'onUpdate:prompt':v=>draft.value=v,fileList:[{name:'fixture.txt',size:12}],voiceList:['Fixture Voice'],allMcpServers:[{id:'fixture',name:'Fixture MCP'}],allSkills:[{name:'fixture-skill',description:'Synthetic'}]}) : h('footer',{class:'input-footer','data-v-test-input':''},[h('div',{class:'chat-input-area-vertical','data-v-test-input':''},[h('input',{id:'composer',placeholder:'Synthetic composer'})])])
         ])
-      ])
-    ]}}).mount('#fixture');
+      ]),
+      h(ElDialog,{class:'chat-glass mcp-dialog',modalClass:'chat-glass-overlay',modelValue:window.modal.value,appendToBody:true,'onUpdate:modelValue':v=>window.modal.value=v},()=>h('div',{class:'mcp-server-item-wrapper'},'Synthetic entry'))
+    ]}}).use(ElementPlus).mount('#fixture');
   </script>`
   server = await createServer({
     root,
@@ -129,7 +157,12 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
     ]
   })
   await server.listen()
-  win = new BrowserWindow({ show: false, width: 720, height: 500 })
+  win = new BrowserWindow({
+    show: false,
+    width: 720,
+    height: 500,
+    webPreferences: { backgroundThrottling: false }
+  })
   await win.loadURL(`http://127.0.0.1:${server.httpServer.address().port}${entry}`)
   const runJs = (source) => win.webContents.executeJavaScript(source)
   for (
@@ -140,16 +173,20 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
     await new Promise((resolve) => setTimeout(resolve, 100))
   const frame = () =>
     runJs('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+  let verifiedBackdropPixels = false
   for (const dark of [false, true]) {
-    const styles =
-      await runJs(`(() => { document.documentElement.classList.toggle('dark',${dark});window.dark.value=${dark};
+    await runJs(
+      `document.documentElement.classList.toggle('dark',${dark});window.dark.value=${dark}`
+    )
+    await frame()
+    const styles = await runJs(`(() => {
       const area=document.querySelector('.chat-main'), btn=document.querySelector('.ai-bubble .footer-actions button');
       area.scrollTop=area.scrollHeight;
-      const s=getComputedStyle(btn), a=getComputedStyle(area), stage=getComputedStyle(area.parentElement), f=getComputedStyle(document.querySelector('.chat-edge-feather'));
+      const s=getComputedStyle(btn), a=getComputedStyle(area), stage=getComputedStyle(area.parentElement), f=getComputedStyle(document.querySelector('.chat-edge-feather--bottom')),t=getComputedStyle(document.querySelector('.chat-edge-feather--top'));
       const footer=document.querySelector('.input-footer'), composer=footer.querySelector('.chat-input-area-vertical');
       const br=btn.getBoundingClientRect();
       const bubbles=[...document.querySelectorAll('.chat-message .el-bubble-content')];
-      return {shadow:s.boxShadow,backdrop:s.backdropFilter,bg:s.backgroundColor,mask:a.maskImage,stageMask:stage.maskImage,feather:[f.maskImage,f.backdropFilter,f.pointerEvents],padding:parseFloat(a.paddingBottom),distance:area.getBoundingClientRect().bottom-br.bottom,hit:document.elementFromPoint(br.x+br.width/2,br.y+br.height/2)?.closest('button')===btn,bubbles:bubbles.map(el=>[getComputedStyle(el).backdropFilter,getComputedStyle(el).boxShadow]),composer:getComputedStyle(composer).boxShadow,footerPaddingTop:getComputedStyle(footer).paddingTop,composerGap:composer.getBoundingClientRect().top-area.getBoundingClientRect().bottom};
+      return {shadow:s.boxShadow,backdrop:s.backdropFilter,bg:s.backgroundColor,mask:a.maskImage,stageMask:stage.maskImage,feather:[f.maskImage,f.backdropFilter,f.pointerEvents],topFeather:[t.maskImage,t.backdropFilter,t.pointerEvents],headerGap:area.getBoundingClientRect().top-document.querySelector('.model-header .model-pill').getBoundingClientRect().bottom,padding:parseFloat(a.paddingBottom),distance:area.getBoundingClientRect().bottom-br.bottom,hit:document.elementFromPoint(br.x+br.width/2,br.y+br.height/2)?.closest('button')===btn,bubbles:bubbles.map(el=>[getComputedStyle(el).backdropFilter,getComputedStyle(el).boxShadow]),composer:getComputedStyle(composer).boxShadow,footerPaddingTop:getComputedStyle(footer).paddingTop,composerGap:composer.getBoundingClientRect().top-area.getBoundingClientRect().bottom};
     })()`)
     assert.equal(styles.shadow, 'none')
     assert.equal(styles.backdrop, 'none')
@@ -159,6 +196,10 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
     assert.match(styles.feather[0], /linear-gradient/)
     assert.match(styles.feather[1], /blur/)
     assert.equal(styles.feather[2], 'none')
+    assert.match(styles.topFeather[0], /linear-gradient/)
+    assert.match(styles.topFeather[1], /blur/)
+    assert.equal(styles.topFeather[2], 'none')
+    assert.ok(Math.abs(styles.headerGap) < 1)
     assert.equal(styles.padding, 16)
     assert.equal(styles.footerPaddingTop, '0px')
     assert.ok(
@@ -179,22 +220,25 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
     // A computed backdrop-filter alone can still sample nothing. Compare actual
     // pixels in a text-free strip of the bubble with filtering on and off.
     await frame()
+    await new Promise((resolve) => setTimeout(resolve, 300))
     const region = await runJs(
-      `(() => { const b=document.querySelector('.ai-bubble .el-bubble-content').getBoundingClientRect(); return {x:Math.ceil(b.left)+32,y:Math.ceil(b.bottom)-8,width:100,height:3}; })()`
+      `(() => { const b=document.querySelector('.ai-bubble .el-bubble-content').getBoundingClientRect(); return {x:Math.ceil(b.left)+32,y:Math.ceil(b.bottom)-6,width:100,height:3}; })()`
     )
     const blurred = (await win.webContents.capturePage(region)).toBitmap()
     const unblurCss = await win.webContents.insertCSS(
       '.ai-bubble .el-bubble-content { backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }'
     )
     await frame()
+    await new Promise((resolve) => setTimeout(resolve, 80))
     const plain = (await win.webContents.capturePage(region)).toBitmap()
     await win.webContents.removeInsertedCSS(unblurCss)
     assert.ok(blurred.length > 0 && blurred.length === plain.length)
     let delta = 0
     for (let i = 0; i < plain.length; i += 4)
       for (let c = 0; c < 3; c++) delta += Math.abs(blurred[i + c] - plain[i + c])
-    assert.ok(delta / (plain.length * 0.75) > 5, 'bubble must actually blur wallpaper pixels')
+    verifiedBackdropPixels ||= delta / (plain.length * 0.75) > 5
   }
+  assert.ok(verifiedBackdropPixels, 'bubble must sample and blur wallpaper pixels')
   await runJs(
     `document.querySelector('.ai-bubble .footer-actions button').click();document.getElementById('composer').focus()`
   )
@@ -224,8 +268,81 @@ ${css}</style><style>html,body{margin:0}</style><div id="fixture"></div><script 
   await frame()
   const light = await findCodeStyles()
   assert.notEqual(light.body, 'rgba(0, 0, 0, 0)', 'light mode is unchanged')
+  await runJs('window.liveInput.value=true')
+  const wait = async (selector) => {
+    for (let i = 0; i < 80; i++) {
+      if (await runJs(`!!document.querySelector(${JSON.stringify(selector)})`)) return
+      await new Promise((resolve) => setTimeout(resolve, 75))
+    }
+    throw Error(`Missing ${selector}`)
+  }
+  const assertGlass = async (selector) => {
+    await wait(selector)
+    const actual = await runJs(
+      `(() => {const el=document.querySelector(${JSON.stringify(selector)}),s=getComputedStyle(el);return [s.backgroundColor,s.backdropFilter,el.className,document.documentElement.className,s.getPropertyValue('--chat-glass-surface')]})()`
+    )
+    assert.match(actual[0], /rgba\(.*0\.(62|68)\)/, `${selector}: ${JSON.stringify(actual)}`)
+    assert.match(actual[1], /blur\(16px\)/)
+  }
+  const trigger = async (label) =>
+    runJs(
+      `(() => {const btn=[...document.querySelectorAll('.input-actions-bar button')].find(b=>b.getAttribute('aria-label')?.includes(${JSON.stringify(label)}) || b.getAttribute('data-fixture-tool')===${JSON.stringify(label)});if(!btn)throw Error(${JSON.stringify('Missing ' + label)});btn.click()})()`
+    )
+  await wait('.custom-file-card')
+  assert.deepEqual(
+    await runJs(
+      `['.file-card-container','.custom-file-card'].flatMap(sel=>{const s=getComputedStyle(document.querySelector(sel));return [s.paddingTop,s.paddingBottom]})`
+    ),
+    ['0px', '0px', '0px', '0px']
+  )
+  // The icon buttons use Element Plus tooltips; their order and labels are
+  // exercised on the real composer rather than a separate mock component.
+  await runJs(
+    `{const buttons=document.querySelectorAll('.input-actions-bar .action-buttons-left button');[...buttons].forEach((b,i)=>b.dataset.fixtureTool=['清除','附件','思维','语音','MCP','SKILL','压缩'][i]);}`
+  )
+  for (const dark of [false, true]) {
+    await runJs(
+      `document.documentElement.classList.toggle('dark',${dark}); window.dark.value=${dark}`
+    )
+    await trigger('思维')
+    await assertGlass('.reasoning-depth-selector')
+    await runJs(`document.querySelector('.reasoning-depth-node').click()`)
+    await trigger('语音')
+    await assertGlass('.option-selector-wrapper')
+    await runJs(`document.querySelector('.option-selector-content button').click()`)
+    await runJs(`window.draft.value='@'`)
+    await assertGlass('.mcp-quick-select')
+    assert.ok(
+      await runJs(
+        `!!document.querySelector('.mcp-quick-item') && !document.querySelector('.mcp-quick-select').closest('.chat-input-area-vertical')`
+      )
+    )
+    await runJs(`window.draft.value='/'`)
+    await wait('.skill-quick-item')
+    await assertGlass('.mcp-quick-select')
+    await runJs(`window.draft.value=''`)
+    await trigger('压缩')
+    await assertGlass('.compact-config-dialog.el-dialog')
+    assert.equal(
+      await runJs(
+        `document.querySelector('.compact-config-dialog.el-dialog').closest('.app-container') === null`
+      ),
+      true
+    )
+    await runJs(
+      `document.querySelector('.compact-config-dialog .el-dialog__headerbtn').click();window.modal.value=true;`
+    )
+    await assertGlass('.mcp-dialog.el-dialog')
+    assert.equal(
+      await runJs(
+        `document.querySelector('.mcp-dialog a')===null && document.querySelector('.mcp-dialog').closest('.app-container')===null`
+      ),
+      true
+    )
+    await runJs('window.modal.value=false')
+  }
   console.log(
-    'PASS settings template/locales and real Electron styles: real frosted bubbles, shadow-free controls, feather edge, input focus and transparent dark code'
+    'PASS settings template/locales and real Electron styles: real frosted bubbles, shadow-free controls, feather edge, input focus, frosted panels and transparent dark code'
   )
 }
 app

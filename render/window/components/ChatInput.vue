@@ -1011,7 +1011,7 @@ defineExpose({ focus, senderRef, isRecording });
         <el-row v-if="isAudioSourceSelectorVisible" class="option-selector-row">
             <el-col :span="0" />
             <el-col :span="24">
-                <div class="option-selector-wrapper" ref="audioSourceSelectorRef">
+                <div class="option-selector-wrapper chat-glass" ref="audioSourceSelectorRef">
                     <div class="option-selector-content">
                         <el-text tag="b" class="selector-label">选择音源</el-text>
                         <el-divider direction="vertical" />
@@ -1026,7 +1026,7 @@ defineExpose({ focus, senderRef, isRecording });
         <el-row v-if="isReasoningSelectorVisible" class="option-selector-row">
             <el-col :span="0" />
             <el-col :span="24">
-                <section class="reasoning-depth-selector" ref="reasoningSelectorRef" aria-label="思维深度">
+                <section class="reasoning-depth-selector chat-glass" ref="reasoningSelectorRef" aria-label="思维深度">
                     <div class="reasoning-depth-track" role="radiogroup" aria-label="思维深度选项">
                         <button v-for="option in reasoningEffortOptions" :key="option.value" type="button"
                             class="reasoning-depth-node" :class="{ active: normalizeReasoningEffort(tempReasoningEffort) === option.value }"
@@ -1044,7 +1044,7 @@ defineExpose({ focus, senderRef, isRecording });
         <el-row v-if="isVoiceSelectorVisible" class="option-selector-row">
             <el-col :span="0" />
             <el-col :span="24">
-                <el-scrollbar class="option-selector-wrapper" ref="voiceSelectorRef">
+                <el-scrollbar class="option-selector-wrapper chat-glass" ref="voiceSelectorRef">
                     <div class="option-selector-content">
                         <el-text tag="b" class="selector-label">选择音色</el-text>
                         <el-divider direction="vertical" />
@@ -1064,96 +1064,96 @@ defineExpose({ focus, senderRef, isRecording });
 
         <el-row>
             <el-col :span="0" />
-            <el-col :span="24">
+            <el-col :span="24" class="composer-popup-anchor">
+                <div v-if="showMcpQuickSelect && filteredMcpList.length > 0" class="mcp-quick-select chat-glass">
+                    <!-- 顶部提示栏 -->
+                    <div class="mcp-quick-header">
+                        <span class="header-title">MCP快捷选择</span>
+                        <span class="header-hint">Esc 取消 <span class="divider">|</span> ⇅ 选择 <span
+                                class="divider">|</span> Enter/数字键 确认</span>
+                    </div>
+
+                    <!-- 滚动列表区域 -->
+                    <div class="mcp-quick-list-scroll">
+                        <div v-for="(server, idx) in filteredMcpList" :key="server.id" class="mcp-quick-item"
+                            :class="{ 'highlighted': idx === mcpHighlightIndex, 'active': activeMcpIds.includes(server.id) }"
+                            @mousedown.prevent="handleMcpClick(server)">
+                            <div class="mcp-item-left">
+                                <span class="mcp-index-badge">{{ idx }}</span>
+                                <span class="mcp-name">{{ server.name }}</span>
+                                <div class="mcp-tags">
+                                    <!-- 显式显示类型标签 -->
+                                    <span v-if="server.type" class="mcp-tag type-tag">{{
+                                        getDisplayTypeName(server.type) }}</span>
+                                    <!-- 原有的用户标签 -->
+                                    <span v-for="tag in (server.tags || []).slice(0, 2)" :key="tag"
+                                        class="mcp-tag">{{ tag }}</span>
+                                </div>
+                            </div>
+                            <div class="mcp-item-right">
+                                <el-icon v-if="activeMcpIds.includes(server.id)" class="active-icon">
+                                    <Check />
+                                </el-icon>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div v-if="showSkillQuickSelect && filteredSkillList.length > 0" class="mcp-quick-select chat-glass">
+                    <div class="mcp-quick-header">
+                        <span class="header-title">Skill 技能选择</span>
+                        <span class="header-hint">Esc 取消 <span class="divider">|</span> Tab 补全 <span class="divider">|</span> Enter 确认</span>
+                    </div>
+                    <div class="mcp-quick-list-scroll">
+                        <div v-for="(skill, idx) in filteredSkillList" :key="skill.name"
+                            class="mcp-quick-item skill-quick-item"
+                            :class="{ 'highlighted': idx === skillHighlightIndex, 'active': activeSkillIds.includes(skill.name) }"
+                            @mousedown.prevent="handleToggleSkill(skill.name)">
+                            <div class="mcp-item-left">
+                                <span class="mcp-index-badge">{{ idx }}</span>
+                                <span class="mcp-name">{{ skill.name }}</span>
+                                <div class="mcp-tags skill-tags-container">
+                                    <span v-if="skill.context === 'fork'" class="mcp-tag type-tag"
+                                        style="color: #E6A23C; background-color: rgba(230, 162, 60, 0.1); flex-shrink: 0;">Sub-Agent</span>
+                                    <span class="mcp-tag skill-desc-tag" :title="skill.description">{{
+                                        skill.description || '无描述' }}</span>
+                                </div>
+                            </div>
+                            <div class="mcp-item-right">
+                                <el-icon v-if="activeSkillIds.includes(skill.name)" class="active-icon">
+                                    <Check />
+                                </el-icon>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div v-if="showConversationQuickSelect" class="mcp-quick-select chat-glass conversation-quick-select">
+                    <div class="mcp-quick-header">
+                        <span class="header-title">会话选择</span>
+                        <span class="header-hint">⇅ 选择 <span class="divider">|</span> Tab 插入 <span class="divider">|</span> Esc 取消</span>
+                    </div>
+                    <div class="mcp-quick-list-scroll">
+                        <div v-if="conversationQuickLoading" class="conversation-quick-status">正在读取本地会话…</div>
+                        <div v-else-if="conversationQuickError" class="conversation-quick-status">{{ conversationQuickError }}</div>
+                        <div v-else-if="!conversationQuickItems.length" class="conversation-quick-status">{{ localConversationDirectory ? '没有匹配的已保存会话' : '请先配置本地会话目录' }}</div>
+                        <div v-for="(item, idx) in conversationQuickItems" :key="item.conversationId"
+                            class="mcp-quick-item conversation-quick-item" :class="{ highlighted: idx === conversationQuickIndex }"
+                            @mousedown.prevent="conversationQuick.choose(item)">
+                            <div class="mcp-item-left">
+                                <span class="mcp-name">{{ item.title }}</span>
+                                <span class="mcp-tag" :title="item.projectNames?.join(' / ')">{{ item.projectNames?.join(' / ') || '未分组' }}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="chat-input-area-vertical">
 
                     <div v-if="remoteControlled" class="remote-control-action" role="status" aria-label="远端控制状态">
                         <span class="remote-control-label"><span class="remote-control-dot" aria-hidden="true"></span>远端控制中</span>
                         <el-button class="remote-takeover-button" size="small" round :icon="RefreshRight" :loading="takeoverPending" :disabled="takeoverPending" aria-label="接管会话" @click="emit('takeover-session')">{{ takeoverPending ? '正在接管' : '接管会话' }}</el-button>
                     </div>
-                    <div v-if="showMcpQuickSelect && filteredMcpList.length > 0" class="mcp-quick-select">
-                        <!-- 顶部提示栏 -->
-                        <div class="mcp-quick-header">
-                            <span class="header-title">MCP快捷选择</span>
-                            <span class="header-hint">Esc 取消 <span class="divider">|</span> ⇅ 选择 <span
-                                    class="divider">|</span> Enter/数字键 确认</span>
-                        </div>
-
-                        <!-- 滚动列表区域 -->
-                        <div class="mcp-quick-list-scroll">
-                            <div v-for="(server, idx) in filteredMcpList" :key="server.id" class="mcp-quick-item"
-                                :class="{ 'highlighted': idx === mcpHighlightIndex, 'active': activeMcpIds.includes(server.id) }"
-                                @mousedown.prevent="handleMcpClick(server)">
-                                <div class="mcp-item-left">
-                                    <span class="mcp-index-badge">{{ idx }}</span>
-                                    <span class="mcp-name">{{ server.name }}</span>
-                                    <div class="mcp-tags">
-                                        <!-- 显式显示类型标签 -->
-                                        <span v-if="server.type" class="mcp-tag type-tag">{{
-                                            getDisplayTypeName(server.type) }}</span>
-                                        <!-- 原有的用户标签 -->
-                                        <span v-for="tag in (server.tags || []).slice(0, 2)" :key="tag"
-                                            class="mcp-tag">{{ tag }}</span>
-                                    </div>
-                                </div>
-                                <div class="mcp-item-right">
-                                    <el-icon v-if="activeMcpIds.includes(server.id)" class="active-icon">
-                                        <Check />
-                                    </el-icon>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div v-if="showSkillQuickSelect && filteredSkillList.length > 0" class="mcp-quick-select">
-                        <div class="mcp-quick-header">
-                            <span class="header-title">Skill 技能选择</span>
-                            <span class="header-hint">Esc 取消 <span class="divider">|</span> Tab 补全 <span class="divider">|</span> Enter 确认</span>
-                        </div>
-                        <div class="mcp-quick-list-scroll">
-                            <div v-for="(skill, idx) in filteredSkillList" :key="skill.name"
-                                class="mcp-quick-item skill-quick-item"
-                                :class="{ 'highlighted': idx === skillHighlightIndex, 'active': activeSkillIds.includes(skill.name) }"
-                                @mousedown.prevent="handleToggleSkill(skill.name)">
-                                <div class="mcp-item-left">
-                                    <span class="mcp-index-badge">{{ idx }}</span>
-                                    <span class="mcp-name">{{ skill.name }}</span>
-                                    <div class="mcp-tags skill-tags-container">
-                                        <span v-if="skill.context === 'fork'" class="mcp-tag type-tag"
-                                            style="color: #E6A23C; background-color: rgba(230, 162, 60, 0.1); flex-shrink: 0;">Sub-Agent</span>
-                                        <span class="mcp-tag skill-desc-tag" :title="skill.description">{{
-                                            skill.description || '无描述' }}</span>
-                                    </div>
-                                </div>
-                                <div class="mcp-item-right">
-                                    <el-icon v-if="activeSkillIds.includes(skill.name)" class="active-icon">
-                                        <Check />
-                                    </el-icon>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div v-if="showConversationQuickSelect" class="mcp-quick-select conversation-quick-select">
-                        <div class="mcp-quick-header">
-                            <span class="header-title">会话选择</span>
-                            <span class="header-hint">⇅ 选择 <span class="divider">|</span> Tab 插入 <span class="divider">|</span> Esc 取消</span>
-                        </div>
-                        <div class="mcp-quick-list-scroll">
-                            <div v-if="conversationQuickLoading" class="conversation-quick-status">正在读取本地会话…</div>
-                            <div v-else-if="conversationQuickError" class="conversation-quick-status">{{ conversationQuickError }}</div>
-                            <div v-else-if="!conversationQuickItems.length" class="conversation-quick-status">{{ localConversationDirectory ? '没有匹配的已保存会话' : '请先配置本地会话目录' }}</div>
-                            <div v-for="(item, idx) in conversationQuickItems" :key="item.conversationId"
-                                class="mcp-quick-item conversation-quick-item" :class="{ highlighted: idx === conversationQuickIndex }"
-                                @mousedown.prevent="conversationQuick.choose(item)">
-                                <div class="mcp-item-left">
-                                    <span class="mcp-name">{{ item.title }}</span>
-                                    <span class="mcp-tag" :title="item.projectNames?.join(' / ')">{{ item.projectNames?.join(' / ') || '未分组' }}</span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
                     <div class="input-wrapper">
                         <el-input ref="senderRef" class="chat-textarea-vertical" v-model="prompt" type="textarea"
                             :placeholder="remoteControlled ? '此会话由远端控制，接管后可在此输入' : (isRecording ? '录音中... 结束后将连同文本一起发送' : (loading ? '输入、粘贴或拖拽内容后，发送将加入缓冲区' : '“@”选择MCP，“/”选择Skill，“>”引用会话'))"
@@ -1315,7 +1315,7 @@ defineExpose({ focus, senderRef, isRecording });
 
 
     <el-dialog v-model="subAgentDialogVisible" title="Sub-Agent 运行详情" width="min(760px, 92vw)"
-        class="subagent-detail-dialog" append-to-body destroy-on-close @closed="closeSubAgentDialog">
+        class="subagent-detail-dialog chat-glass" modal-class="chat-glass-overlay" append-to-body destroy-on-close @closed="closeSubAgentDialog">
         <template v-if="selectedSubAgent">
             <div class="subagent-detail-layout">
                 <div class="subagent-detail-meta">
@@ -1348,7 +1348,7 @@ defineExpose({ focus, senderRef, isRecording });
     </el-dialog>
 
     <el-dialog v-model="compactDialogVisible" width="min(620px, 94vw)"
-        class="compact-config-dialog glass-dialog" append-to-body destroy-on-close :close-on-click-modal="true"
+        class="compact-config-dialog chat-glass" modal-class="chat-glass-overlay" append-to-body destroy-on-close :close-on-click-modal="true"
         :show-close="true" align-center>
         <template #header="{ titleId }">
             <div class="compact-dialog-title-row">
@@ -2065,6 +2065,10 @@ html.dark .drag-overlay {
 }
 
 /* --- MCP Quick Select Styles --- */
+.composer-popup-anchor {
+    position: relative;
+}
+
 .mcp-quick-select {
     position: absolute;
     bottom: 100%;
@@ -2073,8 +2077,6 @@ html.dark .drag-overlay {
     /* 容器本身不滚动，改为 flex 布局以固定 Header */
     display: flex;
     flex-direction: column;
-    background-color: var(--el-bg-color-overlay);
-    border: 1px solid var(--el-border-color-light);
     border-radius: 8px;
     box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.1);
     z-index: 100;
@@ -2135,22 +2137,9 @@ html.dark .drag-overlay {
     border-radius: 3px;
 }
 
-.app-container.has-bg .mcp-quick-select {
-    background-color: rgba(255, 255, 255, 0.85);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border-color: rgba(255, 255, 255, 0.5);
-    box-shadow: 0 -4px 16px rgba(0, 0, 0, 0.08);
-}
-
 .app-container.has-bg .mcp-quick-header {
     background-color: rgba(0, 0, 0, 0.03);
     border-bottom-color: rgba(0, 0, 0, 0.05);
-}
-
-html.dark .app-container.has-bg .mcp-quick-select {
-    background-color: rgba(30, 30, 30, 0.85);
-    border-color: rgba(255, 255, 255, 0.1);
 }
 
 html.dark .app-container.has-bg .mcp-quick-header {
@@ -2354,14 +2343,13 @@ html.dark .mcp-tag.type-tag {
 
 /* --- 文件卡片容器样式 (原有) --- */
 .file-card-container {
-    margin-bottom: 8px;
+    margin-bottom: 4px;
     display: flex;
     flex-wrap: nowrap;
     gap: 8px;
     overflow-x: auto;
     overflow-y: hidden;
-    padding-bottom: 4px;
-    padding-top: 8px;
+    padding-block: 0;
     max-height: 70px;
 }
 
@@ -2372,7 +2360,7 @@ html.dark .mcp-tag.type-tag {
     background-color: var(--el-fill-color-light);
     border: 1px solid var(--el-border-color-light);
     border-radius: 6px;
-    padding: 6px 10px;
+    padding: 0 10px;
     margin-right: 0;
     /* gap已处理间距 */
     min-width: 140px;
@@ -2526,7 +2514,6 @@ html.dark .waveform-display-area {
 .reasoning-depth-selector {
     padding: 10px 14px 6px;
     border-radius: 12px;
-    background: var(--el-bg-color-input);
 }
 
 .reasoning-depth-track {
@@ -2618,14 +2605,9 @@ html.dark .reasoning-depth-node.active .reasoning-depth-dot {
 
 
 .option-selector-wrapper {
-    background-color: var(--el-bg-color-input);
     border-radius: 12px;
     padding: 8px;
     max-height: 132px;
-}
-
-html.dark .option-selector-wrapper {
-    background-color: var(--el-bg-color-input);
 }
 
 .option-selector-content {

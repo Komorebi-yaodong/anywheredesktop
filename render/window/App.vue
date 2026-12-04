@@ -11874,7 +11874,11 @@ const deleteMessage = (index, remoteCommand = null, recovered = false) => {
 
   // A persisted UI cache can be out of sync with canonical history. Never delete by array position:
   // require a verified storage link or one unique semantic anchor match.
-  const fullStartIndex = resolveSafeConversationMutationTarget(fullHistory.value, chat_show.value, show_start_idx);
+  // A paged or compacted view cannot establish global uniqueness from the live rows alone.
+  const storage = currentConversationStorage.value;
+  const allowUnlinkedAttachmentProjection = !storage?.conversationId || (!storage.isPaged
+    && !fullHistory.value.some(message => message?.role === 'compaction'));
+  const fullStartIndex = resolveSafeConversationMutationTarget(fullHistory.value, chat_show.value, show_start_idx, {allowUnlinkedAttachmentProjection});
   if (fullStartIndex < 0) {
     if (!recovered && currentConversationStorage.value?.conversationId) return conversationDeleteRecovery.recover(msgToDeleteInShow, remoteCommand);
     showDismissibleMessage.warning('消息关联无法唯一确认，已阻止删除；未保存内容保持不变');

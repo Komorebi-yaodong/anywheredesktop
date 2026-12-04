@@ -1,19 +1,4 @@
-function normalizeRenderableContent(content) {
-  if (!Array.isArray(content)) {
-    const value = content ?? '';
-    return typeof value === 'string' && value.length === 0 ? null : value;
-  }
-  const parts = content.filter((part) => part && !part.isTranscript);
-  if (parts.length === 0) return null;
-  if (parts.every((part) => part?.type === 'text')) {
-    const text = parts.map((part) => part.text ?? '').join('');
-    return text.length === 0 ? null : text;
-  }
-  return parts.map((part) => (
-    part?.type === 'text' ? { type: 'text', text: part.text ?? '' } : part
-  ));
-}
-
+import { hasLocalAttachmentPathContext, matchesLocalAttachmentProjection, normalizeRenderableContent } from '../../../packages/conversation-core/messageLinkContent.js';
 
 export function createRenderableMutationSignature(message = {}) {
   if (!message || !['user', 'assistant'].includes(message.role)) return '';
@@ -34,6 +19,12 @@ function hasMatchingToolCallIdentity(left = {}, right = {}) {
   const rightIds = getVerifiedToolCallIds(right);
   return Boolean(leftIds && rightIds && leftIds.length === rightIds.length
     && leftIds.every((id, index) => id === rightIds[index]));
+}
+
+function matchesMutationIdentity(ui, candidate, uiSignature = createRenderableMutationSignature(ui)) {
+  if (!uiSignature || ui?.role !== candidate?.role || !hasMatchingToolCallIdentity(ui, candidate)) return false;
+  return uiSignature === createRenderableMutationSignature(candidate)
+    || (ui.role === 'user' && matchesLocalAttachmentProjection(ui.content, candidate.content));
 }
 
 function isSafeEmptyAssistantTerminal(message = {}) {
@@ -83,45 +74,64 @@ function findCompactionIndex(fullHistory, uiMessage) {
   ));
 }
 
-function collectNeighborSignatures(chatShow = [], startIndex, step, limit = 3) {
+function collectNeighborAnchors(chatShow = [], startIndex, step, limit = 3) {
   const anchors = [];
   for (let index = startIndex; index >= 0 && index < chatShow.length && anchors.length < limit; index += step) {
-    const signature = createRenderableMutationSignature(chatShow[index]);
-    if (signature) anchors.push(signature);
+    const message = chatShow[index];
+    const signature = createRenderableMutationSignature(message);
+    if (signature) anchors.push({ message, signature });
   }
   return anchors;
 }
 
+function matchesNeighborAnchor(candidate, { message, signature }) {
+  return createRenderableMutationSignature(candidate) === signature
+    || (message?.role === 'user' && candidate?.role === 'user'
+      && matchesLocalAttachmentProjection(message.content, candidate.content));
+}
+
 function matchesNeighborAnchors(fullHistory, candidateIndex, previousAnchors, nextAnchors) {
   let cursor = candidateIndex - 1;
-  for (const signature of previousAnchors) {
-    while (cursor >= 0 && createRenderableMutationSignature(fullHistory[cursor]) !== signature) cursor -= 1;
+  for (const anchor of previousAnchors) {
+    while (cursor >= 0 && !matchesNeighborAnchor(fullHistory[cursor], anchor)) cursor -= 1;
     if (cursor < 0) return false;
     cursor -= 1;
   }
 
   cursor = candidateIndex + 1;
-  for (const signature of nextAnchors) {
-    while (cursor < fullHistory.length && createRenderableMutationSignature(fullHistory[cursor]) !== signature) cursor += 1;
+  for (const anchor of nextAnchors) {
+    while (cursor < fullHistory.length && !matchesNeighborAnchor(fullHistory[cursor], anchor)) cursor += 1;
     if (cursor >= fullHistory.length) return false;
     cursor += 1;
   }
   return true;
 }
 
-function resolveUniqueAnchoredTarget(fullHistory = [], chatShow = [], showIndex = -1, targetSignature = '') {
+function resolveUniqueAnchoredTarget(fullHistory, chatShow, showIndex, targetSignature, allowUnlinkedAttachmentProjection) {
   if (!targetSignature) return -1;
-  const previousAnchors = collectNeighborSignatures(chatShow, showIndex - 1, -1);
-  const nextAnchors = collectNeighborSignatures(chatShow, showIndex + 1, 1);
+  const target = chatShow[showIndex];
+  const previousAnchors = collectNeighborAnchors(chatShow, showIndex - 1, -1);
+  const nextAnchors = collectNeighborAnchors(chatShow, showIndex + 1, 1);
   const candidates = [];
+  let identityCount = 0;
+  let includesLocalAttachmentPath = false;
   for (let index = 0; index < fullHistory.length; index += 1) {
-    if (createRenderableMutationSignature(fullHistory[index]) !== targetSignature) continue;
-    if (!hasMatchingToolCallIdentity(chatShow[showIndex], fullHistory[index])) continue;
+    const candidate = fullHistory[index];
+    if (!matchesMutationIdentity(target, candidate, targetSignature)) continue;
+    identityCount += 1;
+    includesLocalAttachmentPath ||= target.role === 'user' && hasLocalAttachmentPathContext(candidate.content);
     if (!matchesNeighborAnchors(fullHistory, index, previousAnchors, nextAnchors)) continue;
     candidates.push(index);
     if (candidates.length > 1) return -1;
   }
-  return candidates.length === 1 ? candidates[0] : -1;
+  if (candidates.length !== 1) return -1;
+  const index = candidates[0];
+  const candidate = fullHistory[index];
+  // A legacy path projection can be indistinguishable from a different local
+  // file with the same body. Do not let position or another UI claim choose it.
+  if (includesLocalAttachmentPath && (!allowUnlinkedAttachmentProjection || identityCount !== 1 || !candidate.storageId
+    || chatShow.some((row, i) => i !== showIndex && matchesMutationIdentity(row, candidate)))) return -1;
+  return index;
 }
 
 export function resolveVerifiedStorageTarget(fullHistory = [], chatShow = [], showIndex = -1) {
@@ -132,11 +142,11 @@ export function resolveVerifiedStorageTarget(fullHistory = [], chatShow = [], sh
   const storageId = typeof uiMessage.storageId === 'string' ? uiMessage.storageId.trim() : '';
   if (!storageId) return -1;
   const candidateIndex = fullHistory.findIndex((message) => message?.storageId === storageId);
-  if (candidateIndex < 0) return -1;
+  if (candidateIndex < 0 || fullHistory.findLastIndex(message => message?.storageId === storageId) !== candidateIndex) return -1;
   const candidate = fullHistory[candidateIndex];
-  const uiSignature = createRenderableMutationSignature(uiMessage);
-  if (candidate?.role !== uiMessage.role || !uiSignature || createRenderableMutationSignature(candidate) !== uiSignature
-    || !hasMatchingToolCallIdentity(uiMessage, candidate)) return -1;
+  if (!matchesMutationIdentity(uiMessage, candidate)) return -1;
+  if (hasLocalAttachmentPathContext(candidate.content)
+    && chatShow.some((row, i) => i !== showIndex && row?.storageId === storageId)) return -1;
   // Content-free rows cannot be semantically anchored. Permit only a true assistant terminal,
   // or an exact stable-ID-verified assistant tool-call turn with identical call IDs. Tool-linked
   // rows and every incomplete/mismatched tool-call shape remain fail-closed.
@@ -148,13 +158,10 @@ export function resolveVerifiedStorageTarget(fullHistory = [], chatShow = [], sh
 }
 
 // Recovery is identity-only: no fuzzy text, no position, and no first-wins duplicate claims.
-export function rebindUniqueConversationLinks(fullHistory = [], chatShow = []) {
+export function rebindUniqueConversationLinks(fullHistory = [], chatShow = [], { allowUnlinkedAttachmentProjection = true } = {}) {
   const claimed = new Set();
   const unresolved = [];
   const result = chatShow.slice();
-  const identityMatches = (ui, candidate) => createRenderableMutationSignature(ui)
-    && createRenderableMutationSignature(ui) === createRenderableMutationSignature(candidate)
-    && hasMatchingToolCallIdentity(ui, candidate);
   for (let index = 0; index < chatShow.length; index++) {
     const verified = resolveVerifiedStorageTarget(fullHistory, chatShow, index);
     if (verified >= 0 && !claimed.has(fullHistory[verified].storageId)) claimed.add(fullHistory[verified].storageId);
@@ -163,8 +170,12 @@ export function rebindUniqueConversationLinks(fullHistory = [], chatShow = []) {
   const proposals = unresolved.map(index => {
     const ui = chatShow[index];
     if (isEmptyRenderableMutation(ui) && !getVerifiedToolCallIds(ui)) return {index, target: null};
-    const matches = fullHistory.filter(candidate => candidate?.storageId && !claimed.has(candidate.storageId) && identityMatches(ui, candidate));
-    return {index, target: matches.length === 1 ? matches[0] : null};
+    const signature = createRenderableMutationSignature(ui);
+    const matches = fullHistory.filter(candidate => candidate?.storageId && matchesMutationIdentity(ui, candidate, signature));
+    if ((!allowUnlinkedAttachmentProjection || matches.length !== 1)
+      && matches.some(candidate => hasLocalAttachmentPathContext(candidate.content))) return {index, target: null};
+    const available = matches.filter(candidate => !claimed.has(candidate.storageId));
+    return {index, target: available.length === 1 ? available[0] : null};
   });
   const demand = new Map();
   for (const {target} of proposals) if (target) demand.set(target.storageId, (demand.get(target.storageId) || 0) + 1);
@@ -175,7 +186,7 @@ export function rebindUniqueConversationLinks(fullHistory = [], chatShow = []) {
 }
 
 
-export function resolveSafeConversationMutationTarget(fullHistory = [], chatShow = [], showIndex = -1) {
+export function resolveSafeConversationMutationTarget(fullHistory = [], chatShow = [], showIndex = -1, { allowUnlinkedAttachmentProjection = true } = {}) {
   const uiMessage = Array.isArray(chatShow) ? chatShow[showIndex] : null;
   if (!uiMessage) return -1;
 
@@ -184,5 +195,5 @@ export function resolveSafeConversationMutationTarget(fullHistory = [], chatShow
   // Empty/error assistant bubbles have no semantic body to anchor safely. They are mutable only
   // when the stable storage link was verified above; never infer them from position or uniqueness.
   if (isEmptyRenderableMutation(uiMessage)) return -1;
-  return resolveUniqueAnchoredTarget(fullHistory, chatShow, showIndex, createRenderableMutationSignature(uiMessage));
+  return resolveUniqueAnchoredTarget(fullHistory, chatShow, showIndex, createRenderableMutationSignature(uiMessage), allowUnlinkedAttachmentProjection);
 }

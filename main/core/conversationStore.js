@@ -4,6 +4,7 @@ import crypto from 'node:crypto'
 import { DatabaseSync, backup as sqliteBackup } from 'node:sqlite'
 
 import { recoverMissingToolProjection } from '../../packages/conversation-core/toolProjection.js'
+import { hasLocalAttachmentPathContext, matchesLocalAttachmentProjection, normalizeRenderableContent } from '../../packages/conversation-core/messageLinkContent.js'
 
 import {
   assignConversationProject,
@@ -823,34 +824,39 @@ function messageSignature(message = {}) {
   })
 }
 
-function normalizeRenderableContent(content) {
-  if (!Array.isArray(content)) {
-    const value = content ?? ''
-    return typeof value === 'string' && value.length === 0 ? null : value
-  }
-  const parts = content.filter((part) => part && !part.isTranscript)
-  if (parts.length === 0) return null
-  if (parts.every((part) => part?.type === 'text')) {
-    const text = parts.map((part) => part.text ?? '').join('')
-    return text.length === 0 ? null : text
-  }
-  return parts.map((part) => (
-    part?.type === 'text' ? { type: 'text', text: part.text ?? '' } : part
-  ))
-}
-
-function messageLinkSignature(message = {}) {
+function messageLinkSignature(message = {}, { attachmentIndex = false } = {}) {
   const role = normalizeText(message?.role)
   if (role === 'user' || role === 'assistant') {
     const calls = Array.isArray(message.tool_calls) ? message.tool_calls : (Array.isArray(message.toolCalls) ? message.toolCalls : [])
     const ids = calls.map((call) => typeof call?.id === 'string' ? call.id.trim() : '')
     if (ids.some((id) => !id) || new Set(ids).size !== ids.length) return ''
-    return JSON.stringify({ role, content: normalizeRenderableContent(message?.content), ...(ids.length ? { toolCallIds: ids.sort() } : {}) })
+    return JSON.stringify({ role, content: normalizeRenderableContent(message?.content, { attachmentIndex: attachmentIndex && role === 'user' }), ...(ids.length ? { toolCallIds: ids.sort() } : {}) })
   }
   if (role === 'compaction') {
     return JSON.stringify({ role, snapshotId: normalizeText(message?.snapshotId || message?.id) })
   }
   return messageSignature(message)
+}
+
+// A coarse index can ignore path blocks to find candidates. Always verify the
+// actual projection before using a link (including persisted attachment refs).
+function matchesMessageLink(ui, canonical) {
+  const signature = messageLinkSignature(ui)
+  if (!signature || ui?.role !== canonical?.role) return false
+  if (signature === messageLinkSignature(canonical)) return true
+  return ui.role === 'user'
+    && messageLinkSignature(ui, { attachmentIndex: true }) === messageLinkSignature(canonical, { attachmentIndex: true })
+    && matchesLocalAttachmentProjection(ui.content, canonical.content)
+}
+
+function uniqueUnclaimedMessageLink(ui, candidates, claimed, allowUnlinkedAttachmentProjection = true) {
+  const matches = candidates.filter(candidate => matchesMessageLink(ui, candidate.message))
+  // The projection may hide what distinguishes two attachments. An already
+  // claimed row does not make its otherwise indistinguishable twin safe to bind.
+  if ((!allowUnlinkedAttachmentProjection || matches.length > 1)
+    && matches.some(candidate => hasLocalAttachmentPathContext(candidate.message.content))) return null
+  const available = matches.filter(candidate => !claimed.has(candidate.id))
+  return available.length === 1 ? available[0].id : null
 }
 
 function canRebindMessageLink(message) {
@@ -862,7 +868,7 @@ function canRebindMessageLink(message) {
 }
 
 
-function prepareMigrationMessages(fullHistory = [], chatShow = []) {
+function prepareMigrationMessages(fullHistory = [], chatShow = [], { allowUnlinkedAttachmentProjection = true } = {}) {
   const usedMessageIds = new Set()
   const messages = (Array.isArray(fullHistory) ? fullHistory : []).map((message) => {
     const next = clone(message)
@@ -877,10 +883,10 @@ function prepareMigrationMessages(fullHistory = [], chatShow = []) {
   const signatures = new Map()
   for (const message of messages) {
     if (message.role === 'tool') continue
-    const signature = messageLinkSignature(message)
+    const signature = messageLinkSignature(message, { attachmentIndex: true })
     if (!signature) continue
     if (!signatures.has(signature)) signatures.set(signature, [])
-    signatures.get(signature).push(message.storageId)
+    signatures.get(signature).push({ id: message.storageId, message })
   }
   const claimed = new Set()
   const unresolved = []
@@ -888,9 +894,9 @@ function prepareMigrationMessages(fullHistory = [], chatShow = []) {
   const uiMessages = (Array.isArray(chatShow) ? chatShow : []).map((message, index) => {
     const next = clone(message)
     const requested = normalizeText(next.storageId).trim()
-    const signature = messageLinkSignature(next)
+    const signature = messageLinkSignature(next, { attachmentIndex: true })
     const candidate = canonicalByStorageId.get(requested)
-    const valid = signature && candidate && messageLinkSignature(candidate) === signature && !claimed.has(requested)
+    const valid = signature && candidate && matchesMessageLink(next, candidate) && !claimed.has(requested)
     next.storageId = valid ? requested : ''
     if (valid) claimed.add(requested)
     else unresolved.push({index, signature, mayRebind: canRebindMessageLink(next)})
@@ -900,8 +906,10 @@ function prepareMigrationMessages(fullHistory = [], chatShow = []) {
     return next
   })
   const proposals = unresolved.map(row => {
-    const candidates = row.mayRebind ? (signatures.get(row.signature) || []).filter(id => !claimed.has(id)) : []
-    return {...row, target: candidates.length === 1 ? candidates[0] : null}
+    const target = row.mayRebind
+      ? uniqueUnclaimedMessageLink(uiMessages[row.index], signatures.get(row.signature) || [], claimed, allowUnlinkedAttachmentProjection)
+      : null
+    return {...row, target}
   })
   const demand = new Map()
   for (const {target} of proposals) if (target) demand.set(target, (demand.get(target) || 0) + 1)
@@ -1174,7 +1182,7 @@ function repairUiMessageLinks(db, { apply = true } = {}) {
   const candidatesBySignature = new Map()
   for (const row of canonicalRows) {
     const message = JSON.parse(row.payload_json)
-    const entry = { id: row.message_uuid, role: row.role_code, signature: messageLinkSignature(message) }
+    const entry = { id: row.message_uuid, role: row.role_code, message, signature: messageLinkSignature(message, { attachmentIndex: true }) }
     canonicalById.set(entry.id, entry)
     if (!entry.signature) continue
     if (!candidatesBySignature.has(entry.signature)) candidatesBySignature.set(entry.signature, [])
@@ -1185,15 +1193,15 @@ function repairUiMessageLinks(db, { apply = true } = {}) {
   const invalid = []
   for (const row of uiRows) {
     const message = JSON.parse(row.payload_json)
-    const signature = messageLinkSignature(message)
+    const signature = messageLinkSignature(message, { attachmentIndex: true })
     const linked = canonicalById.get(row.message_uuid)
-    if (signature && linked && linked.role === row.role_code && linked.signature === signature && !claimed.has(linked.id)) claimed.add(linked.id)
-    else invalid.push({...row, signature, mayRebind: canRebindMessageLink(message)})
+    if (signature && linked && linked.role === row.role_code && matchesMessageLink(message, linked.message) && !claimed.has(linked.id)) claimed.add(linked.id)
+    else invalid.push({...row, message, signature, mayRebind: canRebindMessageLink(message)})
   }
   // Resolve all proposals before claiming: two UI rows must never win the same target by order.
   const proposals = invalid.map(row => {
-    const candidates = row.mayRebind ? (candidatesBySignature.get(row.signature) || []).filter(candidate => !claimed.has(candidate.id)) : []
-    return {row, target: candidates.length === 1 ? candidates[0].id : null}
+    const target = row.mayRebind ? uniqueUnclaimedMessageLink(row.message, candidatesBySignature.get(row.signature) || [], claimed) : null
+    return {row, target}
   })
   const demand = new Map()
   for (const {target} of proposals) if (target) demand.set(target, (demand.get(target) || 0) + 1)
@@ -1362,10 +1370,7 @@ function resolveValidatedUiMessageStorageId(db, row, canonicalCache = new Map())
   }
   if (!canonical || canonical.role_code !== row?.role_code) return ''
   try {
-    const signature = messageLinkSignature(JSON.parse(row.payload_json))
-    return signature && signature === messageLinkSignature(JSON.parse(canonical.payload_json))
-      ? requestedStorageId
-      : ''
+    return matchesMessageLink(JSON.parse(row.payload_json), JSON.parse(canonical.payload_json)) ? requestedStorageId : ''
   } catch {
     return ''
   }
@@ -1422,9 +1427,8 @@ function preserveUnloadedUiLinks(db, fullHistory, chatShow, prepared, lowerBound
     const ui = chatShow[index]
     if (!ui.storageId || loadedIds.has(ui.storageId) || claimed.has(ui.storageId)) continue
     const canonical = lookup.get(ui.storageId)
-    const signature = messageLinkSignature(ui)
-    if (!canonical || canonical.ordinal >= lowerBound || !signature) continue
-    if (messageLinkSignature(hydrateAttachments(db, JSON.parse(canonical.payload_json))) !== signature) continue
+    if (!canonical || canonical.ordinal >= lowerBound) continue
+    if (!matchesMessageLink(ui, hydrateAttachments(db, JSON.parse(canonical.payload_json)))) continue
     prepared.uiMessages[index].storageId = ui.storageId
     claimed.add(ui.storageId)
   }
@@ -1914,7 +1918,6 @@ export async function saveConversationSnapshot({ dirPath, conversationId, sessio
   try {
     initializeSchema(db)
     const { state, fullHistory, chatShow } = splitSessionSnapshot(sessionData)
-    const prepared = prepareMigrationMessages(fullHistory, chatShow)
     const result = withTransaction(db, () => {
       const row = getConversationRow(db)
 
@@ -1927,6 +1930,9 @@ export async function saveConversationSnapshot({ dirPath, conversationId, sessio
       const loadedFromOrdinal = Math.max(1, Number(pagingState.loadedFromOrdinal) || 1)
 
       const messageLowerBound = isPaged ? loadedFromOrdinal : (activeStart > 0 ? activeStart : 1)
+      // A tail-only save can preserve verified links but cannot identify an
+      // unlinked path projection without checking the omitted history.
+      const prepared = prepareMigrationMessages(fullHistory, chatShow, { allowUnlinkedAttachmentProjection: messageLowerBound === 1 })
       if (isPaged || activeStart > 0) preserveUnloadedUiLinks(db, fullHistory, chatShow, prepared, messageLowerBound)
       const messageIncremental = syncMessagesIncrementally(db, prepared.messages, messageLowerBound)
       if (!messageIncremental) {

@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import vm from 'node:vm'
-import {createConversationDeleteRecovery} from '../render/window/utils/conversationDeleteRecovery.js'
+import {createConversationMutationRecovery} from '../render/window/utils/conversationDeleteRecovery.js'
 import {resolveSafeConversationMutationTarget} from '../render/window/utils/conversationMessageTarget.js'
 const tick = () => new Promise(resolve => setImmediate(resolve))
 const clone = value => structuredClone(value)
-export async function verifyDeleteRecovery({factory = createConversationDeleteRecovery, resolver = resolveSafeConversationMutationTarget, sourcePath = new URL('../render/window/App.vue', import.meta.url), plugin = false} = {}) {
+export async function verifyDeleteRecovery({factory = createConversationMutationRecovery, resolver = resolveSafeConversationMutationTarget, sourcePath = new URL('../render/window/App.vue', import.meta.url), plugin = false} = {}) {
   const source = (await fs.readFile(sourcePath, 'utf8')).replace(/\r\n/g, '\n')
-  const begin = source.indexOf('const conversationDeleteRecovery =')
+  const begin = source.indexOf('const conversationMutationRecovery =')
   const end = source.indexOf('const clearHistory =', begin)
   const block = source.slice(begin, end)
   const old = {role: 'assistant', storageId: 'old', storageOrdinal: 1, content: null, tool_calls: [{id: 'call-old', type: 'function', function: {name: 'synthetic', arguments: '{}'}}]}
@@ -21,7 +21,7 @@ export async function verifyDeleteRecovery({factory = createConversationDeleteRe
     const gate = new Promise(resolve => {release = resolve})
     let reads = 0, saves = 0
     const c = {
-      Set, Promise, console, createConversationDeleteRecovery: factory, resolveSafeConversationMutationTarget: resolver,
+      Set, Promise, console, createConversationMutationRecovery: factory, resolveSafeConversationMutationTarget: resolver,
       currentConversationStorage: {value: {conversationId: 'fixture', dirPath: 'synthetic', revision: 7, isPaged: true, loadedFromOrdinal: 3}},
       fullHistory: {value: clone([user, dirty])}, chat_show: {value: clone([oldUi, {...user, id: 2, uiStorageId: 'tail-ui'}, {...dirty, id: 3}])},
       conversationLease: {value: {leaseEpoch: 1}}, sessionMutationVersion: 4,
@@ -33,7 +33,7 @@ export async function verifyDeleteRecovery({factory = createConversationDeleteRe
       scheduleAutoSave: () => {saves++},
       window: {api: {openConversation: async () => {reads++; await gate; return {descriptor: {revision: mode === 'revision' ? 8 : 7}, sessionData: {fullHistory: clone([old, result, user])}}}}}
     }
-    vm.runInNewContext(block + '\nglobalThis.remove = deleteMessage; globalThis.recovery = conversationDeleteRecovery;', c)
+    vm.runInNewContext(block + '\nglobalThis.remove = deleteMessage; globalThis.recovery = conversationMutationRecovery;', c)
     return {c, release, reads: () => reads, saves: () => saves}
   }
   const f = fixture()

@@ -4,6 +4,7 @@ import vm from 'node:vm'
 import { shallowRef, ref, computed, watch } from 'vue'
 
 import {replaceConversationEditableText} from '../render/window/utils/conversationEditableText.js'
+import {resolveSafeConversationMutationTarget} from '../render/window/utils/conversationMessageTarget.js'
 import {createConversationWriteQueue} from '../render/window/utils/conversationWriteQueue.js'
 
 const source = (await fs.readFile(new URL('../render/window/App.vue', import.meta.url), 'utf8')).replace(/\r\n/g, '\n')
@@ -401,7 +402,7 @@ context.markOutermostCanRestore = () => {}
 context.collapsedMessages = ref(new Set())
 context.focusedMessageIndex = ref(null)
 context.scheduleAutoSave = () => actions.push('delete-save-scheduled')
-vm.runInContext(source.slice(source.indexOf('const deleteMessage ='), source.indexOf('const clearHistory =')) + '\nglobalThis.deleteMessage = deleteMessage;', ctx)
+vm.runInContext(source.slice(source.indexOf('const resolveLiveConversationMutationTarget ='), source.indexOf('const clearHistory =')) + '\nglobalThis.deleteMessage = deleteMessage;', ctx)
 for (const item of context.chat_show.value) item.storageId = item.uiStorageId
 context.fullHistory.value = context.chat_show.value.map(item => ({...item}))
 context.reaskAI = async (_id, remoteCommand) => {
@@ -753,7 +754,7 @@ context.compacting.value = false
 // Run the actual edit implementation on authoritative UI/canonical messages.
 const originalEditStub = context.handleEditMessage;
 context.replaceConversationEditableText = replaceConversationEditableText;
-context.resolveEditableFullHistoryIndex = index => index;
+context.resolveSafeConversationMutationTarget = resolveSafeConversationMutationTarget;
 vm.runInContext(source.slice(source.indexOf('const handleEditMessage ='), source.indexOf('const handleEditStart =')) + '\nglobalThis.realEditMessage = handleEditMessage;', ctx);
 const beforeEditUi = context.chat_show.value;
 const beforeEditHistory = context.fullHistory.value;
@@ -763,23 +764,26 @@ const mixed = [{type: 'text', text: 'old prose'}, documentOne, documentTwo, {typ
 context.chat_show.value = [{id: 900, role: 'user', content: structuredClone(mixed)}];
 context.fullHistory.value = [{role: 'user', content: structuredClone(mixed)}];
 context.handleEditMessage = context.realEditMessage;
-assert.equal(context.handleEditMessage(0, 'new prose', {}), true);
+const activeEdit = {};
+context.activeRemoteCommand.value = activeEdit;
+assert.equal(await context.handleEditMessage(0, 'new prose', activeEdit), true);
 for (const message of [context.chat_show.value[0], context.fullHistory.value[0]]) {
   assert.equal(message.content[0].text, 'new prose');
   assert.equal(message.content[1].text, documentOne.text);
   assert.equal(message.content[2].text, documentTwo.text);
   assert.equal(message.content[3].image_url.url, 'fixture-image');
 }
-assert.equal(context.handleEditMessage(0, 'newest prose', {}), true);
+assert.equal(await context.handleEditMessage(0, 'newest prose', activeEdit), true);
 assert.equal(context.fullHistory.value[0].content[1].text, documentOne.text);
 context.chat_show.value[0].content = documentOne.text;
 context.fullHistory.value[0].content = documentOne.text;
-assert.equal(context.handleEditMessage(0, 'added prose', {}), true);
+assert.equal(await context.handleEditMessage(0, 'added prose', activeEdit), true);
 assert.equal(context.fullHistory.value[0].content[0].text, documentOne.text);
 assert.equal(context.fullHistory.value[0].content[1].text, 'added prose');
 const standaloneFile = {type: 'file', file: {filename: 'standalone.pdf', file_data: 'ORIGINAL_FILE_DATA'}};
 assert.deepEqual(replaceConversationEditableText(standaloneFile, 'added input'), [standaloneFile, {type: 'text', text: 'added input'}]);
 
+context.activeRemoteCommand.value = null;
 context.handleEditMessage = originalEditStub;
 context.chat_show.value = beforeEditUi;
 context.fullHistory.value = beforeEditHistory;

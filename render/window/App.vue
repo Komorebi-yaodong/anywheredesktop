@@ -14,9 +14,10 @@ import defaultUserAvatarUrl from '../../build/user.png?asset';
 import TextSearchUI from './utils/TextSearchUI.js';
 import { formatTimestamp, sanitizeToolArgs, sanitizeToolFunctionName } from './utils/formatters.js';
 import { resolveSafeConversationMutationTarget } from './utils/conversationMessageTarget.js';
-import { createConversationDeleteRecovery } from './utils/conversationDeleteRecovery.js';
+import { createConversationMutationRecovery } from './utils/conversationDeleteRecovery.js';
 import { prepareViewImageBatch, prepareViewImagePayload, prepareDraftImageAttachment } from './utils/viewImageCompression.js';
-import { attachmentPathPart, isAttachmentPathPart, localAttachmentPath } from './utils/attachmentPathContext.js';
+import { attachmentPathPart, localAttachmentPath } from './utils/attachmentPathContext.js';
+import { hasLocalAttachmentPathContext } from '../../packages/conversation-core/messageLinkContent.js';
 import { useModelLogo } from './utils/useModelLogo.js';
 import { resolvePromptBackground } from '../../shared/promptBackground.js';
 
@@ -1441,15 +1442,6 @@ const replaceFullHistory = (messages = []) => {
 
 
 // Keep edit mapping in terms of visible messages so tool records never shift indexes.
-const getVisibleFullHistoryIndexes = () => fullHistory.value
-  .map((message, fullIndex) => (message?.role === 'tool' ? -1 : fullIndex))
-  .filter((fullIndex) => fullIndex >= 0);
-
-const getVisibleChatShowIndexes = () => chat_show.value
-  .map((message, showIndex) => (message?.role === 'tool' ? -1 : showIndex))
-  .filter((showIndex) => showIndex >= 0);
-
-
 // Bounded recovery for a stale UI cache after compaction. It only inspects the latest compacted tail
 // and inserts one missing user bubble; never call this from save, serialization, or close paths.
 const TAIL_BUBBLE_RECOVERY_LIMIT = 80;
@@ -1477,108 +1469,6 @@ const getComparableRenderableSignature = (message = {}, { fromUi = false } = {})
   });
 };
 
-
-// Historical sessions preserve chat_show as a UI cache, so it may not be a one-to-one
-// projection of fullHistory. Keep the index lookup fast path, then use only stable
-// renderable anchors to resolve a mismatched cached bubble. Ambiguous matches are rejected.
-const EDIT_FALLBACK_ANCHOR_LIMIT = 3;
-
-const getEditFallbackAnchorSignatures = (startIndex, step) => {
-  const anchors = [];
-  for (
-    let index = startIndex;
-    index >= 0 && index < chat_show.value.length && anchors.length < EDIT_FALLBACK_ANCHOR_LIMIT;
-    index += step
-  ) {
-    const signature = getComparableRenderableSignature(chat_show.value[index], { fromUi: true });
-    if (signature) anchors.push(signature);
-  }
-  return anchors;
-};
-
-const matchesEditFallbackAnchors = (fullIndex, previousAnchors, nextAnchors) => {
-  let cursor = fullIndex - 1;
-  for (const signature of previousAnchors) {
-    while (cursor >= 0 && getComparableRenderableSignature(fullHistory.value[cursor]) !== signature) {
-      cursor -= 1;
-    }
-    if (cursor < 0) return false;
-    cursor -= 1;
-  }
-
-  cursor = fullIndex + 1;
-  for (const signature of nextAnchors) {
-    while (cursor < fullHistory.value.length && getComparableRenderableSignature(fullHistory.value[cursor]) !== signature) {
-      cursor += 1;
-    }
-    if (cursor >= fullHistory.value.length) return false;
-    cursor += 1;
-  }
-  return true;
-};
-
-
-// New tail messages are appended to both stores in order. When a stale historical UI cache
-// shifts the visible index, align the suffix backwards before using the broader anchor search.
-// This keeps duplicate text elsewhere in the transcript from rejecting edits to -1/-2 messages.
-const resolveEditableTailFullHistoryIndex = (showIndex) => {
-  let fullCursor = fullHistory.value.length - 1;
-  for (let uiCursor = chat_show.value.length - 1; uiCursor >= showIndex; uiCursor -= 1) {
-    const signature = getComparableRenderableSignature(chat_show.value[uiCursor], { fromUi: true });
-    if (!signature) continue;
-
-    while (
-      fullCursor >= 0
-      && getComparableRenderableSignature(fullHistory.value[fullCursor]) !== signature
-    ) {
-      fullCursor -= 1;
-    }
-    if (fullCursor < 0) return -1;
-    if (uiCursor === showIndex) return fullCursor;
-    fullCursor -= 1;
-  }
-  return -1;
-};
-
-const resolveEditableFullHistoryIndex = (showIndex) => {
-  // An attachment path deliberately exists only in canonical content, so a
-  // display-signature comparison cannot link these two projections.
-  const linkedUser = chat_show.value[showIndex];
-  if (linkedUser?.role === 'user' && linkedUser.storageId) {
-    const linkedRows = fullHistory.value.filter(message => message?.storageId === linkedUser.storageId);
-    if (linkedRows.some(message => Array.isArray(message.content) && message.content.some(isAttachmentPathPart))) {
-      return linkedRows.length === 1 && linkedRows[0].role === 'user' ? fullHistory.value.indexOf(linkedRows[0]) : -1;
-    }
-  }
-  const visibleShowIndexes = getVisibleChatShowIndexes();
-  const logicalIndex = visibleShowIndexes.indexOf(showIndex);
-  const fastIndex = logicalIndex >= 0 ? getVisibleFullHistoryIndexes()[logicalIndex] : -1;
-  const uiMessage = chat_show.value[showIndex];
-  const targetSignature = getComparableRenderableSignature(uiMessage, { fromUi: true });
-  const fastMessage = Number.isInteger(fastIndex) ? fullHistory.value[fastIndex] : null;
-  const fastSignature = getComparableRenderableSignature(fastMessage);
-  if (
-    uiMessage
-    && fastMessage
-    && uiMessage.role === fastMessage.role
-    && (!targetSignature || targetSignature === fastSignature)
-  ) return fastIndex;
-
-  if (!targetSignature) return -1;
-
-  const tailIndex = resolveEditableTailFullHistoryIndex(showIndex);
-  if (tailIndex >= 0) return tailIndex;
-
-  const previousAnchors = getEditFallbackAnchorSignatures(showIndex - 1, -1);
-  const nextAnchors = getEditFallbackAnchorSignatures(showIndex + 1, 1);
-  const candidates = [];
-  for (let index = 0; index < fullHistory.value.length; index += 1) {
-    if (getComparableRenderableSignature(fullHistory.value[index]) !== targetSignature) continue;
-    if (matchesEditFallbackAnchors(index, previousAnchors, nextAnchors)) candidates.push(index);
-    if (candidates.length > 1) return -1;
-  }
-  return candidates.length === 1 ? candidates[0] : -1;
-};
 
 const getTailFullHistoryStartIndex = () => {
   const full = Array.isArray(fullHistory.value) ? fullHistory.value : [];
@@ -1623,7 +1513,9 @@ const getTailFullSignatureOccurrence = (targetIndex, signature) => {
 const recoverTailUserBubbleAt = (targetIndex) => {
   const full = fullHistory.value;
   const target = full[targetIndex];
-  if (target?.role !== 'user') return false;
+  // Do not clone model-only paths into a bubble when the UI projection differs.
+  // Those rows need a verified UI projection, not signature-based display recovery.
+  if (target?.role !== 'user' || hasLocalAttachmentPathContext(target.content)) return false;
   const signature = getComparableRenderableSignature(target);
   if (!signature) return false;
 
@@ -3429,7 +3321,9 @@ const runRemoteConversationCommand = async (input = {}) => {
   if (['conversation.message.edit', 'conversation.message.delete', 'conversation.message.reask', 'conversation.message.fork'].includes(command.type)) {
     const targetIndex = chat_show.value.findIndex((message) => message?.uiStorageId === command.uiMessageId);
     const target = targetIndex >= 0 ? chat_show.value[targetIndex] : null;
-    if ((!target || ['system', 'tool', 'compaction'].includes(target.role)) && command.type !== 'conversation.message.fork') {
+    const ambiguousTarget = target && ['conversation.message.edit', 'conversation.message.delete'].includes(command.type)
+      && chat_show.value.findLastIndex(message => message?.uiStorageId === command.uiMessageId) !== targetIndex;
+    if ((!target || ambiguousTarget || ['system', 'tool', 'compaction'].includes(target.role)) && command.type !== 'conversation.message.fork') {
       emitRemoteRendererEvent('conversation.operation.failed', command, { code: 'remote_message_not_found' });
       return;
     }
@@ -3457,7 +3351,7 @@ const runRemoteConversationCommand = async (input = {}) => {
         if (command.type === 'conversation.message.fork') {
           terminalPayload = {...terminalPayload, ...await handleForkMessage(targetIndex, command)};
         } else if (command.type === 'conversation.message.edit') {
-          if (!handleEditMessage(targetIndex, command.content, command)) throw new Error('remote_message_state_changed');
+          if (!await handleEditMessage(targetIndex, command.content, command)) throw new Error('remote_message_state_changed');
         } else if (command.type === 'conversation.message.delete') {
           if (!await deleteMessage(targetIndex, command)) throw new Error('remote_message_state_changed');
         } else {
@@ -6191,44 +6085,31 @@ const handleDownloadImageFromViewer = async (url) => {
   }
 };
 
-const handleEditMessage = (index, newContent, remoteCommand = null) => {
+const handleEditMessage = (index, newContent, remoteCommand = null, recovered = false) => {
   if (!(remoteCommand ? ensureConversationWriteAccess(false) : ensureLocalConversationWriteAccess(true))) return false;
-
-  if (compacting.value) {
-    showDismissibleMessage.warning('压缩进行中，暂不可编辑历史');
+  if (isClosingWindow.value || isPreparingSend.value || (remoteCommand ? activeRemoteCommand.value !== remoteCommand : activeRemoteCommand.value)) return false;
+  if (loading.value || compacting.value) {
+    showDismissibleMessage.warning(compacting.value ? '压缩进行中，暂不可编辑历史' : '请等待当前回复完成后再操作');
     return false;
   }
-  if (index < 0 || index >= chat_show.value.length) return false;
 
-  const editedMessageId = chat_show.value[index]?.id;
-  const showIndex = chat_show.value.findIndex((message) => message?.id === editedMessageId);
-  if (showIndex < 0) return false;
-
-  const updateContent = (message) => {
-    if (!message) return;
-    if (remoteCommand) {
-      message.content = replaceConversationEditableText(message.content, newContent);
-      return;
+  const uiMessage = chat_show.value[index];
+  if (typeof newContent !== 'string') return false;
+  if (!['user', 'assistant'].includes(uiMessage?.role)) return false;
+  const fullIndex = resolveLiveConversationMutationTarget(index);
+  if (fullIndex < 0) {
+    if (!recovered && currentConversationStorage.value?.conversationId) {
+      return conversationMutationRecovery.recover(uiMessage, remoteCommand, {type: 'edit', content: newContent});
     }
+    return false;
+  }
 
-    if (typeof message.content === 'string' || message.content === null) {
-      message.content = newContent;
-    } else if (Array.isArray(message.content)) {
-      const textPart = message.content.find((part) => (
-        part?.type === 'text' && !(part.text && part.text.toLowerCase().startsWith('file name:'))
-      ));
-      if (textPart) textPart.text = newContent;
-      else message.content.push({ type: 'text', text: newContent });
-    }
-  };
-
-  const uiMessage = chat_show.value[showIndex];
-  const fullIndex = resolveEditableFullHistoryIndex(showIndex);
-  const fullMessage = Number.isInteger(fullIndex) ? fullHistory.value[fullIndex] : null;
-  if (!uiMessage || !fullMessage || uiMessage.role !== fullMessage.role) return false;
-
-  updateContent(uiMessage);
-  updateContent(fullMessage);
+  const fullMessage = fullHistory.value[fullIndex];
+  const nextUi = replaceConversationEditableText(uiMessage.content, newContent);
+  const nextFull = replaceConversationEditableText(fullMessage.content, newContent);
+  uiMessage.content = nextUi;
+  fullMessage.content = nextFull;
+  if (fullMessage.storageId) uiMessage.storageId = fullMessage.storageId;
   syncHistoryFromFullHistory();
   return true;
 };
@@ -6255,26 +6136,21 @@ const handleEditEnd = async ({ id, action, content }) => {
   if (action !== 'save') return;
 
   const currentIndex = chat_show.value.findIndex(m => m.id === id);
+  if (currentIndex === -1 || chat_show.value.findLastIndex(m => m.id === id) !== currentIndex) return;
+  const target = chat_show.value[currentIndex];
 
-  if (currentIndex === -1) return;
-
-  const updated = handleEditMessage(currentIndex, content);
+  const updated = await handleEditMessage(currentIndex, content);
   if (!updated) {
     showDismissibleMessage.warning('消息状态已变化，请重新编辑');
     return;
   }
-  const updatedIndex = chat_show.value.findIndex((message) => message?.id === id);
-
-
-  // Keep the edited user bubble renderable before automatic reask. This is a single-message
-  // operation and deliberately avoids the old full-history/UI-cache reconciliation.
-  ensureLatestTailUserBubble(chat_show.value[updatedIndex]);
+  if (!chat_show.value.includes(target)) return;
   scheduleAutoSave({ reason: 'message-edited', immediate: true });
   showDismissibleMessage.success('消息已更新');
 
-  if (updatedIndex === chat_show.value.length - 1 && chat_show.value[updatedIndex]?.role === 'user') {
+  if (target === chat_show.value.at(-1) && target.role === 'user') {
     await nextTick();
-    await reaskAI();
+    if (target === chat_show.value.at(-1)) await reaskAI();
   }
 };
 
@@ -11814,7 +11690,7 @@ const reaskAI = async (assistantMessageId = null, remoteCommand = null) => {
 
 // Recovery reads only persisted canonical history and merges an unloaded prefix; it never
 // reloads the UI/draft or replaces a dirty in-memory tail.
-const conversationDeleteRecovery = createConversationDeleteRecovery({
+const conversationMutationRecovery = createConversationMutationRecovery({
   getState: () => ({storage: currentConversationStorage.value, full: fullHistory.value, ui: chat_show.value, lease: conversationLease.value, version: sessionMutationVersion}),
   canMutate: (command) => !loading.value && !compacting.value && !isPreparingSend.value && !isClosingWindow.value && (command ? activeRemoteCommand.value === command && ensureConversationWriteAccess(false) : !activeRemoteCommand.value && ensureLocalConversationWriteAccess(false)),
   readHistory: (storage) => window.api.openConversation({dirPath: storage.dirPath, reference: storage.conversationId, activeOnly: false, pageSize: 0}),
@@ -11825,9 +11701,20 @@ const conversationDeleteRecovery = createConversationDeleteRecovery({
     if (loadedFromOrdinal !== null) currentConversationStorage.value = {...currentConversationStorage.value, loadedFromOrdinal};
     syncHistoryFromFullHistory();
   },
-  remove: (index, command, recovered) => deleteMessage(index, command, recovered),
-  onFailure: () => showDismissibleMessage.warning('消息关联无法唯一确认，已阻止删除；未保存内容保持不变，请稍后重试')
+  mutate: (index, command, action) => action.type === 'edit'
+    ? handleEditMessage(index, action.content, command, true) : deleteMessage(index, command, true),
+  onFailure: (action) => {
+    if (action.type === 'delete') showDismissibleMessage.warning('消息关联无法唯一确认，已阻止删除；未保存内容保持不变，请稍后重试');
+  }
 });
+
+const resolveLiveConversationMutationTarget = (index) => {
+  // A paged or compacted view cannot establish global uniqueness from live rows alone.
+  const storage = currentConversationStorage.value;
+  const allowUnlinkedAttachmentProjection = !storage?.conversationId || (!storage.isPaged
+    && !fullHistory.value.some(message => message?.role === 'compaction'));
+  return resolveSafeConversationMutationTarget(fullHistory.value, chat_show.value, index, {allowUnlinkedAttachmentProjection});
+};
 
 const deleteMessage = (index, remoteCommand = null, recovered = false) => {
   if (!(remoteCommand ? ensureConversationWriteAccess(false) : ensureLocalConversationWriteAccess(true))) return;
@@ -11872,15 +11759,9 @@ const deleteMessage = (index, remoteCommand = null, recovered = false) => {
     show_delete_count = 1;
   }
 
-  // A persisted UI cache can be out of sync with canonical history. Never delete by array position:
-  // require a verified storage link or one unique semantic anchor match.
-  // A paged or compacted view cannot establish global uniqueness from the live rows alone.
-  const storage = currentConversationStorage.value;
-  const allowUnlinkedAttachmentProjection = !storage?.conversationId || (!storage.isPaged
-    && !fullHistory.value.some(message => message?.role === 'compaction'));
-  const fullStartIndex = resolveSafeConversationMutationTarget(fullHistory.value, chat_show.value, show_start_idx, {allowUnlinkedAttachmentProjection});
+  const fullStartIndex = resolveLiveConversationMutationTarget(show_start_idx);
   if (fullStartIndex < 0) {
-    if (!recovered && currentConversationStorage.value?.conversationId) return conversationDeleteRecovery.recover(msgToDeleteInShow, remoteCommand);
+    if (!recovered && currentConversationStorage.value?.conversationId) return conversationMutationRecovery.recover(msgToDeleteInShow, remoteCommand);
     showDismissibleMessage.warning('消息关联无法唯一确认，已阻止删除；未保存内容保持不变');
     return;
   }

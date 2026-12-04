@@ -50,7 +50,7 @@
     "release:linux": "pnpm run build && electron-builder --linux AppImage --publish always",
     "test:conversation-persistence": "node tests/conversation-persistence-lifecycle.test.mjs && node tests/conversation-persistence-roundtrip.test.mjs && pnpm run test:conversation-tool-error && pnpm run test:conversation-link-recovery",
     "test:conversation-tool-error": "node tests/conversation-message-target.test.mjs && node tests/conversation-tool-error.test.mjs && node tests/conversation-tool-projection.test.mjs",
-    "test:conversation-link-recovery": "node tests/conversation-link-paging.test.mjs && node tests/conversation-delete-recovery.test.mjs && node tests/conversation-attachment-delete.test.mjs",
+    "test:conversation-link-recovery": "node tests/conversation-link-paging.test.mjs && node tests/conversation-delete-recovery.test.mjs && node tests/conversation-attachment-delete.test.mjs && node tests/conversation-attachment-edit.test.mjs",
     "test:conversation-metadata": "node tests/conversation-metadata-router.test.mjs && node tests/conversation-metadata-rename.test.mjs",
     "test:cloud-project-sync": "node tests/project-sqlite-assignment.test.mjs && node tests/cloud-project-sync.test.mjs",
     "test:conversation-network-retry": "node tests/conversation-network-retry.test.mjs",

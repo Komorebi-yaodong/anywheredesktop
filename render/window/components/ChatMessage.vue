@@ -10,6 +10,7 @@ import ForkIcon from './ForkIcon.vue';
 import { classifyMessageLink, preserveAngleFileDestinations, preserveLocalFileLinks } from '../utils/messageLinks.js';
 
 import { formatTimestamp, formatMessageText, sanitizeToolArgs, formatToolResult } from '../utils/formatters.js';
+import { getConversationEditableText } from '../utils/conversationEditableText.js';
 
 let html2canvasPromise = null;
 const loadHtml2Canvas = () => {
@@ -681,7 +682,7 @@ const isEditable = computed(() => {
 });
 
 const switchToEditMode = () => {
-  editedContent.value = formatMessageText(props.message.content);
+  editedContent.value = getConversationEditableText(props.message.content);
   isEditing.value = true;
   nextTick(() => {
     editInputRef.value?.focus();

@@ -7,7 +7,7 @@ import vm from 'node:vm'
 import * as store from '../main/core/conversationStore.js'
 import { attachmentPathPart } from '../render/window/utils/attachmentPathContext.js'
 import { createLinkedUserMessagePair } from '../render/window/utils/linkedUserMessage.js'
-import { createConversationDeleteRecovery } from '../render/window/utils/conversationDeleteRecovery.js'
+import { createConversationMutationRecovery } from '../render/window/utils/conversationDeleteRecovery.js'
 import {
   rebindUniqueConversationLinks,
   resolveSafeConversationMutationTarget,
@@ -116,7 +116,7 @@ assert.equal(
 )
 
 const mainApp = await fs.readFile(new URL('../render/window/App.vue', import.meta.url), 'utf8')
-const start = mainApp.indexOf('const conversationDeleteRecovery =')
+const start = mainApp.indexOf('const conversationMutationRecovery =')
 const end = mainApp.indexOf('const clearHistory =', start)
 assert.ok(start >= 0 && end > start)
 const dirPath = await fs.mkdtemp(path.join(os.tmpdir(), 'anywhere-attachment-delete-'))
@@ -190,7 +190,7 @@ try {
   let queuedSave = false
   let historyReads = 0
   const state = {
-    createConversationDeleteRecovery,
+    createConversationMutationRecovery,
     resolveSafeConversationMutationTarget,
     currentConversationStorage: {
       value: {

@@ -48,7 +48,7 @@
     "release:win": "pnpm run build && electron-builder --win nsis --publish always",
     "release:mac": "pnpm run build && electron-builder --mac dmg zip --publish always",
     "release:linux": "pnpm run build && electron-builder --linux AppImage --publish always",
-    "test:conversation-viewport": "node tests/conversation-viewport.test.mjs",
+    "test:conversation-viewport": "node tests/conversation-viewport.test.mjs && node tests/conversation-jump-start.test.mjs",
     "test:conversation-persistence": "node tests/conversation-request-projection.test.mjs && node tests/conversation-persistence-lifecycle.test.mjs && node tests/conversation-persistence-roundtrip.test.mjs && pnpm run test:conversation-tool-error && pnpm run test:conversation-link-recovery",
     "test:conversation-tool-error": "node tests/conversation-message-target.test.mjs && node tests/conversation-tool-error.test.mjs && node tests/conversation-tool-projection.test.mjs",
     "test:conversation-link-recovery": "node tests/conversation-link-paging.test.mjs && node tests/conversation-delete-recovery.test.mjs && node tests/conversation-attachment-delete.test.mjs && node tests/conversation-attachment-edit.test.mjs",

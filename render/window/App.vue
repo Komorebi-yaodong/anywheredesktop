@@ -402,6 +402,7 @@ const chatContainerRef = ref(null);
 const isAtBottom = ref(true);
 const showScrollToBottomButton = ref(false);
 const isForcingScroll = ref(false);
+const jumpingToConversationStart = ref(false);
 const messageRefs = new Map();
 const focusedMessageIndex = ref(null);
 const navTimelineScrollerRef = ref(null);
@@ -2447,6 +2448,7 @@ const chatViewport = useConversationViewport({
   scrollport: () => chatContainerRef.value?.$el,
   visible: computed(() => !conversationUiHidden.value),
   sticky: isSticky,
+  startPinned: jumpingToConversationStart,
   pinned: computed(() => [editingMessageId.value, loading.value ? chat_show.value.at(-1)?.id : null, ...interactiveMessageIds.value]),
 });
 const viewportRows = chatViewport.rows;
@@ -5258,15 +5260,66 @@ const scrollToBottom = async (behavior = 'auto') => {
   }
 };
 
-const scrollToTop = () => {
+const visibleHistoryStartsAtCompaction = () => compactConfig.value.hideCompactedMessages !== false
+  && chatViewport.layout.value.rows[0]?.message.role === 'compaction';
+
+const cancelConversationStartJump = () => {
+  if (!jumpingToConversationStart.value) return;
+  navigationScrollRequestId += 1;
+  jumpingToConversationStart.value = false;
+};
+
+const scrollToTop = async () => {
   const el = chatContainerRef.value?.$el;
-  if (el) {
-    el.scrollTo({ top: 0, behavior: 'smooth' });
+  if (!el || jumpingToConversationStart.value) return;
+  const requestId = ++navigationScrollRequestId;
+  const startStorage = currentConversationStorage.value;
+  const isCurrent = () => {
+    const current = currentConversationStorage.value;
+    return requestId === navigationScrollRequestId && el === chatContainerRef.value?.$el
+      && !conversationUiHidden.value && !isClosingWindow.value
+      && current?.conversationId === startStorage?.conversationId && current?.dirPath === startStorage?.dirPath;
+  };
+  const pinStart = () => {
+    el.scrollTo({ top: 0, behavior: 'auto' });
+    chatViewport.readScrollport(el);
+    lastKnownChatScrollTop = el.scrollTop;
+    const atBottom = el.scrollHeight - el.clientHeight <= 20;
+    isAtBottom.value = atBottom;
+    showScrollToBottomButton.value = !atBottom;
+    focusedMessageIndex.value = chatViewport.layout.value.rows[0]?.index ?? null;
+  };
+  jumpingToConversationStart.value = true;
+  isForcingScroll.value = false;
+  isSticky.value = false;
+  clearStickyScrollFrames();
+  try {
+    pinStart();
+    await nextTick();
+    while (isCurrent()) {
+      const storage = currentConversationStorage.value;
+      if (!storage?.isPaged || storage.hasMore === false || !(Number(storage.loadedFromUiOrder) > 1)
+        || visibleHistoryStartsAtCompaction()) break;
+      const result = await loadOlderConversationPage();
+      if (!isCurrent()) return;
+      if (result === 'failed') {
+        showDismissibleMessage.warning('更早的消息未能加载，已跳到当前历史顶部。');
+        break;
+      }
+      if (result !== 'loaded' || Number(currentConversationStorage.value?.loadedFromUiOrder) >= Number(storage.loadedFromUiOrder)) break;
+      // Let virtual geometry settle before proceeding, keeping the explicit top intent.
+      await nextTick();
+      if (isCurrent()) pinStart();
+    }
+    if (isCurrent()) pinStart();
+  } finally {
+    if (requestId === navigationScrollRequestId) jumpingToConversationStart.value = false;
   }
 };
 
 // 强制滚动（点击按钮时）
 const forceScrollToBottom = () => {
+  cancelConversationStartJump();
   isForcingScroll.value = true;
   isSticky.value = true; // 强制激活粘滞
   isAtBottom.value = true;
@@ -5302,16 +5355,26 @@ const findFocusedMessageIndex = () => {
 };
 
 const markUserScrollIntent = () => {
+  cancelConversationStartJump();
   lastUserScrollIntentAt = Date.now();
 };
 
 
-let isLoadingOlderConversationPage = false;
-const loadOlderConversationPage = async () => {
+let olderConversationPageFlight = null;
+const loadOlderConversationPage = () => {
   const storage = currentConversationStorage.value;
-  if (!storage?.isPaged || storage.hasMore === false || isLoadingOlderConversationPage) return;
-  if (!storage.loadedFromOrdinal && !storage.loadedFromUiOrder) return;
-  isLoadingOlderConversationPage = true;
+  if (!storage?.isPaged || storage.hasMore === false || (!storage.loadedFromOrdinal && !storage.loadedFromUiOrder)) return;
+  if (olderConversationPageFlight?.storage === storage) return olderConversationPageFlight.promise;
+  const promise = readOlderConversationPage(storage);
+  const flight = { storage, promise };
+  olderConversationPageFlight = flight;
+  void promise.then(() => {
+    if (olderConversationPageFlight === flight) olderConversationPageFlight = null;
+  });
+  return promise;
+};
+
+const readOlderConversationPage = async (storage) => {
   try {
     const page = await window.api.loadConversationPage({
       dirPath: storage.dirPath,
@@ -5320,6 +5383,15 @@ const loadOlderConversationPage = async () => {
       beforeUiOrder: storage.loadedFromUiOrder || null,
       pageSize: storage.pageSize || 200
     });
+    // A late read must not merge into a reloaded or switched transcript.
+    if (currentConversationStorage.value !== storage || isClosingWindow.value) return 'stopped';
+    const earlier = (next, previous) => {
+      const value = Number(next);
+      return Number.isSafeInteger(value) && value > 0 && (!previous || value < Number(previous)) ? value : previous;
+    };
+    const loadedFromOrdinal = earlier(page.loadedFromOrdinal, storage.loadedFromOrdinal);
+    const loadedFromUiOrder = earlier(page.loadedFromUiOrder, storage.loadedFromUiOrder);
+    const progressed = loadedFromOrdinal !== storage.loadedFromOrdinal || loadedFromUiOrder !== storage.loadedFromUiOrder;
     const knownMessageIds = new Set(fullHistory.value.map((message) => message?.storageId).filter(Boolean));
     const olderMessages = (page.messages || []).filter((message) => message?.role !== 'system' && !knownMessageIds.has(message?.storageId));
     const knownUiIds = new Set(chat_show.value.map((message) => message?.uiStorageId).filter(Boolean));
@@ -5340,14 +5412,14 @@ const loadOlderConversationPage = async () => {
     }
     currentConversationStorage.value = {
       ...storage,
-      loadedFromOrdinal: Number(page.loadedFromOrdinal) || storage.loadedFromOrdinal,
-      loadedFromUiOrder: Number(page.loadedFromUiOrder) || storage.loadedFromUiOrder,
-      hasMore: page.hasMore !== false
+      loadedFromOrdinal,
+      loadedFromUiOrder,
+      hasMore: progressed && page.hasMore !== false
     };
+    return progressed ? 'loaded' : 'stopped';
   } catch (error) {
     console.warn('[conversation] load older page failed:', error);
-  } finally {
-    isLoadingOlderConversationPage = false;
+    return 'failed';
   }
 };
 
@@ -5357,8 +5429,8 @@ const handleScroll = (event) => {
   const el = event.target;
   if (!el) return;
   chatViewport.readScrollport(el);
-  if (isForcingScroll.value) return;
-  if (el.scrollTop <= 80) void loadOlderConversationPage();
+  if (isForcingScroll.value || jumpingToConversationStart.value) return;
+  if (el.scrollTop <= 80 && !visibleHistoryStartsAtCompaction()) void loadOlderConversationPage();
 
   // 计算距离底部的距离
   const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -6375,6 +6447,7 @@ watch(() => currentConfig.value?.isDarkMode, (isDark) => {
 
 watch(conversationUiHidden, async (hidden) => {
   if (hidden) {
+    cancelConversationStartJump();
     cleanupStickyResizeObserver();
     textSearchInstance?.destroy();
     textSearchInstance = null;
@@ -9584,6 +9657,7 @@ const handleSaveAction = async () => {
 };
 
 const loadSession = async (jsonData) => {
+  cancelConversationStartJump();
   pendingRemoteConfigPatch.value = jsonData.pendingRemoteConfigPatch && typeof jsonData.pendingRemoteConfigPatch === 'object' ? deepCloneSafe(jsonData.pendingRemoteConfigPatch) : null;
   loading.value = true;
   sessionCreatedAt.value = resolveSessionCreatedAt(jsonData) || sessionCreatedAt.value;
@@ -11791,6 +11865,7 @@ const clearHistory = async () => {
     console.warn('[Sub-Agent] Kill-on-clear failed:', e);
   }
 
+  cancelConversationStartJump();
   const systemPromptFromConfig = currentConfig.value.prompts[CODE.value]?.prompt;
   const systemPromptFromHistory = fullHistory.value.find((message) => message?.role === 'system');
   const systemPromptToKeep = systemPromptFromConfig || systemPromptFromHistory
@@ -12105,6 +12180,7 @@ const getMessagePreviewText = (message) => {
 
 // 2. 滚动到指定消息
 const scrollToMessageByIndex = async (index) => {
+  cancelConversationStartJump();
   const targetId = chat_show.value[index]?.id;
   if (targetId === undefined || targetId === null) return false;
 

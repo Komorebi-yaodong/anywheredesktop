@@ -11,7 +11,8 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 180))
 const message = i => ({id:i,role:i%2?'user':'assistant',content:'Synthetic line '+i+'\\n\\n'+('paragraph '+i+' with **bold** and \\x60code\\x60\\n\\n').repeat(Math.abs(i)%12+1),tool_calls:i%2 ? [] : [{id:'tool-'+i,name:'fixture',args:'{}',result:'synthetic tool result',approvalStatus:'finished'}]})
 createApp({setup(){
   const port=ref(null),sticky=ref(true), entries=ref(Array.from({length:300},(_,i)=>({index:i,message:message(i)})));
-  const v=useConversationViewport({entries,scrollport:()=>port.value,visible:ref(true),sticky,pinned:computed(()=>[42])});
+  const startPinned=ref(false);
+  const v=useConversationViewport({entries,scrollport:()=>port.value,visible:ref(true),sticky,startPinned,pinned:computed(()=>[42])});
   window.bench=async()=>{
     const read=()=>({rows:document.querySelectorAll('.chat-message').length,nodes:document.querySelectorAll('*').length,heapMiB:Math.round(performance.memory.usedJSHeapSize/1048576),toolDetails:document.querySelectorAll('.tool-call-details').length});
     await tick(); const start=read();
@@ -27,7 +28,15 @@ createApp({setup(){
     await tick(); const after=port.value.scrollTop-v.layout.value.positions.get(170).top;
     if(Math.abs(before-after)>3)throw Error('prepend lost visible row: '+before+' / '+after);
     for(const id of [10,220,40,299,0,130]) {if(!v.reveal(id))throw Error('unable to reveal '+id);await tick(); if(!document.querySelector('[data-bench-id="'+id+'"] .chat-message'))throw Error('target not mounted '+id);}
-    return {start, afterScrolling:read(), anchorDelta:after-before};
+    const afterScrolling=read();
+    startPinned.value=true; port.value.scrollTop=0; v.readScrollport();
+    for(const id of [-300,-400,-500]) {
+      entries.value=[{index:id,message:message(id)},...entries.value];
+      await tick();
+      if(port.value.scrollTop!==0 || !document.querySelector('[data-bench-id="'+id+'"] .chat-message')) throw Error('explicit jump did not stay at the earliest page');
+    }
+    startPinned.value=false;
+    return {start, afterScrolling, anchorDelta:after-before, pinnedStart:port.value.scrollTop};
   };
   const view = row => h(ChatMessage,{message:row.message,index:row.index,isAutoApprove:true});
   return ()=>h('div',{ref:port,style:'height:760px;width:900px;overflow:auto;overflow-anchor:none',onScroll:()=>v.readScrollport()},layoutEnabled ? h('div',{style:{height:v.layout.value.total+'px',position:'relative'}},v.rows.value.map(row=>h('div',{key:row.id,'data-bench-id':row.id,ref:el=>v.setRow(row.id,el),style:{position:'absolute',top:row.top+'px',insetInline:0,display:'flow-root'}},[view(row)]))) : entries.value.map(view));

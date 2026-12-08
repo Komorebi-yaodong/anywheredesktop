@@ -5,7 +5,14 @@ import {
   windowedConversationRows
 } from './conversationViewport.js'
 
-export function useConversationViewport({ entries, scrollport, visible, sticky, pinned }) {
+export function useConversationViewport({
+  entries,
+  scrollport,
+  visible,
+  sticky,
+  startPinned,
+  pinned
+}) {
   const heights = new Map()
   const elements = new Map()
   const ids = new WeakMap()
@@ -20,7 +27,11 @@ export function useConversationViewport({ entries, scrollport, visible, sticky, 
     const height = metrics.value.height
     return windowedConversationRows(
       current,
-      sticky.value ? Math.max(0, current.total - height) : metrics.value.top,
+      startPinned?.value
+        ? 0
+        : sticky.value
+          ? Math.max(0, current.total - height)
+          : metrics.value.top,
       height,
       pinned.value
     )
@@ -115,7 +126,8 @@ export function useConversationViewport({ entries, scrollport, visible, sticky, 
       const target = sticky.value ? null : preserveConversationAnchor(previous, current, oldTop)
       await nextTick()
       if (change !== layoutChange || element !== scrollport() || !visible.value) return
-      if (sticky.value) element.scrollTop = element.scrollHeight
+      if (startPinned?.value) element.scrollTop = 0
+      else if (sticky.value) element.scrollTop = element.scrollHeight
       else if (target !== null) {
         const clampedPreviousTop = Math.min(
           oldTop,

@@ -348,7 +348,7 @@ jobs:
           if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             echo "GitHub release $TAG already exists, reusing it."
           else
-            gh release create "$TAG" --repo "$GH_REPO" --title "$TITLE" --notes ""
+            gh release create "$TAG" --repo "$GH_REPO" --title "$TITLE" --generate-notes
           fi
 
       - name: Upload release assets

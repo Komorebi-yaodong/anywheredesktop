@@ -124,6 +124,7 @@ function makeFixture({
     },
     markOutermostCanRestore() {},
     syncHistoryFromFullHistory() {},
+    editingMessageId: { value: null },
     isToolMediaMessage: () => false,
     scheduleAutoSave: ({ reason }) => {
       saves.push(reason)

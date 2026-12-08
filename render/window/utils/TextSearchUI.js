@@ -13,6 +13,10 @@ export default class TextSearchUI {
     this.matches = [];
     this.currentIndex = -1;
     this.isOpen = false;
+    this.searchVersion = 0;
+    this.events = new AbortController();
+    this.focusTimer = null;
+    this.query = '';
     this.searchScope = null;
     
     // 保存绑定后的函数引用，以便销毁时移除监听
@@ -140,6 +144,11 @@ export default class TextSearchUI {
         cursor: not-allowed;
       }
 
+      ::highlight(chat-virtual-search) {
+        background-color: #ffeb3b;
+        color: #171717;
+      }
+
       mark.search-highlight {
         background-color: var(--ts-highlight);
         color: var(--ts-highlight-text);
@@ -190,6 +199,7 @@ export default class TextSearchUI {
   }
 
   _bindEvents() {
+    const eventOptions = {signal: this.events.signal};
     // 输入事件
     this.input.addEventListener('input', (e) => {
       this.search(e.target.value);
@@ -218,7 +228,7 @@ export default class TextSearchUI {
         e.preventDefault();
         this.hide();
       }
-    });
+    }, eventOptions);
 
     // 窗口大小改变时，确保搜索框不跑出去
     window.addEventListener('resize', this._handleResize);
@@ -265,11 +275,11 @@ export default class TextSearchUI {
 
       this.container.style.left = `${newLeft}px`;
       this.container.style.top = `${newTop}px`;
-    });
+    }, eventOptions);
 
     document.addEventListener('mouseup', () => {
       isDragging = false;
-    });
+    }, eventOptions);
   }
 
   // [新增] 确保搜索框在窗口可见区域内
@@ -332,7 +342,8 @@ export default class TextSearchUI {
     // 每次打开时都检查一下位置，防止上次关闭后窗口变小了
     this._constrainToWindow();
     
-    setTimeout(() => this.input.focus(), 50);
+    clearTimeout(this.focusTimer);
+    this.focusTimer = setTimeout(() => {if (this.isOpen) this.input?.focus();}, 50);
     if (this.input.value) {
         this.search(this.input.value);
     }
@@ -341,12 +352,15 @@ export default class TextSearchUI {
   hide() {
     this.container.classList.add('hidden');
     this.isOpen = false;
+    clearTimeout(this.focusTimer);
     this.clear();
-    document.activeElement.blur();
+    document.activeElement?.blur();
   }
 
   clear() {
-    const marks = this.searchScope.querySelectorAll('mark.search-highlight');
+    this.searchVersion++;
+    globalThis.CSS?.highlights?.delete('chat-virtual-search');
+    const marks = this.options.getRows ? [] : (this.searchScope || document.body).querySelectorAll('mark.search-highlight');
     marks.forEach(mark => {
       const parent = mark.parentNode;
       parent.replaceChild(document.createTextNode(mark.textContent), mark);
@@ -359,7 +373,17 @@ export default class TextSearchUI {
 
   search(text) {
     this.clear();
+    this.query = text;
     if (!text) return;
+    if (this.options.getRows) {
+      const query = text.toLowerCase();
+      for (const row of this.options.getRows()) {
+        if (this.options.getSearchText(row).some(value => typeof value === 'string' && value.toLowerCase().includes(query))) this.matches.push(row.message.id);
+      }
+      if (this.matches.length) this.jumpTo(0);
+      this.updateCount();
+      return;
+    }
 
     const regex = new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
     const walker = document.createTreeWalker(
@@ -425,6 +449,33 @@ export default class TextSearchUI {
 
   jumpTo(index) {
     if (this.matches.length === 0) return;
+    if (this.options.revealRow) {
+      const version = ++this.searchVersion;
+      const selected = (index + this.matches.length) % this.matches.length;
+      this.currentIndex = selected;
+      this.updateCount();
+      globalThis.CSS?.highlights?.delete('chat-virtual-search');
+      void Promise.resolve(this.options.revealRow(this.matches[selected])).then(element => {
+        if (version !== this.searchVersion || !this.isOpen || !element?.isConnected) return;
+        const query = this.query.toLowerCase();
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+          const start = node.nodeValue.toLowerCase().indexOf(query);
+          if (start === -1 || start + query.length > node.length || !node.parentElement?.getClientRects().length) continue;
+          if (globalThis.Highlight && globalThis.CSS?.highlights) {
+            const range = document.createRange();
+            range.setStart(node, start);
+            range.setEnd(node, start + query.length);
+            globalThis.CSS.highlights.set('chat-virtual-search', new Highlight(range));
+          }
+          node.parentElement.scrollIntoView({block: 'nearest'});
+          return;
+        }
+        // A match in folded tool output can still navigate to its message.
+      }).catch(() => {});
+      return;
+    }
 
     if (this.currentIndex >= 0 && this.matches[this.currentIndex]) {
       this.matches[this.currentIndex].classList.remove('current');
@@ -455,15 +506,19 @@ export default class TextSearchUI {
     const total = this.matches.length;
     const current = total === 0 ? 0 : this.currentIndex + 1;
     this.countSpan.textContent = `${current}/${total}`;
+    this.countSpan.title = this.options.getRows ? '匹配消息数（含屏幕外已加载的消息）' : '';
     
     this.btnPrev.disabled = total === 0;
     this.btnNext.disabled = total === 0;
   }
   
   destroy() {
+      this.isOpen = false;
+      clearTimeout(this.focusTimer);
+      this.events.abort();
+      this.clear();
       window.removeEventListener('resize', this._handleResize);
-      if(this.container) {
-          this.container.remove();
-      }
+      this.container?.remove();
+      this.searchScope = null;
   }
 }

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, shallowRef, onMounted, onBeforeUnmount, nextTick, watch, h, computed, defineAsyncComponent } from 'vue';
+import { ref, shallowRef, onMounted, onBeforeUnmount, nextTick, watch, h, computed, defineAsyncComponent, getCurrentInstance, render } from 'vue';
 import { ElContainer, ElMain, ElDialog, ElImageViewer, ElMessage, ElMessageBox, ElInput, ElButton, ElCheckbox, ElButtonGroup, ElTag, ElTooltip, ElIcon, ElAvatar, ElSwitch, ElSelect, ElOption } from 'element-plus';
 import { DocumentCopy, QuestionFilled, Download, Search, Tools, CaretRight, Collection, Warning, Cpu, ArrowUp, ArrowDown, Refresh } from '@element-plus/icons-vue';
 
@@ -12,7 +12,8 @@ import ModelSelectionDialog from './components/ModelSelectionDialog.vue';
 import defaultAiAvatarUrl from '../../resources/icon.png?asset';
 import defaultUserAvatarUrl from '../../build/user.png?asset';
 import TextSearchUI from './utils/TextSearchUI.js';
-import { formatTimestamp, sanitizeToolArgs, sanitizeToolFunctionName } from './utils/formatters.js';
+import { useConversationViewport } from './utils/useConversationViewport.js';
+import { formatMessageText, formatTimestamp, sanitizeToolArgs, sanitizeToolFunctionName } from './utils/formatters.js';
 import { resolveSafeConversationMutationTarget } from './utils/conversationMessageTarget.js';
 import { createConversationMutationRecovery } from './utils/conversationDeleteRecovery.js';
 import { prepareViewImageBatch, prepareViewImagePayload, prepareDraftImageAttachment } from './utils/viewImageCompression.js';
@@ -441,9 +442,9 @@ const centerActiveNavNode = async (targetIndex = focusedMessageIndex.value) => {
   await nextTick();
   const scroller = navTimelineScrollerRef.value;
   if (!scroller) return;
-  const activeNode = scroller.querySelector(`.timeline-node-wrapper[data-original-index="${targetIndex}"]`);
-  if (!activeNode) return;
-  const targetScrollTop = activeNode.offsetTop - (scroller.clientHeight / 2) + (activeNode.offsetHeight / 2);
+  const position = navMessages.value.findIndex(item => item.originalIndex === targetIndex);
+  if (position < 0) return;
+  const targetScrollTop = (position + 0.5) * TIMELINE_ROW_PX - scroller.clientHeight / 2;
   scroller.scrollTo({
     top: Math.max(0, targetScrollTop),
     behavior: 'smooth'
@@ -2467,6 +2468,8 @@ const fullHistory = ref([]);
 const history = ref([]);
 const chat_show = ref([]);
 const loading = ref(false);
+const editingMessageId = ref(null);
+const conversationAppContext = getCurrentInstance().appContext;
 const compacting = ref(false);
 const compactProgress = ref({ percent: 0, message: '', stage: '' });
 
@@ -2485,6 +2488,18 @@ const compactConfig = ref({
   compactPrompt: '',
   resolvedId: ''
 });
+const interactiveMessageIds = computed(() => chat_show.value
+  .filter(message => message?.tool_calls?.some(tool => ['choosing', 'waiting'].includes(tool.approvalStatus)))
+  .map(message => message.id));
+const chatViewport = useConversationViewport({
+  entries: renderedChatMessages,
+  scrollport: () => chatContainerRef.value?.$el,
+  visible: computed(() => !conversationUiHidden.value),
+  sticky: isSticky,
+  pinned: computed(() => [editingMessageId.value, loading.value ? chat_show.value.at(-1)?.id : null, ...interactiveMessageIds.value]),
+});
+const viewportRows = chatViewport.rows;
+const viewportHeight = computed(() => chatViewport.layout.value.total);
 const compactArchives = ref([]);
 const promptTokenBreakdown = ref({
   loading: false,
@@ -5275,6 +5290,7 @@ const scrollToBottom = async (behavior = 'auto') => {
       top: el.scrollHeight,
       behavior: behavior
     });
+    chatViewport.readScrollport(el);
   }
 };
 
@@ -5306,7 +5322,7 @@ const findFocusedMessageIndex = () => {
   const containerRect = container.getBoundingClientRect();
   let closestIndex = -1;
   let smallestDistance = Infinity;
-  for (let index = chat_show.value.length - 1; index >= 0; index -= 1) {
+  for (const {index} of viewportRows.value) {
     const element = getMessageElementByIndex(index);
     if (!element) continue;
     const messageRect = element.getBoundingClientRect();
@@ -5327,12 +5343,11 @@ const markUserScrollIntent = () => {
 
 
 let isLoadingOlderConversationPage = false;
-const loadOlderConversationPage = async (scrollElement) => {
+const loadOlderConversationPage = async () => {
   const storage = currentConversationStorage.value;
   if (!storage?.isPaged || storage.hasMore === false || isLoadingOlderConversationPage) return;
   if (!storage.loadedFromOrdinal && !storage.loadedFromUiOrder) return;
   isLoadingOlderConversationPage = true;
-  const previousHeight = scrollElement?.scrollHeight || 0;
   try {
     const page = await window.api.loadConversationPage({
       dirPath: storage.dirPath,
@@ -5366,8 +5381,6 @@ const loadOlderConversationPage = async (scrollElement) => {
       loadedFromUiOrder: Number(page.loadedFromUiOrder) || storage.loadedFromUiOrder,
       hasMore: page.hasMore !== false
     };
-    await nextTick();
-    if (scrollElement) scrollElement.scrollTop += Math.max(0, scrollElement.scrollHeight - previousHeight);
   } catch (error) {
     console.warn('[conversation] load older page failed:', error);
   } finally {
@@ -5378,11 +5391,11 @@ const loadOlderConversationPage = async (scrollElement) => {
 
 // 滚动监听：仅负责更新 isSticky 状态和 UI 按钮显示
 const handleScroll = (event) => {
-  if (isForcingScroll.value) return;
-
   const el = event.target;
   if (!el) return;
-  if (el.scrollTop <= 80) void loadOlderConversationPage(el);
+  chatViewport.readScrollport(el);
+  if (isForcingScroll.value) return;
+  if (el.scrollTop <= 80) void loadOlderConversationPage();
 
   // 计算距离底部的距离
   const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
@@ -5470,10 +5483,21 @@ const handleMainClick = async (event) => {
     event.preventDefault();
     event.stopPropagation();
     if (img.src) {
-      // 收集当前所有渲染成功的图片
-      const allImages = Array.from(document.querySelectorAll('.markdown-wrapper img'));
-      const validSrcList = allImages.map(imgEl => imgEl.src).filter(Boolean);
-
+      // The gallery must include offscreen structured attachments as well as
+      // rendered Markdown images. The viewport alone is not the conversation.
+      const mountedImages = new Map(viewportRows.value.map(row => [row.id,
+        Array.from(getMessageElementByIndex(row.index)?.querySelectorAll('.markdown-wrapper img') || [], element => element.src).filter(Boolean)]));
+      const validSrcList = [];
+      for (const {message} of renderedChatMessages.value) {
+        const mounted = mountedImages.get(message.id);
+        if (mounted?.length) validSrcList.push(...mounted);
+        else if (Array.isArray(message.content)) {
+          for (const part of message.content) {
+            const url = part?.type === 'image_url' && part.image_url?.url;
+            if (typeof url === 'string' && url && !/^javascript:/i.test(url)) validSrcList.push(url);
+          }
+        }
+      }
       let initialIndex = validSrcList.indexOf(img.src);
       if (initialIndex === -1) {
         initialIndex = 0;
@@ -5611,6 +5635,7 @@ const scrollToBottomImmediately = () => {
   markStickyProgrammaticScroll();
   withTemporaryAutoScroll(chatContainer, () => {
     chatContainer.scrollTop = chatContainer.scrollHeight;
+    chatViewport.readScrollport(chatContainer);
     lastKnownChatScrollTop = chatContainer.scrollTop;
   });
   isAtBottom.value = true;
@@ -6121,6 +6146,10 @@ const handleEditStart = async (index) => {
 
   if (!scrollContainer || !element || !childComponent) return;
 
+  if (editingMessageId.value !== null && editingMessageId.value !== chat_show.value[index]?.id) {
+    messageRefs.get(editingMessageId.value)?.switchToShowMode();
+  }
+  editingMessageId.value = chat_show.value[index]?.id ?? null;
   childComponent.switchToEditMode();
 
   await nextTick();
@@ -6133,6 +6162,7 @@ const handleEditStart = async (index) => {
 };
 
 const handleEditEnd = async ({ id, action, content }) => {
+  if (editingMessageId.value === id) editingMessageId.value = null;
   if (action !== 'save') return;
 
   const currentIndex = chat_show.value.findIndex(m => m.id === id);
@@ -6378,10 +6408,9 @@ watch(fileList, () => {
 watch(zoomLevel, (newZoom) => {
   if (window.api && typeof window.api.setZoomFactor === 'function') window.api.setZoomFactor(newZoom);
 });
-watch(() => conversationUiHidden.value ? null : chat_show.value, async (messages) => {
-  // Don't traverse the reactive transcript for a layout observer when there is no UI.
-  if (messages) await updateStickyResizeObserver();
-}, { deep: true, flush: 'post' });
+watch(() => conversationUiHidden.value ? null : viewportRows.value.find(row => row.message === chat_show.value.at(-1))?.id, () => {
+  if (!conversationUiHidden.value) void updateStickyResizeObserver();
+}, { flush: 'post' });
 watch(() => currentConfig.value?.isDarkMode, (isDark) => {
   if (isDark) {
     document.documentElement.classList.add('dark');
@@ -6399,6 +6428,7 @@ watch(conversationUiHidden, async (hidden) => {
     cleanupStickyResizeObserver();
     textSearchInstance?.destroy();
     textSearchInstance = null;
+    editingMessageId.value = null;
     closeSubAgentDetailFromInput();
     imageViewerVisible.value = false;
     imageViewerSrcList.value = [];
@@ -6406,7 +6436,17 @@ watch(conversationUiHidden, async (hidden) => {
   }
   await nextTick();
   if (conversationUiHidden.value || isClosingWindow.value) return;
-  textSearchInstance ??= new TextSearchUI({scope: '.chat-main', theme: currentConfig.value?.isDarkMode ? 'dark' : 'light'});
+  textSearchInstance ??= new TextSearchUI({
+    scope: '.chat-virtual-stage',
+    theme: currentConfig.value?.isDarkMode ? 'dark' : 'light',
+    getRows: () => renderedChatMessages.value.filter(({message}) => message.role !== 'system'),
+    revealRow: async (id) => {
+      const index = chat_show.value.findIndex(message => message.id === id);
+      return index >= 0 && await scrollToMessageByIndex(index) ? getMessageElementByIndex(index) : null;
+    },
+    getSearchText: ({message}) => [formatMessageText(message.role === 'compaction' ? message.summary || message.content : message.content), message.reasoning_content,
+      ...(message.tool_calls || []).flatMap(tool => [tool.name, typeof tool.args === 'string' ? tool.args : '', typeof tool.result === 'string' ? tool.result : ''])],
+  });
   await updateStickyResizeObserver();
   if (!conversationUiHidden.value) scrollToBottomImmediately();
 });
@@ -9249,11 +9289,15 @@ const saveSessionAsImage = async () => {
           // 还原最开始的消息提示，不作更改
           const loadingMsg = ElMessage.info({ message: '正在生成长图，请稍候...', duration: 0 });
 
+          const chunkCanvases = [];
+          let renderWrapper;
+          let finalCanvas;
           try {
             const chatMain = chatContainerRef.value.$el;
 
             const html2canvas = await loadHtml2Canvas();
-            const messageNodes = Array.from(chatMain.querySelectorAll('.chat-message'));
+            const MessageComponent = (await import('./components/ChatMessage.vue')).default;
+            const messageEntries = renderedChatMessages.value.filter(({message}) => message.role !== 'system');
 
             const computedStyle = getComputedStyle(document.documentElement);
             const isDarkScreenshot = document.documentElement.classList.contains('dark');
@@ -9274,7 +9318,7 @@ const saveSessionAsImage = async () => {
             const exportScale = Math.min(1.5, Math.max(1, Number(window.devicePixelRatio) || 1));
 
             // 1. 创建离线渲染容器
-            const renderWrapper = document.createElement('div');
+            renderWrapper = document.createElement('div');
             renderWrapper.style.cssText = `
               position: absolute; top: -10000px; left: 0;
               width: ${targetWidth}px;
@@ -9286,11 +9330,27 @@ const saveSessionAsImage = async () => {
             chatMain.appendChild(renderWrapper);
 
             // ================== 分组分块渲染 ==================
-            const chunkCanvases = [];
             const CHUNK_SIZE = 10;
 
-            for (let i = 0; i < messageNodes.length; i += CHUNK_SIZE) {
-              const chunkNodes = messageNodes.slice(i, i + CHUNK_SIZE);
+            for (let i = 0; i < messageEntries.length; i += CHUNK_SIZE) {
+              const batch = messageEntries.slice(i, i + CHUNK_SIZE);
+              const source = document.createElement('div');
+              renderWrapper.appendChild(source);
+              const sourceTree = h('div', batch.map(({message, index}) => h(MessageComponent, {
+                key: message.id, message, index, isAutoApprove: true, isDarkMode: isDarkScreenshot,
+                userAvatar: UserAvart.value, userNickname: userNickname.value, aiAvatar: AIAvart.value,
+              })));
+              sourceTree.appContext = conversationAppContext;
+              let chunkNodes;
+              try {
+                render(sourceTree, source);
+                await nextTick();
+                chunkNodes = Array.from(source.querySelectorAll('.chat-message')).map(node => node.cloneNode(true));
+              } finally {
+                render(null, source);
+                source.remove();
+              }
+              if (chunkNodes.length !== batch.length) throw new Error('部分消息无法渲染为长图，请改用文本导出');
               const chunkContainer = document.createElement('div');
               chunkContainer.style.display = 'flex';
               chunkContainer.style.flexDirection = 'column';
@@ -9304,8 +9364,7 @@ const saveSessionAsImage = async () => {
 
               const chunkImages = [];
 
-              for (const node of chunkNodes) {
-                const clone = node.cloneNode(true);
+              for (const clone of chunkNodes) {
                 clone.classList.add('screenshot-export');
                 clone.style.setProperty('--screenshot-export-bubble-bg', exportBubbleBg);
                 clone.style.setProperty('--screenshot-export-bubble-border', exportBubbleBorder);
@@ -9412,7 +9471,7 @@ const saveSessionAsImage = async () => {
             const finalGap = Math.round(12 * exportScale);
             const finalRadius = Math.round(24 * exportScale);
             const chunkRadius = Math.round(18 * exportScale);
-            const finalCanvas = document.createElement('canvas');
+            finalCanvas = document.createElement('canvas');
             const finalWidth = Math.max(...chunkCanvases.map(canvas => canvas.width), Math.round(targetWidth * exportScale)) + finalPadding * 2;
             const finalHeight = chunkCanvases.reduce((sum, canvas) => sum + canvas.height, finalPadding * 2 + finalGap * Math.max(0, chunkCanvases.length - 1));
             finalCanvas.width = finalWidth;
@@ -9491,11 +9550,13 @@ const saveSessionAsImage = async () => {
               console.error('保存图片失败:', error);
               showDismissibleMessage.error(`保存失败: ${error.message}`);
             }
-            // 出错时清理残留节点
-            const orphans = document.querySelectorAll('div[style*="z-index: -9999"]');
-            orphans.forEach(el => el.remove());
             done();
-          } finally { instance.confirmButtonLoading = false; }
+          } finally {
+            renderWrapper?.remove();
+            for (const canvas of chunkCanvases) canvas.width = canvas.height = 0;
+            if (finalCanvas) finalCanvas.width = finalCanvas.height = 0;
+            instance.confirmButtonLoading = false;
+          }
         } else { done(); }
       }
     });
@@ -12041,6 +12102,9 @@ const handleOpenSearch = () => {
 
 // Reuse the visible-message projection so hidden compacted history also leaves the
 // navigation DOM. Keep original chat_show indexes for edit/delete/navigation compatibility.
+const TIMELINE_ROW_PX = 18;
+const timelineScrollTop = ref(0);
+const timelineClientHeight = ref(600);
 const navMessages = computed(() => renderedChatMessages.value
   .filter(({ message }) => message?.role && message.role !== 'system')
   .map(({ message, index }) => ({
@@ -12051,6 +12115,23 @@ const navMessages = computed(() => renderedChatMessages.value
     navKind: message.role === 'compaction' ? 'compaction' : 'normal'
   }))
 );
+const visibleTimelineRows = computed(() => {
+  const start = Math.max(0, Math.min(navMessages.value.length - 1, Math.floor(timelineScrollTop.value / TIMELINE_ROW_PX) - 6));
+  const count = Math.ceil(timelineClientHeight.value / TIMELINE_ROW_PX) + 12;
+  return navMessages.value.slice(start, start + count).map((message, index) => ({...message, top: (start + index) * TIMELINE_ROW_PX}));
+});
+const syncTimelineViewport = (element = navTimelineScrollerRef.value) => {
+  if (!element) return;
+  timelineScrollTop.value = element.scrollTop;
+  if (element.clientHeight) timelineClientHeight.value = element.clientHeight;
+};
+watch(navTimelineScrollerRef, (element, _, cleanup) => {
+  if (!element) return;
+  syncTimelineViewport(element);
+  const observer = new ResizeObserver(() => syncTimelineViewport(element));
+  observer.observe(element);
+  cleanup(() => observer.disconnect());
+}, {flush: 'post'});
 
 
 
@@ -12112,6 +12193,11 @@ const scrollToMessageByIndex = async (index) => {
 
   const requestId = ++navigationScrollRequestId;
   let didResolveTarget = false;
+  if (!getMessageElementByIndex(index)) {
+    isSticky.value = false;
+    if (!chatViewport.reveal(targetId)) return false;
+    await nextTick();
+  }
   // Explicit navigation only: compute against the actual scrollport and correct layout shifts
   // across two subsequent frames. No background polling survives this click.
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -12171,7 +12257,10 @@ const scrollToMessageByIndex = async (index) => {
           <el-main ref="chatContainerRef" class="chat-main custom-scrollbar" @click="handleMainClick"
             @wheel.passive="markUserScrollIntent" @touchstart.passive="markUserScrollIntent"
             @pointerdown="markUserScrollIntent" @scroll="handleScroll">
-            <ChatMessage v-for="{ message, index } in renderedChatMessages" :key="message.id" :is-auto-approve="isAutoApproveTools"
+            <div class="chat-virtual-stage" :style="{height: `${viewportHeight}px`}">
+            <div v-for="{ id, message, index, top } in viewportRows" :key="id" :ref="el => chatViewport.setRow(id, el)"
+              class="chat-virtual-row" :style="{top: `${top}px`}">
+            <ChatMessage :is-auto-approve="isAutoApproveTools"
               @update-auto-approve="handleToggleAutoApprove" @confirm-tool="handleToolApproval"
               @reject-tool="handleToolApproval" :ref="el => setMessageRef(el, message.id)" :message="message"
               :index="index" :is-last-message="index === chat_show.length - 1" :is-loading="loading"
@@ -12181,6 +12270,8 @@ const scrollToMessageByIndex = async (index) => {
               @avatar-click="onAvatarClick" @fork-message="onForkMessage" @edit-message-requested="handleEditStart" @edit-finished="handleEditEnd"
               @edit-message="handleEditMessage" @cancel-tool-call="handleCancelToolCall"
               @submit-choice="handleChoiceSubmit" @restore-compact="handleRestoreCompact" />
+            </div>
+            </div>
           </el-main>
           <div class="chat-edge-feather chat-edge-feather--top" aria-hidden="true"></div>
           <div class="chat-edge-feather chat-edge-feather--bottom" aria-hidden="true"></div>
@@ -12211,8 +12302,9 @@ const scrollToMessageByIndex = async (index) => {
           </div>
 
           <div class="nav-timeline-area">
-            <div ref="navTimelineScrollerRef" class="timeline-scroller no-scrollbar">
-              <div v-for="msg in navMessages" :key="msg.id" class="timeline-node-wrapper"
+            <div ref="navTimelineScrollerRef" class="timeline-scroller no-scrollbar" @scroll.passive="syncTimelineViewport($event.currentTarget)">
+              <div class="timeline-virtual-stage" :style="{height: `${navMessages.length * TIMELINE_ROW_PX}px`}">
+              <div v-for="msg in visibleTimelineRows" :key="msg.id" class="timeline-node-wrapper" :style="{top: `${msg.top}px`}"
                 :data-original-index="msg.originalIndex" @click="scrollToMessageByIndex(msg.originalIndex)">
                 <el-tooltip :content="getMessagePreviewText(msg.message)" placement="left" :show-after="200" :enterable="false"
                   effect="dark">
@@ -12223,6 +12315,7 @@ const scrollToMessageByIndex = async (index) => {
                   ]" :data-role-label="msg.role === 'compaction' ? '压' : (msg.role === 'user' ? '你' : 'AI')">
                   </div>
                 </el-tooltip>
+              </div>
               </div>
             </div>
           </div>
@@ -12305,7 +12398,7 @@ const scrollToMessageByIndex = async (index) => {
   </el-dialog>
 
   <el-image-viewer v-if="imageViewerVisible" :url-list="imageViewerSrcList" :initial-index="imageViewerInitialIndex"
-    @close="imageViewerVisible = false" @switch="(idx) => currentImageViewerIndex = idx" :hide-on-click-modal="true"
+    @close="imageViewerVisible = false; imageViewerSrcList = []" @switch="(idx) => currentImageViewerIndex = idx" :hide-on-click-modal="true"
     teleported />
   <div v-if="imageViewerVisible" class="custom-viewer-actions">
     <el-button type="primary" :icon="DocumentCopy" circle
@@ -13435,11 +13528,23 @@ html.dark .app-container {
   scroll-padding-block: var(--chat-edge-fade);
   margin: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   scroll-behavior: auto !important;
   background-color: transparent !important;
   scrollbar-gutter: stable;
   will-change: scroll-position;
   transform: translateZ(0);
+}
+
+.chat-virtual-stage {
+  position: relative;
+  width: 100%;
+}
+
+.chat-virtual-row {
+  position: absolute;
+  display: flow-root;
+  inset-inline: 0;
 }
 
 .chat-edge-feather {
@@ -13533,10 +13638,6 @@ html.dark .app-container {
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
   padding: 4px 0;
   scroll-behavior: smooth;
 
@@ -13547,15 +13648,21 @@ html.dark .app-container {
   scrollbar-width: none;
 }
 
+.timeline-virtual-stage {
+  width: 100%;
+  position: relative;
+}
+
 .timeline-node-wrapper {
   width: 100%;
-  min-height: 12px;
+  height: 12px;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  flex-shrink: 0;
-  position: relative;
+  position: absolute;
+  inset-inline: 0;
   padding: 2px 0;
 
   &:hover .timeline-node {

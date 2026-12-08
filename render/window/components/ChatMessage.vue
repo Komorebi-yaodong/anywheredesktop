@@ -11,6 +11,7 @@ import { classifyMessageLink, preserveAngleFileDestinations, preserveLocalFileLi
 
 import { formatTimestamp, formatMessageText, sanitizeToolArgs, formatToolResult } from '../utils/formatters.js';
 import { getConversationEditableText } from '../utils/conversationEditableText.js';
+import { hasInteractiveToolDetails, showConversationToolDetails } from '../utils/conversationViewport.js';
 
 let html2canvasPromise = null;
 const loadHtml2Canvas = () => {
@@ -36,6 +37,13 @@ const props = defineProps({
 });
 
 const emit = defineEmits(['copy-text', 're-ask', 'delete-message', 'toggle-collapse', 'avatar-click', 'edit-message', 'edit-message-requested', 'fork-message', 'edit-finished', 'cancel-tool-call', 'confirm-tool', 'reject-tool', 'update-auto-approve', 'submit-choice', 'restore-compact']);
+const openedToolIds = ref(new Set());
+const isToolDetailsOpen = (tool) => showConversationToolDetails(tool, openedToolIds.value, props.isAutoApprove);
+const updateToolDetails = (tool, names) => {
+  if (!props.isAutoApprove && hasInteractiveToolDetails(tool)) return;
+  if (names.includes(tool.id)) openedToolIds.value.add(tool.id);
+  else openedToolIds.value.delete(tool.id);
+};
 const editInputRef = ref(null);
 const isEditing = ref(false);
 const editedContent = ref('');
@@ -1119,7 +1127,8 @@ const truncateFilename = (filename, maxLength = 30) => {
           <div v-if="message.tool_calls && message.tool_calls.length > 0" class="tool-calls-container">
             <div v-for="toolCall in message.tool_calls" :key="toolCall.id" class="single-tool-wrapper">
               <el-collapse class="tool-collapse"
-                :model-value="(!isAutoApprove && (toolCall.approvalStatus === 'waiting' || toolCall.approvalStatus === 'executing')) ? [toolCall.id] : []">
+                :model-value="isToolDetailsOpen(toolCall) ? [toolCall.id] : []"
+                @update:model-value="names => updateToolDetails(toolCall, names)">
                 <el-collapse-item :name="toolCall.id">
                   <template #title>
                     <div class="tool-call-title">
@@ -1159,7 +1168,7 @@ const truncateFilename = (filename, maxLength = 30) => {
                       </div>
                     </div>
                   </template>
-                  <div class="tool-call-details">
+                  <div v-if="isToolDetailsOpen(toolCall)" class="tool-call-details">
                     <div class="tool-detail-section">
                       <strong>参数:</strong>
                       <pre class="custom-scrollbar"><code>{{ formatToolArgs(toolCall.args) }}</code></pre>

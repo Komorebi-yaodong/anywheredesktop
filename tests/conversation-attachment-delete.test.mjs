@@ -216,7 +216,6 @@ try {
     ensureLocalConversationWriteAccess: () => true,
     isToolMediaMessage: () => false,
     markOutermostCanRestore() {},
-    syncHistoryFromFullHistory() {},
     showDismissibleMessage: { warning: assert.fail, info: assert.fail },
     scheduleAutoSave: ({ reason }) => {
       queuedSave = reason === 'message-deleted'

@@ -34,7 +34,7 @@ function fixture(stage) {
   if (stage === 'tool-next-request') ui.push({id: 3, storageId: 'assistant-next', role: 'assistant', content: [], tool_calls: []})
   const requests = [], warnings = []
   let counter = 0
-  const c = {console, Set, Date, Error, createConversationMutationRecovery, currentConversationStorage: ref(null), fullHistory: ref(clone(full)), chat_show: ref(clone(ui)), history: ref([]),
+  const c = {console, Set, Date, Error, createConversationMutationRecovery, currentConversationStorage: ref(null), fullHistory: ref(clone(full)), chat_show: ref(clone(ui)),
     loading: ref(false), compacting: ref(false), isMcpLoading: ref(false), isPreparingSend: ref(false), isReasking: false,
     collapsedMessages: ref(new Set()), focusedMessageIndex: ref(null), messageIdCounter: ref(10),
     ensureConversationWriteAccess: () => true, ensureLocalConversationWriteAccess: () => true,
@@ -48,11 +48,10 @@ function fixture(stage) {
     isAbortError: () => false, isCurrentAssistantTurn: () => true, turnMeta: {assistantMessageId: ui.at(-1).id}, turnRemoteCommand: null,
     formatErrorMessageForDisplay: error => error.message, buildMissingToolAbortMessages: () => [],
     askAI: async () => {requests.push(clone(c.project()))}, requests, warnings}
-  c.appendFullHistory = (...messages) => {c.fullHistory.value.push(...messages.map(clone)); c.history.value = c.project()}
+  c.appendFullHistory = (...messages) => {c.fullHistory.value.push(...messages.map(clone))}
   c.findAssistantTurnBubbleIndex = turn => c.chat_show.value.findIndex(m => m.id === turn.assistantMessageId)
   vm.runInNewContext(projection + helpers + terminal + '\n' + retryBlock + deleteBlock + '\n' +
-    'globalThis.project = projectFullHistoryToRequestHistory; globalThis.retry = reaskAI; globalThis.remove = deleteMessage; globalThis.cancel = () => finalizeCancelledAssistantTurn(turnMeta); globalThis.fail = async (error) => {' + errorBlock + '};' +
-    'globalThis.syncHistoryFromFullHistory = () => {history.value = projectFullHistoryToRequestHistory();};', c)
+    'globalThis.project = projectFullHistoryToRequestHistory; globalThis.retry = reaskAI; globalThis.remove = deleteMessage; globalThis.cancel = () => finalizeCancelledAssistantTurn(turnMeta); globalThis.fail = async (error) => {' + errorBlock + '};', c)
   return c
 }
 function assertConsistent(c) {
@@ -125,7 +124,7 @@ const reloadContext = {
   currentConversationStorage: ref({dirPath: 'synthetic-dir', conversationId: 'synthetic-id'}),
   chat_show: ref([]), messageIdCounter: ref(3), defaultConversationName: ref('old title'),
   window: {api: {openConversation: async () => ({descriptor: {title: 'updated title'}, sessionData: {chat_show: [{id: 90, role: 'assistant'}]}})}},
-  replaceFullHistory() {}, syncHistoryFromFullHistory() {}
+  replaceFullHistory() {}
 }
 const reload = vm.runInNewContext(source.slice(reloadStart, reloadEnd) + '\nreloadConversationWindowFromStore', reloadContext)
 await reload()

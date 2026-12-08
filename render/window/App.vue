@@ -350,31 +350,7 @@ const applyPromptRuntimeConfig = async (config, options = {}) => {
   applyZoomFactor(nextZoomLevel);
 
   if (!options.skipSystemPromptSync) {
-    const nextSystemPrompt = promptConfig.prompt || '';
-    currentSystemPrompt.value = nextSystemPrompt;
-    const firstMessage = history.value[0];
-    const hasSystemMessage = firstMessage?.role === 'system';
-
-    if (nextSystemPrompt) {
-      if (hasSystemMessage) {
-        history.value[0] = { ...history.value[0], content: nextSystemPrompt };
-      } else {
-        history.value.unshift({ role: 'system', content: nextSystemPrompt });
-      }
-
-      if (chat_show.value[0]?.role === 'system') {
-        chat_show.value[0] = { ...chat_show.value[0], content: nextSystemPrompt };
-      } else {
-        chat_show.value.unshift({ role: 'system', content: nextSystemPrompt, id: messageIdCounter.value++ });
-      }
-    } else {
-      if (hasSystemMessage) {
-        history.value.shift();
-      }
-      if (chat_show.value[0]?.role === 'system') {
-        chat_show.value.shift();
-      }
-    }
+    updateConversationSystemPrompt(promptConfig.prompt || '', { removeEmpty: true });
   }
 };
 
@@ -1383,7 +1359,6 @@ const reloadConversationWindowFromStore = async ({ activeOnly = true, pageSize =
   if (typeof opened.descriptor?.title === 'string') defaultConversationName.value = opened.descriptor.title;
   chat_show.value = Array.isArray(opened.sessionData?.chat_show) ? opened.sessionData.chat_show : [];
   messageIdCounter.value = chat_show.value.reduce((nextId, message) => Math.max(nextId, (Number(message?.id) || 0) + 1), messageIdCounter.value);
-  syncHistoryFromFullHistory();
   const paging = opened.sessionData?.conversationStorage || {};
   currentConversationStorage.value = {
     ...storage,
@@ -1405,6 +1380,15 @@ const hydratePagedConversationForCompaction = async () => {
 };
 
 
+const findActiveConversationToolResult = (id) => {
+  const messages = fullHistory.value;
+  for (let index = getOutermostCompactionIndexIn(messages) + 1; index < messages.length; index += 1) {
+    const message = messages[index];
+    if (message?.role === 'tool' && message.tool_call_id === id) return message;
+  }
+  return null;
+};
+
 const buildRequestHistoryForCurrentConversation = async () => {
   const storage = currentConversationStorage.value;
   const paging = storage?.isPaged ? storage : null;
@@ -1423,22 +1407,16 @@ const buildRequestHistoryForCurrentConversation = async () => {
 };
 
 
-const syncHistoryFromFullHistory = () => {
-  history.value = projectFullHistoryToRequestHistory();
-};
-
 const appendFullHistory = (...messages) => {
   const nextMessages = messages.filter((message) => message && typeof message === 'object');
   if (!nextMessages.length) return;
   fullHistory.value.push(...nextMessages.map((message) => deepCloneSafe(message)));
-  syncHistoryFromFullHistory();
 };
 
 const replaceFullHistory = (messages = []) => {
   fullHistory.value = Array.isArray(messages)
     ? messages.filter((message) => message && typeof message === 'object').map((message) => deepCloneSafe(message))
     : [];
-  syncHistoryFromFullHistory();
 };
 
 
@@ -1830,30 +1808,13 @@ const projectCascadeToHistory = (messages = []) => {
   return out;
 };
 
-const countToolMessages = (messages = []) => (
-  (Array.isArray(messages) ? messages : []).filter((m) => m?.role === 'tool').length
-);
-
-// New sessions never rebuild API history from UI. This remains only for one-time legacy migration.
+// Only bootstrap legacy input when the canonical transcript is missing.
 const rehydrateHistoryToolsIfNeeded = () => {
-  if (Array.isArray(fullHistory.value) && fullHistory.value.length > 0) {
-    syncHistoryFromFullHistory();
-    return false;
-  }
+  if (fullHistory.value.length > 0) return false;
   const projected = projectCascadeToHistory(chat_show.value);
-  if (projected.length > 0) {
-    replaceFullHistory(projected);
-    return true;
-  }
-  return false;
-};
-
-const syncHistoryFromChatShow = () => {
-  if (Array.isArray(fullHistory.value) && fullHistory.value.length > 0) {
-    syncHistoryFromFullHistory();
-    return;
-  }
-  replaceFullHistory(projectCascadeToHistory(chat_show.value));
+  if (!projected.length) return false;
+  replaceFullHistory(projected);
+  return true;
 };
 
 const getOutermostCompactionIndex = () => getOutermostCompactionIndexIn(chat_show.value);
@@ -1983,12 +1944,12 @@ const refreshPromptTokenBreakdown = () => {
 };
 
 
-const getCompactTokenSnapshot = async (messagesForAi = history.value) => {
+const getCompactTokenSnapshot = async (messagesForAi) => {
   // 自动压缩只看本地估算：压缩后对 summary + 尾部原文重新 estimate，
   // 避免沿用压缩前 assistant.tokenUsage.total_tokens 导致立刻二次压缩。
   let localTokens = 0;
   if (window.api?.estimateCompactTokens) {
-    const estimate = await window.api.estimateCompactTokens(messagesForAi, { modelInput: model.value });
+    const estimate = await window.api.estimateCompactTokens(messagesForAi ?? await buildRequestHistoryForCurrentConversation(), { modelInput: model.value });
     localTokens = Math.max(0, Number(estimate?.tokens) || 0);
   }
   const requestOverheadTokens = await estimateCurrentDynamicRequestOverhead();
@@ -2000,12 +1961,7 @@ const getCompactTokenSnapshot = async (messagesForAi = history.value) => {
   };
 };
 
-const estimateActiveTokens = async (messagesForAi = history.value) => {
-  const snapshot = await getCompactTokenSnapshot(messagesForAi);
-  return snapshot.activeTokens;
-};
-
-const shouldCompactNow = async (messagesForAi = history.value) => {
+const shouldCompactNow = async (messagesForAi) => {
   if (!window.api?.shouldAutoCompact) return false;
   const tokenSnapshot = await getCompactTokenSnapshot(messagesForAi);
   const contextLength = Number(compactConfig.value.contextLength) || 0;
@@ -2090,7 +2046,6 @@ const applyCascadeCompactStep = (marker, insertIndex, prefix, fullInsertIndex = 
     snapshotId: nextMarker.snapshotId,
     createdAt: nextMarker.createdAt
   });
-  syncHistoryFromFullHistory();
   compactArchives.value = [...compactArchives.value, {
     id: nextMarker.snapshotId,
     createdAt: nextMarker.createdAt,
@@ -2166,7 +2121,6 @@ const handleRestoreCompact = async (payload = null) => {
         hasMore: paging.isPaged === true
       };
       markOutermostCanRestore();
-      syncHistoryFromFullHistory();
       await nextTick();
       scrollToBottom();
       showDismissibleMessage.success('已还原最外层压缩');
@@ -2186,7 +2140,6 @@ const handleRestoreCompact = async (payload = null) => {
   fullHistory.value = fullHistory.value.filter((message) => (
     message?.role !== 'compaction' || (message?.snapshotId || message?.id) !== outermost.snapshotId
   ));
-  syncHistoryFromFullHistory();
   compactArchives.value = compactArchives.value.filter((item) => item?.id !== outermost.snapshotId);
   scheduleAutoSave({ reason: 'compact-restored', immediate: true });
   showDismissibleMessage.success('已还原最外层压缩');
@@ -2219,7 +2172,6 @@ const runConversationCompact = async ({
   // Full API history is the compression source; paged DB sessions hydrate only for the compact transaction.
   hydratedPagedConversation = await hydratePagedConversationForCompaction();
   rehydrateHistoryToolsIfNeeded();
-  syncHistoryFromFullHistory();
 
   compacting.value = true;
   compactProgress.value = { percent: 2, message: '准备级联压缩…', stage: 'prepare' };
@@ -2463,9 +2415,8 @@ const applyTokenUsageToAssistantMessage = (chatShowIndex, tokenUsage) => {
 const currentProviderID = ref(defaultConfig.config.providerOrder[0]);
 const base_url = ref("");
 const api_key = ref("");
-// fullHistory is the only complete API-level transcript. history/chat_show are derived request/UI views.
+// Keep only the canonical transcript and UI projection in memory. Request DTOs are transient.
 const fullHistory = ref([]);
-const history = ref([]);
 const chat_show = ref([]);
 const loading = ref(false);
 const editingMessageId = ref(null);
@@ -2847,18 +2798,36 @@ const getRemoteSessionConfigSnapshot = (patched = []) => {
   return snapshot;
 };
 
-const setSessionSystemPromptOnly = (nextPrompt) => {
+// Track changes while the first outbound snapshot is reused across awaited preflight.
+let systemPromptRevision = 0;
+// Update the canonical system row and the UI row by role, not by shared index.
+const updateConversationSystemPrompt = (content, { removeEmpty = false } = {}) => {
+  const nextPrompt = typeof content === 'string' ? content : '';
   currentSystemPrompt.value = nextPrompt;
-  const fullIndex = fullHistory.value.findIndex((item) => item?.role === 'system');
-  if (fullIndex >= 0) fullHistory.value[fullIndex].content = nextPrompt;
-  else fullHistory.value.unshift({ role: 'system', content: nextPrompt });
-  const uiIndex = chat_show.value.findIndex((item) => item?.role === 'system');
-  if (uiIndex >= 0) chat_show.value[uiIndex].content = nextPrompt;
-  else chat_show.value.unshift({ role: 'system', content: nextPrompt, id: messageIdCounter.value++ });
-  sourcePromptConfig.value = { ...(sourcePromptConfig.value || {}), prompt: nextPrompt };
-  syncHistoryFromFullHistory();
+  systemPromptRevision += 1;
+  for (const [messages, isUi] of [[fullHistory.value, false], [chat_show.value, true]]) {
+    const index = messages.findIndex((message) => message?.role === 'system');
+    if (removeEmpty && !nextPrompt) {
+      if (index >= 0) messages.splice(index, 1);
+    } else if (index >= 0) {
+      messages[index].content = nextPrompt;
+    } else {
+      messages.unshift({ role: 'system', content: nextPrompt, ...(isUi ? { id: messageIdCounter.value++ } : {}) });
+    }
+  }
 };
 
+const restoreConversationSystemPrompt = (configuredPrompt) => {
+  const saved = fullHistory.value.find((message) => message?.role === 'system');
+  // A saved empty prompt is explicit; it must not resurrect the Agent default.
+  if (saved) updateConversationSystemPrompt(saved.content);
+  else updateConversationSystemPrompt(configuredPrompt, { removeEmpty: true });
+};
+
+const setSessionSystemPromptOnly = (nextPrompt) => {
+  updateConversationSystemPrompt(nextPrompt);
+  sourcePromptConfig.value = { ...(sourcePromptConfig.value || {}), prompt: currentSystemPrompt.value };
+};
 
 const persistRemoteTranscript = async (reason) => {
 
@@ -4156,37 +4125,32 @@ const findAssistantTurnBubbleIndex = (turnMeta = activeAssistantTurnMeta) => {
   return -1;
 };
 
+// Inspect only the active canonical tail. No request payload clone is needed
+// to pair already-recorded responses with the last assistant tool batch.
 const buildMissingToolAbortMessages = () => {
-  let assistantIndex = -1;
-  for (let index = history.value.length - 1; index >= 0; index -= 1) {
-    const message = history.value[index];
-    if (message?.role === 'assistant' && Array.isArray(message.tool_calls) && message.tool_calls.length > 0) {
-      assistantIndex = index;
-      break;
-    }
-    if (message?.role !== 'tool') {
-      break;
+  const messages = fullHistory.value;
+  const responded = new Set();
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    switch (message?.role) {
+      case 'tool':
+        if (message.tool_call_id) responded.add(message.tool_call_id);
+        break;
+      case 'assistant':
+        return (Array.isArray(message.tool_calls) ? message.tool_calls : [])
+          .filter((call) => call?.id && !responded.has(call.id))
+          .map((call) => ({
+            tool_call_id: call.id,
+            role: 'tool',
+            name: call.function?.name || call.name || '',
+            content: '[System Note]: Tool call was aborted by user.'
+          }));
+      case 'user':
+      case 'compaction':
+        return [];
     }
   }
-
-  if (assistantIndex === -1) return [];
-  const trailingMessages = history.value.slice(assistantIndex + 1);
-  if (trailingMessages.some(message => message?.role !== 'tool')) return [];
-
-  const respondedToolCallIds = new Set(
-    trailingMessages
-      .filter(message => message?.role === 'tool' && message.tool_call_id)
-      .map(message => message.tool_call_id)
-  );
-
-  return history.value[assistantIndex].tool_calls
-    .filter(toolCall => toolCall?.id && !respondedToolCallIds.has(toolCall.id))
-    .map(toolCall => ({
-      tool_call_id: toolCall.id,
-      role: 'tool',
-      name: toolCall.function?.name || toolCall.name || '',
-      content: '[System Note]: Tool call was aborted by user.'
-    }));
+  return [];
 };
 
 // A tool/response already in canonical history owns its identity permanently. Errors and
@@ -5374,7 +5338,6 @@ const loadOlderConversationPage = async () => {
         ...chat_show.value.filter((message) => message?.role !== 'system')
       ];
     }
-    syncHistoryFromFullHistory();
     currentConversationStorage.value = {
       ...storage,
       loadedFromOrdinal: Number(page.loadedFromOrdinal) || storage.loadedFromOrdinal,
@@ -6135,7 +6098,6 @@ const handleEditMessage = (index, newContent, remoteCommand = null, recovered = 
   uiMessage.content = nextUi;
   fullMessage.content = nextFull;
   if (fullMessage.storageId) uiMessage.storageId = fullMessage.storageId;
-  syncHistoryFromFullHistory();
   return true;
 };
 
@@ -6193,19 +6155,7 @@ const handleSystemPromptKeydown = (e) => {
 
 const saveSystemPrompt = async () => {
   const newPromptContent = systemPromptContent.value;
-  currentSystemPrompt.value = newPromptContent;
-
-  const systemMessageIndex = history.value.findIndex(m => m.role === 'system');
-  if (systemMessageIndex !== -1) {
-    history.value[systemMessageIndex].content = newPromptContent;
-    if (chat_show.value[systemMessageIndex]) {
-      chat_show.value[systemMessageIndex].content = newPromptContent;
-    }
-  } else {
-    const newMsg = { role: "system", content: newPromptContent };
-    history.value.unshift(newMsg);
-    chat_show.value.unshift({ ...newMsg, id: messageIdCounter.value++ });
-  }
+  setSessionSystemPromptOnly(newPromptContent);
 
   try {
     const promptExists = !!currentConfig.value.prompts[CODE.value];
@@ -6570,7 +6520,7 @@ onMounted(async () => {
             extraInfo += `\n[Tools Execution History]:\n`;
             msg.tool_calls.forEach(tc => {
               extraInfo += `> Tool: ${tc.name}\n  Args: ${tc.args}\n  Status: ${tc.approvalStatus}\n`;
-              const toolResultMsg = history.value.find(m => m.role === 'tool' && m.tool_call_id === tc.id);
+              const toolResultMsg = findActiveConversationToolResult(tc.id);
               if (toolResultMsg) {
                 let resultPreview = toolResultMsg.content;
                 if (typeof resultPreview !== 'string') {
@@ -8365,6 +8315,8 @@ Scheduled task triggered! Execute autonomously and provide correct feedback.`;
 };
 
 const getSessionDataAsObject = (options = {}) => {
+  // Bootstrap legacy input before assigning persistent IDs to newly recovered rows.
+  rehydrateHistoryToolsIfNeeded();
   const createStorageId = createConversationStorageId;
   fullHistory.value.forEach((message) => {
     if (message && typeof message === 'object' && !message.storageId) message.storageId = createStorageId();
@@ -8376,16 +8328,12 @@ const getSessionDataAsObject = (options = {}) => {
   const requestConfigState = getSessionRequestConfigStatePatch();
   const currentPromptConfig = requestConfigState.currentPromptConfig;
   const explicitTitle = typeof options?.title === 'string' ? options.title.trim() : '';
-  // Persist the complete API transcript and derive the current request window from it.
-  // Keep the request projection current, but do not rebuild the UI cache while serializing.
-  rehydrateHistoryToolsIfNeeded();
-  syncHistoryFromFullHistory();
+  // SQLite uses the canonical transcript. Only legacy JSON needs the extra request projection.
   // Do not reconcile chat_show here: serializing must stay off the close/save hot path.
   // A preparing bubble is visual feedback only; never persist it as conversation history.
   const fullChatShow = Array.isArray(chat_show.value)
     ? chat_show.value.filter((message) => message?.isPreparing !== true)
     : [];
-  const historyToSave = history.value;
   return {
     pendingRemoteConfigPatch: pendingRemoteConfigPatch.value,
     anywhere_history: true, CODE: CODE.value, basic_msg: basic_msg.value, isInit: isInit.value,
@@ -8393,7 +8341,7 @@ const getSessionDataAsObject = (options = {}) => {
     sessionMetadata: { ...getSessionMetadata(), ...(explicitTitle ? { title: explicitTitle } : {}) },
     currentPromptConfig: currentPromptConfig,
     fullHistory: fullHistory.value,
-    history: historyToSave,
+    ...(options.includeLegacyHistory === true ? { history: projectFullHistoryToRequestHistory() } : {}),
     chat_show: fullChatShow,
     selectedVoice: requestConfigState.selectedVoice,
     promptDraft: prompt.value,
@@ -9095,8 +9043,8 @@ const saveSessionAsJson = async () => {
           const finalFilename = finalBasename + '.json';
           instance.confirmButtonLoading = true;
           try {
-            const sessionData = getSessionDataAsObject({ title: finalBasename });
             const localChatPath = currentConfig.value.webdav?.localChatPath;
+            const sessionData = getSessionDataAsObject({ title: finalBasename, includeLegacyHistory: !localChatPath });
 
             if (localChatPath) {
               const projectName = projectsData.projects.find((p) => p.id === selectedProjectId.value)?.name || '';
@@ -9696,14 +9644,9 @@ const loadSession = async (jsonData) => {
       messageIdCounter.value += chat_show.value.length + 1;
     }
     markOutermostCanRestore();
-    syncHistoryFromFullHistory();
 
     prompt.value = typeof jsonData.promptDraft === 'string' ? jsonData.promptDraft : '';
     fileList.value = Array.isArray(jsonData.draftFileList) ? jsonData.draftFileList : [];
-
-    // The derived request window may intentionally be shorter after compaction.
-    // Never trim or restore it from the UI cache after fullHistory has been loaded.
-    syncHistoryFromFullHistory();
 
     selectedVoice.value = typeof jsonData.selectedVoice === 'string'
       ? jsonData.selectedVoice
@@ -9766,32 +9709,7 @@ const loadSession = async (jsonData) => {
     // Preserve historical model labels from adjacent assistant bubbles without rebuilding the UI cache.
     inheritMissingAssistantDisplayNames();
 
-    const systemMessageIndex = history.value.findIndex(m => m.role === 'system');
-    if (systemMessageIndex !== -1) {
-      currentSystemPrompt.value = history.value[systemMessageIndex].content;
-
-      if (!chat_show.value[systemMessageIndex] || chat_show.value[systemMessageIndex].role !== 'system') {
-        chat_show.value.unshift({
-          role: "system",
-          content: currentSystemPrompt.value,
-          id: messageIdCounter.value++
-        });
-      }
-
-    } else if (currentConfig.value.prompts[CODE.value]?.prompt) {
-      currentSystemPrompt.value = currentConfig.value.prompts[CODE.value].prompt;
-      history.value.unshift({ role: "system", content: currentSystemPrompt.value });
-      chat_show.value.unshift({
-        role: "system",
-        content: currentSystemPrompt.value,
-        id: messageIdCounter.value++
-      });
-    } else {
-      currentSystemPrompt.value = "";
-      if (chat_show.value.length > 0 && chat_show.value[0].role === 'system') {
-        chat_show.value.shift();
-      }
-    }
+    restoreConversationSystemPrompt(currentConfig.value.prompts[CODE.value]?.prompt);
 
     if (model.value) {
       currentProviderID.value = model.value.split("|")[0];
@@ -10611,6 +10529,7 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
   // User-message preflight reads the SQLite request window once. If no compaction runs,
   // that same DTO is reused by the first model iteration below.
   let firstRequestMessages = null;
+  const preflightSystemPromptRevision = systemPromptRevision;
   try {
     firstRequestMessages = await buildRequestHistoryForCurrentConversation();
     const compacted = await maybeAutoCompactBeforeNextRequest({
@@ -10679,7 +10598,7 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
 
       // --- 为本次请求创建临时消息列表 ---
       // The first turn reuses the preflight DTO; tool continuations must rehydrate fresh history.
-      const reusableRequestMessages = firstRequestMessages;
+      const reusableRequestMessages = preflightSystemPromptRevision === systemPromptRevision ? firstRequestMessages : null;
       firstRequestMessages = null;
       if (!reusableRequestMessages) rehydrateHistoryToolsIfNeeded();
       let messagesForThisRequest = reusableRequestMessages || await buildRequestHistoryForCurrentConversation();
@@ -11694,8 +11613,7 @@ const reaskAI = async (assistantMessageId = null, remoteCommand = null) => {
 
   isReasking = true;
   try {
-    // fullHistory remains the authoritative transcript after compaction. history is only the shorter
-    // outbound projection, so it must never decide how many UI bubbles to remove.
+    // The outbound projection never decides how many UI or canonical rows to remove.
     const lastVisibleMessageIndexInFullHistory = fullHistory.value.findLastIndex((message) => (
       message?.role === 'user' || message?.role === 'assistant'
     ));
@@ -11733,7 +11651,6 @@ const reaskAI = async (assistantMessageId = null, remoteCommand = null) => {
       // Never remove a tool bubble while truncating only a different error row.
       chat_show.value.splice(showIndex, 1);
       fullHistory.value.splice(verifiedFullIndex);
-      syncHistoryFromFullHistory();
     } else if (lastVisibleMessage.role === 'user') {
       // A stale persisted cache can omit this bubble although the outgoing request has it.
       ensureLatestTailUserBubble();
@@ -11760,7 +11677,6 @@ const conversationMutationRecovery = createConversationMutationRecovery({
     // Keep live message object identities: a concurrent renderer event must not select a new row.
     uiMessages.forEach((message, index) => {if (message.storageId) chat_show.value[index].storageId = message.storageId;});
     if (loadedFromOrdinal !== null) currentConversationStorage.value = {...currentConversationStorage.value, loadedFromOrdinal};
-    syncHistoryFromFullHistory();
   },
   mutate: (index, command, action) => action.type === 'edit'
     ? handleEditMessage(index, action.content, command, true) : deleteMessage(index, command, true),
@@ -11845,7 +11761,6 @@ const deleteMessage = (index, remoteCommand = null, recovered = false) => {
   }
   chat_show.value.splice(show_start_idx, show_delete_count);
   markOutermostCanRestore();
-  syncHistoryFromFullHistory();
 
   const deletedIndexInShow = index;
   const newCollapsedMessages = new Set();
@@ -11877,9 +11792,10 @@ const clearHistory = async () => {
   }
 
   const systemPromptFromConfig = currentConfig.value.prompts[CODE.value]?.prompt;
-  const firstMessageInHistory = history.value.length > 0 ? history.value[0] : null;
-  const systemPromptFromHistory = (firstMessageInHistory && firstMessageInHistory.role === 'system') ? firstMessageInHistory : null;
-  const systemPromptToKeep = systemPromptFromConfig ? { role: "system", content: systemPromptFromConfig } : systemPromptFromHistory;
+  const systemPromptFromHistory = fullHistory.value.find((message) => message?.role === 'system');
+  const systemPromptToKeep = systemPromptFromConfig || systemPromptFromHistory
+    ? { role: 'system', content: systemPromptFromConfig || systemPromptFromHistory.content }
+    : null;
 
   if (systemPromptToKeep) {
     replaceFullHistory([systemPromptToKeep]);
@@ -11888,6 +11804,7 @@ const clearHistory = async () => {
     replaceFullHistory([]);
     chat_show.value = [];
   }
+  currentSystemPrompt.value = systemPromptToKeep?.content ?? '';
 
   collapsedMessages.value.clear();
   messageRefs.clear();

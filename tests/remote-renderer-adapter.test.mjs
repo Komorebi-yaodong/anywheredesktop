@@ -164,7 +164,6 @@ const context = {
   allSkillsList: ref([{ id: 'skill-a', name: 'Skill A' }, { id: 'skill-b', name: 'Skill B' }]),
   fullHistory: ref([{ role: 'system', content: 'Old system' }]),
   messageIdCounter: ref(20),
-  syncHistoryFromFullHistory: () => {},
   handleChangeModel: (value) => { context.model.value = value },
   applyNormalizedSkillSelection: (values) => { context.sessionSkillIds.value = values.map((item) => item === 'skill-b' ? 'Skill B' : item); context.tempSessionSkillIds.value = [...context.sessionSkillIds.value]; return context.sessionSkillIds.value },
   requestApplyMcpTools: async () => {},
@@ -585,7 +584,7 @@ context.generateMcpSystemPrompt = () => '\n## Tool Use Rules';context.normalizeT
 context.getRuntimeSkillPath = async () => 'synthetic-skill-root';
 context.window.api.getSkillToolDefinition = async (_path, ids) => ({type: 'function', function: {name: 'skills-' + ids.join('-')}});
 context.requestSignal = new AbortController().signal;context.throwIfTurnAborted = () => {};
-vm.runInContext('globalThis.buildNextModelRequest = async () => {let firstRequestMessages = null;\n' + source.slice(loopStart, loopEnd) + '\nreturn {params: requestParams, skills: iterationSkillIds, contextLength: compactConfig.value.contextLength};};', ctx);
+vm.runInContext('globalThis.buildNextModelRequest = async () => {let firstRequestMessages = null; const preflightSystemPromptRevision = systemPromptRevision;\n' + source.slice(loopStart, loopEnd) + '\nreturn {params: requestParams, skills: iterationSkillIds, contextLength: compactConfig.value.contextLength};};', ctx);
 context.selectedVoice.value = '';context.loading.value = true;adapter.activeRemoteCommand.value = activeGeneration;
 const firstIteration = await context.buildNextModelRequest();
 const oldSnapshot = JSON.stringify(firstIteration);

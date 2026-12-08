@@ -39,7 +39,7 @@ function fixture() {
   vm.createContext(context)
   vm.runInContext([
     slice('const toRequestMessageFromFullHistory =', 'const reloadConversationWindowFromStore ='),
-    slice('const buildRequestHistoryForCurrentConversation =', 'const syncHistoryFromFullHistory ='),
+    slice('const buildRequestHistoryForCurrentConversation =', 'const appendFullHistory ='),
     slice('let promptTokenBreakdownJob =', 'const getCompactTokenSnapshot ='),
     'globalThis.refresh = refreshPromptTokenBreakdown;',
   ].join('\n'), context)

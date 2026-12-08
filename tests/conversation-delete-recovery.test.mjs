@@ -28,7 +28,7 @@ export async function verifyDeleteRecovery({factory = createConversationMutation
       loading: {value: false}, compacting: {value: false}, isPreparingSend: {value: false}, isClosingWindow: {value: false}, activeRemoteCommand: {value: null},
       collapsedMessages: {value: new Set()}, focusedMessageIndex: {value: null}, prompt: {value: 'draft must remain'},
       ensureConversationWriteAccess: () => !c.lost, ensureLocalConversationWriteAccess: () => !c.lost,
-      isToolMediaMessage: () => false, markOutermostCanRestore() {}, syncHistoryFromFullHistory() {},
+      isToolMediaMessage: () => false, markOutermostCanRestore() {},
       showDismissibleMessage: {warning: message => c.notices.push(message), info() {}}, notices: [],
       scheduleAutoSave: () => {saves++},
       window: {api: {openConversation: async () => {reads++; await gate; return {descriptor: {revision: mode === 'revision' ? 8 : 7}, sessionData: {fullHistory: clone([old, result, user])}}}}}

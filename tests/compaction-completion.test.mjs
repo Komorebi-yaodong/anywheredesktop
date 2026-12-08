@@ -23,7 +23,7 @@ async function scenario({ saved = true, reloadFails = false, hydrated = false } 
     sessionMutationVersion: 0, AbortController,
     window: { api: { runConversationCompact: async () => ({ marker: { snapshotId: 'new-snapshot', summary: 'synthetic summary' } }) } },
     hydratePagedConversationForCompaction: async () => hydrated,
-    rehydrateHistoryToolsIfNeeded() {}, syncHistoryFromFullHistory() {},
+    rehydrateHistoryToolsIfNeeded() {},
     showDismissibleMessage: notify,
     projectFullHistoryToRequestHistory: () => data.value,
     shouldCompactNow: async () => false,
@@ -53,7 +53,7 @@ async function verifyReloadValidation() {
     currentConversationStorage: { value: { conversationId: 'synthetic', dirPath: 'synthetic' } },
     window: { api: { openConversation: async () => response } },
     replaceFullHistory: () => { replacements += 1 },
-    chat_show: { value: [] }, messageIdCounter: {value: 1}, syncHistoryFromFullHistory() {}
+    chat_show: { value: [] }, messageIdCounter: {value: 1}
   })
   const reload = vm.runInContext(source.slice(begin, end) + '\n;reloadConversationWindowFromStore', context)
   await assert.rejects(reload({ expectedSnapshotId: 'new' }), /检查点/)

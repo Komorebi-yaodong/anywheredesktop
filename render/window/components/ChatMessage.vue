@@ -1743,7 +1743,7 @@ html.dark .chat-message .ai-bubble {
 
   :deep(ul),
   :deep(ol) {
-    margin-bottom: 1em;
+    margin-bottom: 0;
   }
 
   :deep(strong),

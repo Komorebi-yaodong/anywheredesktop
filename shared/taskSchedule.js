@@ -111,6 +111,12 @@ export function applyMcpTaskSchedule(current, input, creating = false) {
   )
     throw new Error('use_monthly_schedules_or_legacy_monthly_fields_not_both')
   const patch = { triggerType: type }
+  if (input.interval_start_time !== undefined) {
+    if (type !== 'interval') throw new Error('interval_start_time_requires_interval_schedule')
+    const startTime = normalizeScheduleTime(input.interval_start_time)
+    if (!startTime) throw new Error('invalid_interval_start_time_use_HH_mm')
+    patch.intervalStartTime = startTime
+  }
   if (input.daily_times !== undefined)
     patch.dailyTimes = normalizeDailyTimes(input.daily_times, true)
   if (input.monthly_schedules !== undefined)

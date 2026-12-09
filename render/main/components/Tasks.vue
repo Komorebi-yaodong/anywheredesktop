@@ -4,7 +4,7 @@ import { Plus, Delete, Document, Edit, Search, InfoFilled, Refresh, Clock, Setti
 import { useI18n } from 'vue-i18n';
 import { ElCheckbox, ElMessage, ElMessageBox } from 'element-plus';
 
-import { getDailyTimes, getMonthlySchedules, normalizeTaskSchedulePatch, taskCalendarSummary } from '../../../shared/taskSchedule.js';
+import { getDailyTimes, getMonthlySchedules, normalizeTaskSchedulePatch } from '../../../shared/taskSchedule.js';
 import TaskTimePicker from './TaskTimePicker.vue';
 
 const { t, locale } = useI18n();
@@ -718,7 +718,6 @@ async function openTaskChat(logFile, conversationId = '') {
                                     <div class="task-card-body">
                                         <el-row :gutter="20">
                                             <el-col :span="24" style="margin-bottom: 15px;">
-                                                <div v-if="taskCalendarSummary(selectedTask)" style="margin-bottom:8px;color:var(--text-secondary)">{{ taskCalendarSummary(selectedTask) }}</div>
                                                 <el-radio-group v-model="selectedTask.triggerType"
                                                     class="trigger-type-group"
                                                     @change="(val) => saveTaskSetting('triggerType', val)">
@@ -799,12 +798,12 @@ async function openTaskChat(logFile, conversationId = '') {
                                             <template v-if="selectedTask.triggerType === 'daily'">
                                                 <el-col :span="24">
                                                     <el-form-item label="每日触发时间">
-                                                        <div style="width:100%;display:flex;flex-direction:column;gap:8px">
-                                                            <div v-for="(time, idx) in dailyTriggerTimes" :key="idx" style="display:flex;gap:8px;align-items:center">
-                                                                <TaskTimePicker :key="`${activeTaskId}:daily:${idx}`" :model-value="time" @change="value => changeDailyTime(idx, value)" />
+                                                        <div class="task-trigger-editor">
+                                                            <div v-for="(time, idx) in dailyTriggerTimes" :key="idx" class="task-trigger-item">
+                                                                <TaskTimePicker :key="`${activeTaskId}:daily:${idx}`" class="task-trigger-time" :model-value="time" @change="value => changeDailyTime(idx, value)" />
                                                                 <el-button :icon="Delete" link type="danger" @click="removeDailyTime(idx)" aria-label="删除触发时间" />
                                                             </div>
-                                                            <el-button :icon="Plus" plain @click="addDailyTime">添加时间</el-button>
+                                                            <el-button class="task-trigger-add" :icon="Plus" plain @click="addDailyTime">添加时间</el-button>
                                                         </div>
                                                     </el-form-item>
                                                 </el-col>
@@ -848,17 +847,17 @@ async function openTaskChat(logFile, conversationId = '') {
                                             <template v-if="selectedTask.triggerType === 'monthly'">
                                                 <el-col :span="24">
                                                     <el-form-item label="每月触发时间">
-                                                        <div style="width:100%;display:flex;flex-direction:column;gap:8px">
-                                                            <div v-for="(slot, idx) in monthlyTriggerSlots" :key="idx" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                                                                <el-select :model-value="slot.day" style="width:100px" @change="day => changeMonthlySlot(idx, {day})">
+                                                        <div class="task-trigger-editor">
+                                                            <div v-for="(slot, idx) in monthlyTriggerSlots" :key="idx" class="task-trigger-item">
+                                                                <el-select :model-value="slot.day" class="task-trigger-day" @change="day => changeMonthlySlot(idx, {day})">
                                                                     <el-option v-for="day in 31" :key="day" :label="`${day}日`" :value="day" />
                                                                 </el-select>
-                                                                <TaskTimePicker :key="`${activeTaskId}:monthly:${idx}`" :model-value="slot.time" @change="time => changeMonthlySlot(idx, {time})" />
+                                                                <TaskTimePicker :key="`${activeTaskId}:monthly:${idx}`" class="task-trigger-time" :model-value="slot.time" @change="time => changeMonthlySlot(idx, {time})" />
                                                                 <el-button :icon="Delete" link type="danger" @click="removeMonthlySlot(idx)" aria-label="删除触发时间" />
                                                             </div>
-                                                            <el-button :icon="Plus" plain @click="addMonthlySlot">添加日期与时间</el-button>
-                                                            <span style="font-size:12px;color:var(--text-secondary)">每项独立触发，当月不存在的日期自动跳过。</span>
+                                                            <el-button class="task-trigger-add" :icon="Plus" plain @click="addMonthlySlot">添加日期与时间</el-button>
                                                         </div>
+                                                        <span class="task-trigger-hint">每项独立触发，当月不存在的日期自动跳过。</span>
                                                     </el-form-item>
                                                 </el-col>
                                             </template>
@@ -1585,6 +1584,44 @@ html.dark .task-textarea-scrollbar :deep(.el-scrollbar__thumb:hover) {
 
 .test-run-btn:active {
     transform: scale(0.95);
+}
+
+/* Fill each row before wrapping; keep the time and its delete action together. */
+.task-trigger-editor {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    width: 100%;
+    min-width: 0;
+}
+
+.task-trigger-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.task-trigger-item :deep(.task-trigger-time) {
+    width: 7.5rem;
+    min-width: 0;
+}
+
+.task-trigger-day {
+    width: 5.5rem;
+    min-width: 0;
+}
+
+.task-trigger-item > .el-button,
+.task-trigger-add {
+    flex-shrink: 0;
+}
+
+.task-trigger-hint {
+    color: var(--text-secondary);
+    font-size: 12px;
 }
 
 .trigger-type-group {

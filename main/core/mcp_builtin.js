@@ -1413,6 +1413,7 @@ IMPORTANT:
                     daily_times: { type: "array", items: { type: "string" }, description: "Daily schedule: multiple HH:mm times, e.g. ['09:00','14:00','18:00']. Replaces dailyTime. Omit time_param when supplied." },
                     monthly_schedules: { type: "array", items: { type: "object", properties: { day: {type: "integer", minimum: 1, maximum: 31}, time: {type: "string"} }, required: ["day", "time"], additionalProperties: false }, description: "Monthly schedule: explicit day/time pairs, e.g. [{day:1,time:'09:00'},{day:2,time:'13:00'}]. No cross product. Omit monthly_days/time_param. Nonexistent dates are skipped; Desktop local timezone." },
                     time_param: { type: "string", description: "For interval: minutes; weekly/single: HH:mm. Legacy daily/monthly: HH:mm. Omit when daily_times/monthly_schedules is supplied." },
+                    interval_start_time: { type: "string", description: "For interval schedules only. Daily HH:mm calculation anchor, not an active time range. Omit to use 00:00 on create or preserve the existing anchor on edit." },
                     interval_time_ranges: {
                         type: "array",
                         items: { type: "string" },
@@ -1462,6 +1463,7 @@ IMPORTANT:
                     daily_times: { type: "array", items: { type: "string" }, description: "Daily schedule: multiple HH:mm times, e.g. ['09:00','14:00','18:00']. Replaces dailyTime. Omit time_param when supplied." },
                     monthly_schedules: { type: "array", items: { type: "object", properties: { day: {type: "integer", minimum: 1, maximum: 31}, time: {type: "string"} }, required: ["day", "time"], additionalProperties: false }, description: "Monthly schedule: explicit day/time pairs, e.g. [{day:1,time:'09:00'},{day:2,time:'13:00'}]. No cross product. Omit monthly_days/time_param. Nonexistent dates are skipped; Desktop local timezone." },
                     time_param: { type: "string" },
+                    interval_start_time: { type: "string", description: "For interval schedules only. Daily HH:mm calculation anchor, not an active time range. Omit to use 00:00 on create or preserve the existing anchor on edit." },
                     single_date: { type: "string", description: "Format: YYYY-MM-DD" },
                     interval_time_ranges: { type: "array", items: { type: "string" } },
                     weekly_days: { type: "array", items: { type: "integer" } },
@@ -3826,7 +3828,7 @@ ${agentStr}`;
         return "Current Tasks (Summary):\n" + taskList.join('\n') + "\n\n(Tip: Use 'task_name_or_id' argument to see full details of a specific task)";
     },
 
-    create_task: async ({ name, instruction, agent_name, conversation_id, schedule_type, time_param, daily_times, monthly_schedules, enabled = true, single_date, interval_time_ranges, weekly_days, monthly_days, extra_mcp, extra_skills, }) => {
+    create_task: async ({ name, instruction, agent_name, conversation_id, schedule_type, time_param, interval_start_time, daily_times, monthly_schedules, enabled = true, single_date, interval_time_ranges, weekly_days, monthly_days, extra_mcp, extra_skills, }) => {
         const unlock = await acquireLock('config_tasks');
         try {
                         const configData = await getConfig();
@@ -3887,7 +3889,7 @@ ${agentStr}`;
             }
 
             try {
-                Object.assign(newTask, applyMcpTaskSchedule(newTask, {schedule_type, time_param, daily_times, monthly_schedules, weekly_days, monthly_days, single_date}, true));
+                Object.assign(newTask, applyMcpTaskSchedule(newTask, {schedule_type, time_param, interval_start_time, daily_times, monthly_schedules, weekly_days, monthly_days, single_date}, true));
             } catch (error) { return `Error: ${error.message}`; }
 
             tasks[taskId] = newTask;
@@ -3900,7 +3902,7 @@ ${agentStr}`;
         }
     },
 
-    edit_task: async ({ task_name_or_id, new_name, instruction, agent_name, conversation_id, schedule_type, time_param, daily_times, monthly_schedules, single_date, interval_time_ranges, weekly_days, monthly_days, extra_mcp, extra_skills }) => {
+    edit_task: async ({ task_name_or_id, new_name, instruction, agent_name, conversation_id, schedule_type, time_param, interval_start_time, daily_times, monthly_schedules, single_date, interval_time_ranges, weekly_days, monthly_days, extra_mcp, extra_skills }) => {
         const unlock = await acquireLock('config_tasks');
         try {
                         const configData = await getConfig();
@@ -3915,6 +3917,10 @@ ${agentStr}`;
 
             if (!targetId) return `Error: Task "${task_name_or_id}" not found.`;
             const task = tasks[targetId];
+            let schedulePatch;
+            try {
+                schedulePatch = applyMcpTaskSchedule(task, {schedule_type, time_param, interval_start_time, daily_times, monthly_schedules, weekly_days, monthly_days, single_date});
+            } catch (error) { return `Error: ${error.message}`; }
 
             if (new_name && new_name !== task.name) {
                 if (Object.values(tasks).some(t => t.name === new_name)) return `Error: Task name "${new_name}" already exists.`;
@@ -3957,10 +3963,8 @@ ${agentStr}`;
                 else return "Error: extra_skills must be an array of strings.";
             }
 
-            const timeChanged = [schedule_type, time_param, daily_times, monthly_schedules, weekly_days, monthly_days, single_date, interval_time_ranges].some(value => value !== undefined);
-            try {
-                Object.assign(task, applyMcpTaskSchedule(task, {schedule_type, time_param, daily_times, monthly_schedules, weekly_days, monthly_days, single_date}));
-            } catch (error) { return `Error: ${error.message}`; }
+            const timeChanged = [schedule_type, time_param, interval_start_time, daily_times, monthly_schedules, weekly_days, monthly_days, single_date, interval_time_ranges].some(value => value !== undefined);
+            Object.assign(task, schedulePatch);
             if (interval_time_ranges !== undefined) {
                 task.intervalTimeRanges = Array.isArray(interval_time_ranges) ? interval_time_ranges.map(range => range.split('-')).filter(range => range.length === 2) : [];
             }

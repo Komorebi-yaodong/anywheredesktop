@@ -23,13 +23,37 @@ export function scriptTasks() {
   return instance
 }
 
-// Keep cursors and the last check local. Configuration edits do not reset a cursor.
+// Old local records contain only a last result. Never invent earlier checks or recreate cleared ones.
+function recentChecks(record) {
+  if (Array.isArray(record.checks)) return record.checks
+  if (!record.lastCheckAt) return []
+  let outcome = 'unchanged'
+  if (record.pending) outcome = 'pending'
+  else if (record.failures) outcome = 'failed'
+  else if (record.lastTriggerAt === record.lastCheckAt) outcome = 'triggered'
+  return [{ time: record.lastCheckAt, outcome, message: redactScriptSecrets(record.message || '') }]
+}
+
+function cooldownEnd(record, seconds) {
+  const start = record.lastDeliveredAt ?? record.lastTriggerAt
+  return start && seconds > 0 ? start + seconds * 1000 : 0
+}
+
+function afterCooldown(settings, record, candidate) {
+  const until = cooldownEnd(record, settings.scriptCooldownSeconds)
+  if (candidate >= until) return candidate
+  // Cron slots are inclusive at the boundary, but never run between scheduled minutes.
+  return settings.scriptCron ? nextScriptCheck(settings, until - 1) : until
+}
+
+// Keep cursors and checks local. Configuration edits do not reset a cursor.
 function localView(record, revision) {
   return {
     revision,
     lastError: redactScriptSecrets(record.lastError || ''),
     lastErrorAt: record.lastErrorAt ?? null,
     state: record.state ?? {},
+    checks: recentChecks(record).slice(0, 8),
     lastCheckAt: record.lastCheckAt ?? null,
     lastTriggerAt: record.lastTriggerAt ?? null,
     nextCheckAt: record.nextCheckAt ?? null,
@@ -88,19 +112,32 @@ export function createScriptTasks({
   }
   async function status(id) {
     const task = await current(id)
-    const view = localView(await read(id), scriptRevision(task))
+    const record = await read(id)
+    const view = localView(record, scriptRevision(task))
+    view.aiHistory = Array.isArray(task.history) ? task.history.slice(0, 8) : []
+    const until = cooldownEnd(record, task.scriptCooldownSeconds)
+    view.cooldownUntil = until > now() ? until : null
     const next = due.get(id)
     if (Number.isFinite(next)) view.nextCheckAt = next
     if (!task.enabled || view.pending) view.nextCheckAt = null
     return { ...view, running: active.has(id) }
   }
   async function summary(id) {
-    const { lastCheckAt, lastTriggerAt, nextCheckAt, lastErrorAt, failures, pending, running } =
-      await status(id)
+    const {
+      lastCheckAt,
+      lastTriggerAt,
+      nextCheckAt,
+      cooldownUntil,
+      lastErrorAt,
+      failures,
+      pending,
+      running
+    } = await status(id)
     return {
       lastCheckAt,
       lastTriggerAt,
       nextCheckAt,
+      cooldownUntil,
       lastErrorAt,
       failures,
       pending: !!pending,
@@ -118,18 +155,33 @@ export function createScriptTasks({
     record.revision = scriptRevision(task)
     return record
   }
+  async function clearChecks(id) {
+    return exclusively(id, async () => {
+      await current(id)
+      const record = await read(id)
+      await save(id, { ...record, checks: [] })
+      return true
+    })
+  }
   async function changeState(id, revision, action, eventId) {
     return exclusively(id, async () => {
       const task = await current(id, revision)
       const record = await read(id)
       if (record.pending && record.pending.id !== eventId) throw new Error('pending_event_mismatch')
+      const checks = recentChecks(record)
       if (record.pending && action === 'ack') {
         record.state = record.pending.state
         record.lastTriggerAt = record.pending.at
+        record.lastDeliveredAt = record.pending.at
         delete record.pending
       } else if (record.pending && action === 'discard') {
         delete record.pending
       } else throw new Error('invalid_script_state_action')
+      record.checks = checks.map((item) =>
+        item.outcome === 'pending' && item.time === record.lastCheckAt
+          ? { ...item, outcome: action === 'ack' ? 'triggered' : 'discarded', message: '' }
+          : item
+      )
       record.nextCheckAt = null
       record.message = ''
       record.logs = []
@@ -169,6 +221,11 @@ export function createScriptTasks({
   async function run(id, revision, force = false) {
     return exclusively(id, async (signal) => {
       const task = await current(id, revision, !force)
+      // A manual run can start immediately after an edit, before the scheduler sees it.
+      if (known.get(id) !== revision) {
+        known.set(id, revision)
+        due.delete(id)
+      }
       if (task.enabled) runningChecks.add(id)
       const record = await runtimeRecord(id, task)
       if (record.pending) {
@@ -176,6 +233,16 @@ export function createScriptTasks({
         throw new Error('resolve_pending_delivery_first')
       }
       const at = now()
+      const previousChecks = recentChecks(record).slice(0, 49)
+      const saveCheck = (result, outcome) => {
+        const entry = {
+          time: at,
+          manual: force,
+          outcome,
+          message: redactScriptSecrets(result.message || '').slice(0, 300)
+        }
+        return save(id, { ...result, checks: [entry, ...previousChecks] })
+      }
       let settings
       try {
         settings = validateScriptTask(task)
@@ -183,16 +250,19 @@ export function createScriptTasks({
         // Save accepts edits as written; schedule parse errors belong in the run log.
         const message = redactScriptSecrets(error.message).slice(0, 300)
         due.set(id, Infinity)
-        await save(id, {
-          ...record,
-          message,
-          lastError: message,
-          lastErrorAt: at,
-          lastCheckAt: at,
-          failures: 1,
-          nextCheckAt: null,
-          logs: []
-        })
+        await saveCheck(
+          {
+            ...record,
+            message,
+            lastError: message,
+            lastErrorAt: at,
+            lastCheckAt: at,
+            failures: 1,
+            nextCheckAt: null,
+            logs: []
+          },
+          'failed'
+        )
         throw new Error(message)
       }
       if (!force && !due.has(id)) {
@@ -200,7 +270,7 @@ export function createScriptTasks({
         const firstDue = settings.scriptCron
           ? Math.max(record.nextCheckAt || 0, nextScriptCheck(settings, startOfMinute - 1))
           : (record.nextCheckAt ?? at)
-        due.set(id, firstDue)
+        due.set(id, afterCooldown(settings, record, firstDue))
       }
       if (!force && settings.scriptCron && due.get(id) < Math.floor(at / 60000) * 60000) {
         due.set(id, nextScriptCheck(settings, Math.floor(at / 60000) * 60000 - 1))
@@ -233,7 +303,7 @@ export function createScriptTasks({
           const eventId = randomUUID()
           // Persist intent before dispatch. A crash or lost receipt cannot result in an automatic replay.
           const pending = { id: eventId, at, state }
-          await save(id, { ...next, pending, message: '等待投递确认' })
+          await saveCheck({ ...next, pending, message: '等待投递确认' }, 'pending')
           await ensureLive()
           dispatched = true
           const result = await deliver(id, {
@@ -251,12 +321,13 @@ export function createScriptTasks({
             throw new Error(result?.reason || 'task_delivery_failed')
           }
           next.lastTriggerAt = at
-          next.nextCheckAt = Math.max(nextTime(), now() + settings.scriptCooldownSeconds * 1000)
-          if (settings.scriptCron && next.nextCheckAt > nextTime())
-            next.nextCheckAt = nextScriptCheck(settings, next.nextCheckAt - 1)
+          next.lastDeliveredAt = now()
+          next.nextCheckAt = nextTime()
         }
+        // A manual check may run during cooldown, but an empty result never shortens it.
+        next.nextCheckAt = afterCooldown(settings, next, next.nextCheckAt)
         next.state = state
-        await save(id, next)
+        await saveCheck(next, output.trigger ? 'triggered' : 'unchanged')
         due.set(id, next.nextCheckAt)
         if (output.trigger) await api.recordRun?.(id, revision, at).catch(() => {})
         return { success: true, triggered: output.trigger, message: next.message }
@@ -273,15 +344,19 @@ export function createScriptTasks({
           nextTime(),
           now() + Math.min(300, 5 * 2 ** Math.min(failures - 1, 6)) * 1000
         )
-        const nextCheckAt = settings.scriptCron ? nextScriptCheck(settings, retryAt - 1) : retryAt
-        await save(id, {
-          ...record,
-          lastCheckAt: at,
-          failures,
-          nextCheckAt,
-          logs: [],
-          message: failureMessage
-        })
+        const retrySlot = settings.scriptCron ? nextScriptCheck(settings, retryAt - 1) : retryAt
+        const nextCheckAt = afterCooldown(settings, record, retrySlot)
+        await saveCheck(
+          {
+            ...record,
+            lastCheckAt: at,
+            failures,
+            nextCheckAt,
+            logs: [],
+            message: failureMessage
+          },
+          'failed'
+        )
         due.set(id, nextCheckAt)
         throw new Error(failureMessage)
       }
@@ -336,5 +411,5 @@ export function createScriptTasks({
     for (const controller of active.values()) controller.abort()
     queued.clear()
   }
-  return { tick, stop, status, summary, changeState, run }
+  return { tick, stop, status, summary, clearChecks, changeState, run }
 }

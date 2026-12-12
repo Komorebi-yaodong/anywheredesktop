@@ -858,6 +858,7 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
     }
     const service = scriptTasks()
     if (action === 'status') return service.status(id)
+    if (action === 'clearChecks') return service.clearChecks(id)
     if (['ack', 'discard'].includes(action)) return service.changeState(id, payload.revision, action, payload.eventId)
     throw new Error('unknown_script_action')
   })

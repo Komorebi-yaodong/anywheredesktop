@@ -8,11 +8,9 @@ import {
   WarningFilled,
   Check
 } from '@element-plus/icons-vue'
-import { marked } from 'marked'
-import DOMPurify from 'dompurify'
 import { useI18n } from 'vue-i18n'
 import { scriptDefaults } from '../../../shared/scriptTrigger.js'
-import guide from '../../../docs/script-trigger.md?raw'
+import TaskScriptGuide from './TaskScriptGuide.vue'
 
 const props = defineProps({
   task: { type: Object, required: true },
@@ -26,7 +24,6 @@ const error = ref('')
 const busy = ref(false)
 const saving = ref(false)
 const guideVisible = ref(false)
-const guideHtml = computed(() => DOMPurify.sanitize(marked.parse(guide)))
 const saved = ref(false)
 const expanded = ref(false)
 const cron = ref(false)
@@ -36,16 +33,21 @@ const cronOptions = [
   { value: '0 9 * * 1-5', label: 'scriptWeekdays' },
   { value: '0 9,18 * * *', label: 'scriptTwice' }
 ]
-const savedFields = computed(() => ({
-  ...Object.fromEntries(
-    Object.keys(scriptDefaults).map((key) => [key, props.task[key] ?? scriptDefaults[key]])
-  ),
-  intervalTimeRanges: props.task.intervalTimeRanges ?? []
-}))
-const storedDraft = computed(() => JSON.stringify(savedFields.value))
-const draftBase = ref('')
-const dirty = computed(() => JSON.stringify(draft.value) !== draftBase.value)
-const conflict = computed(() => storedDraft.value !== draftBase.value)
+const editableKeys = ['script', 'scriptCron', 'scriptIntervalSeconds', 'scriptCooldownSeconds']
+const savedFields = computed(() =>
+  Object.fromEntries(editableKeys.map((key) => [key, props.task[key] ?? scriptDefaults[key]]))
+)
+const draftBase = ref({})
+const dirtyKeys = computed(() =>
+  editableKeys.filter((key) => draft.value[key] !== draftBase.value[key])
+)
+const dirty = computed(() => dirtyKeys.value.length > 0)
+const conflict = computed(() =>
+  dirtyKeys.value.some(
+    (key) =>
+      savedFields.value[key] !== draftBase.value[key] && savedFields.value[key] !== draft.value[key]
+  )
+)
 const format = (value) => (value ? new Date(value).toLocaleString() : '—')
 const resultLabel = computed(() => {
   const item = status.value
@@ -64,13 +66,14 @@ let refreshTimer
 function startRefresh() {
   if (refreshTimer) return
   refreshTimer = setInterval(() => {
-    if (expanded.value && !document.hidden && props.task.enabled && !busy.value) void refresh()
+    if (!document.hidden && !busy.value) void refresh()
   }, 5000)
   void refresh()
 }
 onMounted(startRefresh)
 onActivated(startRefresh)
 onDeactivated(() => {
+  guideVisible.value = false
   clearInterval(refreshTimer)
   refreshTimer = null
 })
@@ -90,27 +93,32 @@ async function refresh() {
   }
 }
 
-function reloadDraft() {
-  draftBase.value = storedDraft.value
-  draft.value = JSON.parse(draftBase.value)
+function syncFields(overwrite = false) {
+  // Merge changes from MCP without discarding typing or writing stale hidden settings.
+  for (const key of editableKeys) {
+    const stored = savedFields.value[key]
+    if (!overwrite && draft.value[key] !== draftBase.value[key] && draft.value[key] !== stored)
+      continue
+    draftBase.value[key] = stored
+    draft.value[key] = stored
+  }
   cron.value = !!draft.value.scriptCron
   if (cron.value) lastCron.value = draft.value.scriptCron
+}
+function reloadDraft() {
+  syncFields(true)
   error.value = ''
 }
-watch(
-  storedDraft,
-  (value) => {
-    if (!draftBase.value || !dirty.value || JSON.stringify(draft.value) === value) reloadDraft()
-  },
-  { immediate: true }
-)
+watch(savedFields, () => syncFields(), { immediate: true })
 watch(() => props.task.enabled, refresh)
 function changePeriod(useCron) {
   if (!useCron && draft.value.scriptCron.trim()) lastCron.value = draft.value.scriptCron
   draft.value.scriptCron = useCron ? lastCron.value : ''
 }
 function showFailure(reason) {
-  error.value = reason?.message || String(reason)
+  const message = reason?.message || String(reason)
+  if (message === t('tasks.scriptReload')) return
+  error.value = message
   expanded.value = true
 }
 
@@ -119,17 +127,17 @@ async function flush() {
   while (savingPromise) await savingPromise
   if (!dirty.value) return
   if (conflict.value || disposed) throw new Error(t('tasks.scriptReload'))
-  const base = draftBase.value
-  const before = JSON.stringify(draft.value)
-  const patch = JSON.parse(before)
+  const patch = Object.fromEntries(dirtyKeys.value.map((key) => [key, draft.value[key]]))
+  const base = { ...draftBase.value }
   saving.value = true
   savingPromise = props.save(props.taskId, patch, base)
   try {
     await savingPromise
     if (disposed) return
-    draftBase.value = storedDraft.value
-    if (JSON.stringify(draft.value) === before) reloadDraft()
+    Object.assign(draftBase.value, patch)
+    syncFields()
     error.value = ''
+    void refresh()
   } finally {
     savingPromise = null
     saving.value = false
@@ -169,54 +177,71 @@ function beginCheck() {
   expanded.value = true
 }
 
-defineExpose({ refresh, flush, beginCheck, showFailure })
+defineExpose({ refresh, flush, beginCheck, showFailure, status })
 </script>
 
 <template>
   <section class="script-editor">
-    <div class="row period">
-      <strong>{{ t('tasks.scriptPeriod') }}</strong>
-      <el-radio-group v-model="cron" size="small" @change="changePeriod">
-        <el-radio-button :value="false">{{ t('tasks.scriptSeconds') }}</el-radio-button>
-        <el-radio-button :value="true">Cron</el-radio-button>
-      </el-radio-group>
-      <el-input
-        v-if="cron"
-        v-model="draft.scriptCron"
-        aria-label="Cron"
-        class="cron"
-        placeholder="*/5 * * * *"
-      >
-        <template #suffix>
-          <el-dropdown trigger="click" @command="(value) => (draft.scriptCron = value)">
-            <el-button text size="small" :aria-label="t('tasks.scriptCronExamples')"
-              ><el-icon><ArrowDown /></el-icon
-            ></el-button>
-            <template #dropdown
-              ><el-dropdown-menu>
-                <el-dropdown-item
-                  v-for="item in cronOptions"
-                  :key="item.value"
-                  :command="item.value"
-                  ><code>{{ item.value }}</code
-                  >&nbsp; {{ t('tasks.' + item.label) }}</el-dropdown-item
-                >
-              </el-dropdown-menu></template
-            >
-          </el-dropdown>
-        </template>
-      </el-input>
-      <template v-else>
-        <el-input-number
-          v-model="draft.scriptIntervalSeconds"
-          controls-position="right"
-          :aria-label="t('tasks.scriptPeriodSeconds')"
-          :min="5"
-          :max="86400"
-          :precision="0"
-        />
-        <span>{{ t('tasks.scriptUnit') }}</span>
-      </template>
+    <div class="schedule-settings">
+      <div class="period">
+        <strong>{{ t('tasks.scriptPeriod') }}</strong>
+        <el-radio-group v-model="cron" size="small" @change="changePeriod">
+          <el-radio-button :value="false">{{ t('tasks.scriptSeconds') }}</el-radio-button>
+          <el-radio-button :value="true">Cron</el-radio-button>
+        </el-radio-group>
+        <el-input
+          v-if="cron"
+          v-model="draft.scriptCron"
+          aria-label="Cron"
+          class="cron"
+          placeholder="*/5 * * * *"
+        >
+          <template #suffix>
+            <el-dropdown trigger="click" @command="(value) => (draft.scriptCron = value)">
+              <el-button text size="small" :aria-label="t('tasks.scriptCronExamples')"
+                ><el-icon><ArrowDown /></el-icon
+              ></el-button>
+              <template #dropdown
+                ><el-dropdown-menu>
+                  <el-dropdown-item
+                    v-for="item in cronOptions"
+                    :key="item.value"
+                    :command="item.value"
+                    ><code>{{ item.value }}</code
+                    >&nbsp; {{ t('tasks.' + item.label) }}</el-dropdown-item
+                  >
+                </el-dropdown-menu></template
+              >
+            </el-dropdown>
+          </template>
+        </el-input>
+        <div v-else class="seconds">
+          <el-input-number
+            v-model="draft.scriptIntervalSeconds"
+            controls-position="right"
+            :aria-label="t('tasks.scriptPeriodSeconds')"
+            :min="5"
+            :max="86400"
+            :precision="0"
+          />
+          <span>{{ t('tasks.scriptUnit') }}</span>
+        </div>
+      </div>
+      <div class="period">
+        <strong>{{ t('tasks.scriptCooldown') }}</strong>
+        <div class="seconds">
+          <el-input-number
+            v-model="draft.scriptCooldownSeconds"
+            controls-position="right"
+            :aria-label="t('tasks.scriptCooldown')"
+            :min="0"
+            :max="86400"
+            :precision="0"
+            :value-on-clear="0"
+          />
+          <span>{{ t('tasks.scriptUnit') }}</span>
+        </div>
+      </div>
     </div>
     <div class="code-box">
       <div class="row code-header">
@@ -225,8 +250,8 @@ defineExpose({ refresh, flush, beginCheck, showFailure })
           link
           :icon="QuestionFilled"
           :aria-label="t('tasks.scriptGuide')"
-          :aria-expanded="guideVisible"
-          @click="guideVisible = !guideVisible"
+          aria-haspopup="dialog"
+          @click="guideVisible = true"
         />
       </div>
       <el-input
@@ -245,9 +270,6 @@ defineExpose({ refresh, flush, beginCheck, showFailure })
       {{ t('tasks.scriptReload') }}
       <el-button link @click="reloadDraft">{{ t('tasks.scriptLoadSaved') }}</el-button>
     </div>
-    <!-- Bundled reference only, parsed and sanitized by guideHtml. -->
-    <!-- eslint-disable-next-line vue/no-v-html -->
-    <article v-if="guideVisible" class="guide" v-html="guideHtml" />
     <div class="row actions">
       <button
         type="button"
@@ -281,6 +303,10 @@ defineExpose({ refresh, flush, beginCheck, showFailure })
           <time v-if="status.lastCheckAt">{{ format(status.lastCheckAt) }}</time>
         </div>
         <p v-if="status.message && status.message !== status.lastError">{{ status.message }}</p>
+        <div v-if="status.cooldownUntil && task.enabled" class="row">
+          <strong>{{ t('tasks.scriptCooldownUntil') }}</strong>
+          <time>{{ format(status.cooldownUntil) }}</time>
+        </div>
         <div v-if="status.lastError" class="last-error">
           <div class="row">
             <strong>{{ t('tasks.scriptLastError') }}</strong
@@ -299,14 +325,16 @@ defineExpose({ refresh, flush, beginCheck, showFailure })
         </div>
       </template>
     </div>
+    <TaskScriptGuide v-model="guideVisible" />
   </section>
 </template>
 
 <style scoped>
 .script-editor,
 .run-log {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   gap: 12px;
   width: 100%;
   font-size: 13px;
@@ -321,13 +349,67 @@ defineExpose({ refresh, flush, beginCheck, showFailure })
 .row .el-button {
   margin: 0;
 }
+.script-editor {
+  container-type: inline-size;
+}
+.schedule-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 20px;
+}
+.period,
+.seconds {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.period strong,
+.period .el-radio-group {
+  flex: none;
+}
 .period .el-input-number {
   width: 110px;
+  min-width: 86px;
 }
 .cron {
-  max-width: 240px;
-  min-width: 150px;
+  min-width: 0;
+  max-width: 220px;
   flex: 1;
+}
+@container (max-width: 590px) {
+  .schedule-settings {
+    grid-template-columns: minmax(0, 1fr) minmax(126px, 32%);
+    align-items: stretch;
+    gap: 12px;
+  }
+  .period {
+    flex-wrap: wrap;
+  }
+  .period strong {
+    flex-basis: 100%;
+  }
+  .period .el-input-number {
+    width: 94px;
+  }
+  .cron {
+    flex-basis: 130px;
+  }
+}
+@container (max-width: 410px) {
+  .period {
+    flex-direction: column;
+    align-items: flex-start;
+    flex-wrap: nowrap;
+  }
+  .period strong,
+  .cron {
+    flex: none;
+  }
+  .period .seconds {
+    margin-top: auto;
+  }
 }
 .cron :deep(input),
 code,
@@ -349,7 +431,6 @@ pre,
 }
 .run-log time {
   font-size: 12px;
-  margin-left: auto;
   color: var(--text-secondary);
 }
 .run-log p {
@@ -376,12 +457,12 @@ pre,
   border-color: var(--text-accent);
 }
 .code-header {
+  gap: 6px;
   padding: 8px 12px;
   border-bottom: 1px solid var(--border-primary);
   background: var(--el-fill-color-lighter);
 }
 .code-header strong {
-  margin-right: auto;
   color: var(--text-primary);
   font-weight: 600;
 }
@@ -414,8 +495,7 @@ pre,
 .result-toggle:hover {
   color: var(--el-color-primary);
 }
-pre,
-.guide :deep(pre) {
+pre {
   padding: 12px;
   max-height: 260px;
   overflow: auto;
@@ -424,27 +504,5 @@ pre,
   overflow-wrap: anywhere;
   background: var(--el-fill-color-light);
   border-radius: 8px;
-}
-.guide {
-  max-height: 65vh;
-  overflow: auto;
-  padding: 0 14px;
-  line-height: 1.8;
-  overflow-wrap: anywhere;
-}
-.guide :deep(h1) {
-  display: none;
-}
-.guide :deep(h2) {
-  font-size: 16px;
-  margin: 20px 0 8px;
-}
-.guide :deep(code) {
-  font:
-    13px/1.65 Consolas,
-    monospace;
-  background: var(--el-fill-color-light);
-  border-radius: 4px;
-  padding: 2px 4px;
 }
 </style>

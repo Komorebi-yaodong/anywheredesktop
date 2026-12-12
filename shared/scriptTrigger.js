@@ -4,7 +4,7 @@ export const exampleScript = `async function main(ctx) {
     data: { text: 'Hello, Anywhere!' }
   }
 }`
-export const exampleInstruction = '请用一句话回应：{{script.text}}'
+export const exampleInstruction = '{{script.text}}'
 export const scriptDefaults = {
   script: exampleScript,
   scriptIntervalSeconds: 30,
@@ -37,11 +37,14 @@ export function scriptConfigSnapshot(task) {
   ])
 }
 
+export const taskInstructionDescription =
+  'Prompt sent to the target. For script tasks, if the script supplies the full message, use only the matching variable: {{script.text}} for data.text, {{script.message}} for data.message, or {{script}} for the entire data object. Top-level message is a local log only. Do not append instructions, tool calls, routing rules or conversation context unless requested. For other tasks, state the goal concisely.'
+
 export const scriptFields = {
   script: {
     type: 'string',
     description:
-      'Full JavaScript source: async function main(ctx) { return {trigger:true, data:{text:"Hello"}} }. Only trigger:true wakes AI. Use {{script.text}} in instruction. Optional nextState object becomes ctx.state; message is a local status. Use await ctx.http.get(url), ctx.http.post(url, body, {headers}) or ctx.http.request({url, method, headers, body}) for HTTP(S) or ctx.fs.readText(relativePath) in the task folder. Throw on failure. Never embed credentials.'
+      'Full JavaScript source: async function main(ctx) { return {trigger:true, data:{text:"Hello"}} }. Only trigger:true wakes AI. Pass data fields with matching placeholders. Optional nextState becomes ctx.state; top-level message is log-only. Use await ctx.http.get(url), ctx.http.post(url, body, {headers}) or ctx.http.request({url, method, headers, body}) for HTTP(S) or ctx.fs.readText(relativePath) in the task folder. For Streamable HTTP MCP POST include Accept: application/json, text/event-stream. Throw on failure. Never embed credentials.'
   },
   script_interval_seconds: {
     type: 'integer',
@@ -65,7 +68,8 @@ export const scriptFields = {
     type: 'integer',
     minimum: 0,
     maximum: 86400,
-    description: 'Pause checks after a successful trigger. Default 0.'
+    description:
+      'Pause automatic checks after successful delivery (seconds, default 0). Manual runs still work.'
   }
 }
 

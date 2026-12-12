@@ -16,12 +16,23 @@ const scriptEditor = ref(null);
 const runningTask = ref('');
 const promptEditor = ref(null);
 
+async function savePrompt(value) {
+    try {
+        await saveTaskSetting('description', value);
+        return true;
+    } catch {
+        // atomicSave reports the error and keeps the failed write visible to Run Now.
+        return false;
+    }
+}
+
 async function insertScriptVariable(token) {
     const input = promptEditor.value?.textarea;
     const text = selectedTask.value.description || '';
     const start = input?.selectionStart ?? text.length;
     const end = input?.selectionEnd ?? text.length;
-    await saveTaskSetting('description', text.slice(0, start) + token + text.slice(end));
+    const saved = await savePrompt(text.slice(0, start) + token + text.slice(end));
+    if (!saved) return;
     await nextTick();
     if (input && input === promptEditor.value?.textarea) {
         input.focus();
@@ -37,7 +48,7 @@ async function selectTask(id) {
         if (previous === activeTaskId.value) activeTaskId.value = id;
     } catch (error) { scriptEditor.value?.showFailure(error); }
 }
-const scriptTokens = ['{{script.text}}', '{{script}}', '{{task.name}}', '{{time.now}}'];
+const scriptTokens = ['{{script.text}}', '{{script.message}}', '{{script}}', '{{task.name}}', '{{time.now}}'];
 
 
 const currentTaskDevice = ref(null);
@@ -302,6 +313,20 @@ const selectedTask = computed(() => {
     return null;
 });
 
+const historyTab = ref('checks');
+watch(activeTaskId, () => { historyTab.value = 'checks'; });
+const showingChecks = computed(() => selectedTask.value?.triggerType === 'script' && historyTab.value === 'checks');
+const recentHistory = computed(() => {
+    const status = scriptEditor.value?.status;
+    if (showingChecks.value) return status?.checks || [];
+    return status?.aiHistory ?? selectedTask.value?.history?.slice(0, 8) ?? [];
+});
+const checkLabels = {
+    triggered: 'scriptTriggered', unchanged: 'scriptNoTrigger', failed: 'scriptFailed',
+    pending: 'scriptUnknown', discarded: 'scriptDiscarded'
+};
+const checkColors = { triggered: 'success', unchanged: 'info', failed: 'danger', pending: 'warning', discarded: 'info' };
+
 const dailyTriggerTimes = computed(() => getDailyTimes(selectedTask.value || {}));
 const monthlyTriggerSlots = computed(() => getMonthlySchedules(selectedTask.value || {}));
 async function saveCalendarSchedule(key, value) {
@@ -331,26 +356,31 @@ const addMonthlySlot = () => {
 let taskSaveQueue = Promise.resolve();
 
 function atomicSave(updateFunction) {
-    taskSaveQueue = taskSaveQueue
-        .catch(() => {})
-        .then(async () => {
-            try {
-                const latestConfigData = await window.api.getConfig();
-                const latestConfig = latestConfigData.config;
-                if (!latestConfig.tasks) latestConfig.tasks = {};
-                updateFunction(latestConfig);
-                const configToSave = { config: JSON.parse(JSON.stringify(latestConfig)) };
-                const result = await window.api.updateConfigWithoutFeatures(configToSave);
-                if (result?.ok === false || result?.success === false) throw new Error(result?.error?.message || t('common.saveFailed'));
-                currentConfig.value = latestConfig;
-                return latestConfig;
-            } catch (error) {
-                if (scriptEditor.value) scriptEditor.value.showFailure(error);
-                else ElMessage.error(t('common.saveFailed'));
-                throw error;
-            }
-        });
-    return taskSaveQueue;
+    const write = taskSaveQueue.catch(() => {}).then(async () => {
+        try {
+            const latestConfigData = await window.api.getConfig();
+            const latestConfig = latestConfigData.config;
+            if (!latestConfig.tasks) latestConfig.tasks = {};
+            updateFunction(latestConfig);
+            const configToSave = { config: JSON.parse(JSON.stringify(latestConfig)) };
+            const result = await window.api.updateConfigWithoutFeatures(configToSave);
+            if (result?.ok === false || result?.success === false) throw new Error(result?.error?.message || t('common.saveFailed'));
+            currentConfig.value = latestConfig;
+            return latestConfig;
+        } catch (error) {
+            if (scriptEditor.value) scriptEditor.value.showFailure(error);
+            else ElMessage.error(t('common.saveFailed'));
+            throw error;
+        }
+    });
+    // A resolved edit conflict must not block later runs. Other failures still stop a pending run.
+    taskSaveQueue = write;
+    write.catch(error => {
+        if (taskSaveQueue === write && error?.message === t('tasks.scriptReload')) {
+            taskSaveQueue = Promise.resolve();
+        }
+    });
+    return write;
 }
 
 // 手动刷新配置
@@ -359,6 +389,7 @@ async function refreshTasksConfig() {
         const latestConfigData = await window.api.getConfig();
         if (latestConfigData && latestConfigData.config) {
             currentConfig.value = latestConfigData.config;
+            if (scriptEditor.value) return scriptEditor.value.refresh();
             ElMessage.success(t('tasks.refreshSuccess'));
         }
     } catch (error) {
@@ -391,14 +422,17 @@ async function changeTriggerType(type) {
 
 async function saveScriptSettings(id, fields, draftBase) {
     if (id !== activeTaskId.value) throw new Error(t('tasks.scriptReload'));
-    const snapshot = JSON.parse(JSON.stringify(fields));
     return atomicSave(config => {
-        if (config.tasks[id]?.triggerType !== 'script') throw new Error(t('tasks.scriptReload'));
         const task = config.tasks[id];
-        const current = Object.fromEntries(Object.keys(scriptDefaults).map(key => [key, task[key] ?? scriptDefaults[key]]));
-        current.intervalTimeRanges = task.intervalTimeRanges ?? [];
-        if (JSON.stringify(current) !== draftBase) throw new Error(t('tasks.scriptReload'));
-        Object.assign(task, snapshot);
+        if (task?.triggerType !== 'script') throw new Error(t('common.saveFailed'));
+        for (const [key, value] of Object.entries(fields)) {
+            const current = task[key] ?? scriptDefaults[key];
+            if (current !== draftBase[key] && current !== value) {
+                currentConfig.value.tasks[id] = task;
+                throw new Error(t('tasks.scriptReload'));
+            }
+        }
+        Object.assign(task, fields);
     });
 }
 
@@ -577,7 +611,23 @@ async function deleteTask() {
 async function clearTaskHistory() {
     const taskId = activeTaskId.value;
     const task = selectedTask.value;
+    if (showingChecks.value) {
+        if (!taskId || !recentHistory.value.length) return;
+        try {
+            await ElMessageBox.confirm(t('tasks.scriptClearChecks'), t('tasks.clearHistoryBtn'), {
+                confirmButtonText: t('tasks.confirmClear'), cancelButtonText: t('common.cancel')
+            });
+            await window.api.scriptTask('clearChecks', taskId);
+            if (taskId === activeTaskId.value) await scriptEditor.value?.refresh();
+        } catch (error) {
+            if (error instanceof Error && taskId === activeTaskId.value) scriptEditor.value?.showFailure(error);
+        }
+        return;
+    }
     const history = Array.isArray(task?.history) ? [...task.history] : [];
+    if (task?.triggerType === 'script' && scriptEditor.value?.status?.aiHistory?.length) {
+        history.push(...scriptEditor.value.status.aiHistory);
+    }
     if (!taskId || history.length === 0) {
         ElMessage.info(t('tasks.noHistoryToClear'));
         return;
@@ -597,6 +647,8 @@ async function clearTaskHistory() {
         await atomicSave(config => {
             if (config.tasks?.[taskId]) config.tasks[taskId].history = [];
         });
+
+        if (taskId === activeTaskId.value) await scriptEditor.value?.refresh();
 
         // Old filename-only entries intentionally only lose their record: without a stable
         // conversation ID their ownership cannot be proven, so deleting a file would be unsafe.
@@ -671,7 +723,7 @@ const handleGlobalKeyDown = (e) => {
     const activeEl = document.activeElement;
     const isInput = activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA' || activeEl.isContentEditable;
 
-    if (isInput) return;
+    if (isInput || activeEl.closest('[role="dialog"]')) return;
 
     if (e.key === 'Delete' || (e.key === 'Backspace' && !e.ctrlKey && !e.metaKey)) {
         deleteTask();
@@ -1041,8 +1093,8 @@ async function openTaskChat(logFile, conversationId = '') {
                                             <el-scrollbar max-height="220px" class="task-textarea-scrollbar">
                                                 <el-input ref="promptEditor" v-model="selectedTask.description" type="textarea"
                                                     :autosize="{ minRows: 4 }" resize="none"
-                                                    :placeholder="t('tasks.promptContentPlaceholder')"
-                                                    @change="(val) => saveTaskSetting('description', val)"
+                                                    :placeholder="selectedTask.triggerType === 'script' ? exampleInstruction : t('tasks.promptContentPlaceholder')"
+                                                    @change="savePrompt"
                                                     class="task-textarea" />
                                             </el-scrollbar>
                                         </el-form-item>
@@ -1135,12 +1187,16 @@ async function openTaskChat(logFile, conversationId = '') {
                                                 <List />
                                             </el-icon> <span>{{ t('tasks.recentHistoryTitle') }}</span></div>
 
-                                        <!-- 修改点：添加了并排的刷新与清空按钮 -->
+                                        <el-radio-group v-if="selectedTask.triggerType === 'script'" v-model="historyTab" size="small">
+                                            <el-radio-button value="checks">{{ t('tasks.scriptHistory') }}</el-radio-button>
+                                            <el-radio-button value="ai">{{ t('tasks.scriptAiHistory') }}</el-radio-button>
+                                        </el-radio-group>
                                         <div style="display: flex; gap: 10px;">
                                             <el-button size="small" :icon="Refresh" @click="refreshTasksConfig">{{
                                                 t('tasks.refreshHistoryBtn')
                                             }}</el-button>
                                             <el-button size="small" type="danger" plain :icon="Delete"
+                                                :disabled="showingChecks && (!recentHistory.length || scriptEditor?.status?.running)"
                                                 @click="clearTaskHistory">{{
                                                     t('tasks.clearHistoryBtn') }}</el-button>
                                         </div>
@@ -1148,25 +1204,31 @@ async function openTaskChat(logFile, conversationId = '') {
                                     </div>
                                     <div class="task-card-body" style="padding-top: 10px;">
                                         <div class="history-list">
-                                            <div v-if="!selectedTask.history || selectedTask.history.length === 0"
-                                                class="no-history">{{
-                                                    t('tasks.noExecutionHistory') }}</div>
-                                            <div v-else class="history-item"
-                                                v-for="(log, i) in selectedTask.history.slice(0, 8)" :key="i">
+                                            <div v-if="!recentHistory.length" class="no-history">
+                                                {{ t(showingChecks ? 'tasks.scriptNoRun' : 'tasks.noExecutionHistory') }}
+                                            </div>
+                                            <div v-for="(log, i) in recentHistory" :key="i" class="history-item" :class="{ 'script-check': showingChecks }">
                                                 <span class="log-time">{{ formatTime(log.time) }}</span>
-                                                <el-tag size="small"
-                                                    :type="log.status === 'success' ? 'success' : 'danger'"
-                                                    class="log-status">{{
-                                                        log.status === 'success' ? t('tasks.statusSuccess') :
-                                                            t('tasks.statusFail') }}</el-tag>
-                                                <span class="log-file" :title="log.file"
-                                                    :class="{ 'clickable': Boolean(log.conversationId) || (log.file && log.file.endsWith('.json')) }"
-                                                    @click="openTaskChat(log.file, log.conversationId)">
-                                                    <el-icon style="margin-right: 4px; vertical-align: middle;">
-                                                        <Document />
-                                                    </el-icon>
-                                                    {{ log.file }}
-                                                </span>
+                                                <template v-if="showingChecks">
+                                                    <span class="check-source">{{ log.manual == null ? '—' : t(log.manual ? 'tasks.scriptManual' : 'tasks.scriptAuto') }}</span>
+                                                    <el-tag size="small" :type="checkColors[log.outcome]">{{ t('tasks.' + checkLabels[log.outcome]) }}</el-tag>
+                                                    <span class="check-message">{{ log.message }}</span>
+                                                </template>
+                                                <template v-else>
+                                                    <el-tag size="small"
+                                                        :type="log.status === 'success' ? 'success' : 'danger'"
+                                                        class="log-status">{{
+                                                            log.status === 'success' ? t('tasks.statusSuccess') :
+                                                                t('tasks.statusFail') }}</el-tag>
+                                                    <span class="log-file" :title="log.file"
+                                                        :class="{ 'clickable': Boolean(log.conversationId) || (log.file && log.file.endsWith('.json')) }"
+                                                        @click="openTaskChat(log.file, log.conversationId)">
+                                                        <el-icon style="margin-right: 4px; vertical-align: middle;">
+                                                            <Document />
+                                                        </el-icon>
+                                                        {{ log.file }}
+                                                    </span>
+                                                </template>
                                             </div>
                                         </div>
                                     </div>
@@ -1551,6 +1613,10 @@ html.dark .task-window-toggle.el-button.is-text[aria-pressed="true"] {
 }
 
 /* ====== 执行记录列表 ====== */
+.log-card .task-card-header { flex-wrap: wrap; }
+.history-item.script-check { flex-wrap: wrap; gap: 6px 12px; }
+.check-source { color: var(--text-secondary); }
+.check-message { flex: 1 1 120px; color: var(--text-primary); overflow-wrap: anywhere; white-space: pre-wrap; }
 .history-list {
     background-color: var(--bg-primary);
     border: 1px solid var(--border-primary);

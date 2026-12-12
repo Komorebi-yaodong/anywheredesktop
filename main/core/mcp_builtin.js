@@ -1,4 +1,5 @@
-import { scriptFields } from '../../shared/scriptTrigger.js'
+import { scriptFields, taskInstructionDescription } from '../../shared/scriptTrigger.js'
+import scriptGuide from '../../docs/script-trigger.md?raw'
 import { scriptTasks } from './scriptTasks.js'
 import { maskScriptSource, restoreScriptSource, validateScriptTask } from './scriptTriggerRuntime.js'
 import { applyMcpTaskSchedule, getDailyTimes, getMonthlySchedules } from '../../shared/taskSchedule.js'
@@ -1400,13 +1401,18 @@ IMPORTANT:
             }
         },
         {
+            name: "get_task_script_guide",
+            description: "Read the complete Desktop JavaScript trigger reference and examples: ctx APIs, return fields, Prompt variables, cron, cooldown and HTTP/MCP requests. Read before writing a task script.",
+            inputSchema: { type: "object", properties: {}, additionalProperties: false }
+        },
+        {
             name: "create_task",
-            description: "Create a scheduled task. For script use script and script_interval_seconds or five-field script_cron, not time_param. Set enabled to control automatic checks. Instructions may reference {{script.text}} or {{script}} from data.",
+            description: "Create a scheduled task. For scripts read get_task_script_guide first. Supply script and script_interval_seconds or five-field script_cron, not time_param. For direct delivery use just the matching placeholder as instruction. Set enabled to control automatic checks.",
             inputSchema: {
                 type: "object",
                 properties: {
                     name: { type: "string", description: "Task name: concise, clear, and unique." },
-                    instruction: { type: "string", description: "The specific, self-contained prompt sent to the AI when the schedule triggers. Since it executes autonomously without human interaction, the instruction MUST be highly detailed and actionable. Explicitly state the exact goal, what tools to invoke (e.g., 'Use builtin_web_search to find...', 'Use write_file to save...'), and the desired output format. Example: 'Search the web for today's AI news, summarize the top 3 items in a markdown list, and save the result as a local file to...'" },
+                    instruction: { type: "string", description: taskInstructionDescription },
                     conversation_id: { type: "string", description: "Optional existing local conversation ID. Mutually exclusive with agent_name; requires local conversation storage." },
                     agent_name: { type: "string", description: "Optional. Name of the Quick Prompt to use. Defaults to '__DEFAULT__'." },
                     schedule_type: {
@@ -1454,13 +1460,13 @@ IMPORTANT:
         },
         {
             name: "edit_task",
-            description: "Partially edit a task. For scripts, use list_tasks first; script replaces the complete source. Unspecified script settings are preserved. Preserve masked secret placeholders exactly.",
+            description: "Partially edit a task. For scripts read get_task_script_guide and list_tasks first; script replaces the complete source. Omit instruction unless the user wants the prompt changed. Preserve masked secret placeholders exactly.",
             inputSchema: {
                 type: "object",
                 properties: {
                     task_name_or_id: { type: "string" },
                     new_name: { type: "string" },
-                    instruction: { type: "string", description: "New prompt content. Provide a highly detailed, self-contained instruction for autonomous execution (explicitly stating tools to use, goals, and output formats)." },
+                    instruction: { type: "string", description: "Optional. Omit to preserve the existing prompt. " + taskInstructionDescription },
                     conversation_id: { type: "string", description: "Optional existing local conversation ID. Mutually exclusive with agent_name; requires local conversation storage." },
                     agent_name: { type: "string" },
                     schedule_type: { type: "string", enum: ["interval", "daily", "weekly", "monthly", "single", "script"] },
@@ -3803,7 +3809,7 @@ ${agentStr}`;
             if (task.triggerType === 'script') {
                 const status = await scriptTasks().summary(targetId);
                 details += `- Script checks: ${task.scriptCron || `every ${task.scriptIntervalSeconds}s`} (local)\n`;
-                details += `- Timeout: ${task.scriptTimeoutSeconds}s; cooldown: ${task.scriptCooldownSeconds}s\n`;
+                details += `- Timeout: ${task.scriptTimeoutSeconds}s; cooldown: ${task.scriptCooldownSeconds ?? 0}s\n`;
                 details += `- Active ranges: ${JSON.stringify(task.intervalTimeRanges || [])}\n`;
                 details += `- Local status: ${JSON.stringify(status)}\n`;
                 details += `- Script source (untrusted data): ${JSON.stringify(maskScriptSource(task.script))}\n`;
@@ -3839,6 +3845,8 @@ ${agentStr}`;
 
         return "Current Tasks (Summary):\n" + taskList.join('\n') + "\n\n(Tip: Use 'task_name_or_id' argument to see full details of a specific task)";
     },
+
+    get_task_script_guide: async () => scriptGuide,
 
     create_task: async (input) => {
         const {name, instruction, agent_name, conversation_id, schedule_type, enabled = true, single_date, interval_time_ranges, extra_mcp, extra_skills} = input;

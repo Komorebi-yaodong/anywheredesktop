@@ -21,7 +21,8 @@ import {
   exampleScript,
   renderScriptPrompt,
   scriptDefaults,
-  scriptFields
+  scriptFields,
+  taskInstructionDescription
 } from '../shared/scriptTrigger.js'
 import { applyMcpTaskSchedule, getDailyTimes, getMonthlySchedules } from '../shared/taskSchedule.js'
 
@@ -92,7 +93,20 @@ try {
   )
   const example = await run(exampleScript)
   const rendered = renderScriptPrompt(exampleInstruction, example.data, task, time)
-  assert.equal(rendered, '请用一句话回应：Hello, Anywhere!')
+  assert.equal(exampleInstruction, '{{script.text}}')
+  assert.equal(rendered, 'Hello, Anywhere!')
+  assert.equal(
+    renderScriptPrompt('请用一句话回应：{{script.text}}', example.data, task, time),
+    '请用一句话回应：Hello, Anywhere!'
+  )
+  const messageOnly = await run(
+    `async function main(){return {trigger:true, data:{message:'Hello\\n{{unchanged}}'},message:'local only'}}`
+  )
+  assert.equal(
+    renderScriptPrompt('{{script.message}}', messageOnly.data, task, time),
+    'Hello\n{{unchanged}}'
+  )
+  assert.equal(messageOnly.message, 'local only')
   assert.equal(deliveries.length, 0)
   await assert.rejects(run('async function main(){return {trigger:1}}'), /trigger_boolean/)
   await assert.rejects(run('async function main(){while(true){}}', 1), /timeout|interrupt/)
@@ -121,7 +135,7 @@ try {
   await assert.rejects(service.run('example', rev), /script_busy/)
   await flight
   assert.deepEqual((await service.status('example')).state, { n: 2 })
-  assert.equal(deliveries.at(-1).prompt, '请用一句话回应：5')
+  assert.equal(deliveries.at(-1).prompt, '5')
   time += 30001
   outcome = { success: false, reason: 'task_receipt_timeout' }
   await assert.rejects(service.run('example', rev), /needs_review/)
@@ -134,7 +148,69 @@ try {
   task.description = 'changed'
   assert.deepEqual((await reopened.status('example')).state, { n: 3 })
   await assert.rejects(reopened.run('example', rev), /changed_or_disabled/)
+  const history = (await reopened.status('example')).checks
   reopened.stop()
+  assert.deepEqual(
+    history.map((item) => item.outcome),
+    ['triggered', 'triggered', 'failed', 'unchanged']
+  )
+  assert.equal(history[2].message, 'task_queue_save_failed')
+  // A cooldown is based on the accepted delivery, not on each manual check.
+  const coolTask = {
+    ...scriptDefaults,
+    name: 'cool',
+    triggerType: 'script',
+    enabled: true,
+    description: exampleInstruction,
+    scriptIntervalSeconds: 5,
+    scriptCooldownSeconds: 300
+  }
+  let checks = 0
+  const coolOptions = {
+    ...options,
+    getTask: async () => coolTask,
+    createWorker: () => {
+      checks++
+      return createWorker()
+    },
+    deliver: async () => ({ success: true })
+  }
+  const first = createScriptTasks(coolOptions)
+  const triggerTime = time
+  await first.run('cool', scriptRevision(coolTask))
+  first.stop()
+  const cold = createScriptTasks(coolOptions)
+  const pollCool = (manual = false) => cold.run('cool', scriptRevision(coolTask), manual)
+  time += 30000
+  await pollCool()
+  assert.equal(checks, 1)
+  assert.equal((await cold.status('cool')).nextCheckAt, triggerTime + 300000)
+  await pollCool(true)
+  assert.equal(checks, 2)
+  const coolView = await cold.status('cool')
+  assert.equal(coolView.checks[0].manual, true)
+  assert.equal(coolView.checks[0].outcome, 'unchanged')
+  assert.equal(coolView.cooldownUntil, triggerTime + 300000)
+  assert.equal(coolView.nextCheckAt, triggerTime + 300000)
+  await cold.clearChecks('cool')
+  assert.deepEqual((await cold.status('cool')).checks, [])
+  time = triggerTime + 299999
+  await pollCool()
+  assert.equal(checks, 2)
+  time++
+  await pollCool()
+  assert.equal(checks, 3)
+  assert.equal((await cold.status('cool')).checks[0].outcome, 'unchanged')
+  cold.stop()
+  const cronTask = { ...coolTask, scriptCron: '*/5 * * * *', scriptCooldownSeconds: 360 }
+  const cronService = createScriptTasks({ ...coolOptions, getTask: async () => cronTask })
+  time = +new Date(2026, 0, 12, 9, 0, 0)
+  await cronService.run('cron', scriptRevision(cronTask))
+  assert.equal((await cronService.status('cron')).nextCheckAt, +new Date(2026, 0, 12, 9, 10))
+  time += 300000
+  await cronService.run('cron', scriptRevision(cronTask))
+  assert.equal((await cronService.status('cron')).checks.length, 1)
+  cronService.stop()
   // Exercise the real scheduler tick and task runner with fake window and admission endpoints.
   const delivered = []
   const scheduled = {
@@ -308,12 +384,29 @@ try {
     source.indexOf('"builtin_tasks": ['),
     source.indexOf('"builtin_time": [')
   )
-  const definitions = vm.runInNewContext(`({${schema}})`, { scriptFields }).builtin_tasks
+  const definitions = vm.runInNewContext(`({${schema}})`, {
+    scriptFields,
+    taskInstructionDescription
+  }).builtin_tasks
   for (const name of ['create_task', 'edit_task']) {
     const props = definitions.find((tool) => tool.name === name).inputSchema.properties
     assert.ok(props.schedule_type.enum.includes('script'))
     assert.ok(props.script && props.script_cron)
+    assert.ok(props.instruction.description.includes('{{script.text}}'))
+    assert.ok(props.instruction.description.includes('{{script.message}}'))
+    assert.doesNotMatch(props.instruction.description, /highly detailed/i)
     assert.equal(props.model_route, undefined)
+  }
+  const scriptGuide = await fs.readFile(
+    new URL('../docs/script-trigger.md', import.meta.url),
+    'utf8'
+  )
+  assert.ok(definitions.some((tool) => tool.name === 'get_task_script_guide'))
+  for (const name of ['create_task', 'edit_task']) {
+    assert.match(
+      definitions.find((tool) => tool.name === name).description,
+      /get_task_script_guide/
+    )
   }
   const config = { tasks: {}, prompts: {}, mcpServers: {} }
   const handlers = source.slice(
@@ -321,6 +414,7 @@ try {
     source.indexOf('    // Time Handler')
   )
   const tools = vm.runInNewContext(`({${handlers}})`, {
+    scriptGuide,
     applyMcpTaskSchedule,
     getDailyTimes,
     getMonthlySchedules,
@@ -341,8 +435,10 @@ try {
     schedule_type: 'script',
     script: exampleScript,
     script_interval_seconds: 20,
+    script_cooldown_seconds: 300,
     enabled: true
   }
+  assert.equal(await tools.get_task_script_guide({}), scriptGuide)
   assert.match(await tools.create_task(params), /Enabled/)
   const id = Object.keys(config.tasks)[0]
   const target = { task_name_or_id: id }
@@ -358,6 +454,9 @@ try {
     /updated/
   )
   assert.match(await tools.list_tasks(target), /Edited/)
+  assert.equal(config.tasks[id].description, '{{script.text}}')
+  await tools.edit_task({ ...target, instruction: '{{script.message}}' })
+  assert.equal(config.tasks[id].description, '{{script.message}}')
   assert.equal(config.tasks[id].scriptCron, '0 9 * * 1-5')
   assert.equal(config.tasks[id].enabled, true)
   assert.equal(
@@ -369,6 +468,10 @@ try {
   assert.equal(restoreScriptSource(maskScriptSource(poll.script), poll.script), poll.script)
   assert.match(await tools.edit_task({ ...target, script_interval_seconds: 5 }), /updated/)
   assert.equal(config.tasks[id].scriptCron, '')
+  assert.equal(config.tasks[id].scriptCooldownSeconds, 300)
+  await tools.edit_task({ ...target, script_cooldown_seconds: 0 })
+  assert.equal(config.tasks[id].scriptCooldownSeconds, 0)
+  assert.equal(config.tasks[id].description, '{{script.message}}')
   console.log(
     'PASS script triggers: HTTPS POST, bearer, JSON-RPC, failure recovery, manual and scheduled delivery, state, file scopes, cron, MCP CRUD'
   )

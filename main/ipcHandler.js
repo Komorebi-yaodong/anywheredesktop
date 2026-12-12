@@ -5,7 +5,7 @@ import crypto from 'node:crypto'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { serializeError, serializeIpcPayload } from './dataConverter.js'
 import { scriptTasks } from './core/scriptTasks.js'
-import { scriptRevision, validateScriptTask } from './core/scriptTriggerRuntime.js'
+import { scriptRevision } from './core/scriptTriggerRuntime.js'
 import { runTaskById } from './core/task_runner.js'
 import { getQuickAssistantWeight, recordQuickAssistantUsage } from './core/quickAssistantUsage.js'
 import { createConversationMetadataRouter } from './core/conversationMetadataRouter.js'
@@ -857,14 +857,8 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
       throw new Error('script_main_window_required')
     }
     const service = scriptTasks()
-    const task = (await dataApi.getConfig()).config.tasks?.[id]
-    if (task?.triggerType !== 'script') throw new Error('script_task_required')
     if (action === 'status') return service.status(id)
-    if (action === 'validate') { validateScriptTask({...task, ...payload.draft}); return true }
-    if (action === 'test') return service.test(id, {...task, ...payload.draft}, {mock: payload.mock, state: payload.state})
-    if (action === 'approve') return service.approve(id, payload.revision, payload.options)
-    if (action === 'initialize') return service.initialize(id, payload.revision)
-    if (['revoke', 'reset', 'ack', 'discard'].includes(action)) return service.changeState(id, payload.revision, action, payload.eventId)
+    if (['ack', 'discard'].includes(action)) return service.changeState(id, payload.revision, action, payload.eventId)
     throw new Error('unknown_script_action')
   })
   handleInvoke('data:runTaskNow', async (_event, taskId = '') => {

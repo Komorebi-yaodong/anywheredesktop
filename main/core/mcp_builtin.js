@@ -1,6 +1,6 @@
 import { scriptFields } from '../../shared/scriptTrigger.js'
 import { scriptTasks } from './scriptTasks.js'
-import { scriptRevision, validateScriptTask } from './scriptTriggerRuntime.js'
+import { maskScriptSource, restoreScriptSource, validateScriptTask } from './scriptTriggerRuntime.js'
 import { applyMcpTaskSchedule, getDailyTimes, getMonthlySchedules } from '../../shared/taskSchedule.js'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -1401,7 +1401,7 @@ IMPORTANT:
         },
         {
             name: "create_task",
-            description: "Create a scheduled task. For script use script and script_interval_seconds or five-field script_cron, not time_param. Save as a disabled draft until the user reviews it locally. Instructions may reference {{script.text}} or {{script}} from data.",
+            description: "Create a scheduled task. For script use script and script_interval_seconds or five-field script_cron, not time_param. Set enabled to control automatic checks. Instructions may reference {{script.text}} or {{script}} from data.",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -1454,7 +1454,7 @@ IMPORTANT:
         },
         {
             name: "edit_task",
-            description: "Partially edit a task. For scripts, use list_tasks first; script replaces the complete source. Unspecified script settings are preserved. Changed scripts require local approval before running.",
+            description: "Partially edit a task. For scripts, use list_tasks first; script replaces the complete source. Unspecified script settings are preserved. Preserve masked secret placeholders exactly.",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -1478,15 +1478,6 @@ IMPORTANT:
                 },
                 required: ["task_name_or_id"]
             }
-        },
-        {
-            name: "test_task_script",
-            description: "Dry-run a saved script with synthetic state and optional mock HTTP response body. No real network/files, task state updates or AI delivery. Returns trigger, data and rendered prompt.",
-            inputSchema: {type: "object", properties: {
-                task_name_or_id: {type: "string"},
-                state: {type: "object", description: "Optional simulated previous state. Omit for firstRun."},
-                mock: {type: "object", description: "Optional simulated response.data for HTTP calls."}
-            }, required: ["task_name_or_id"]}
         },
         {
             name: "control_task",
@@ -3815,7 +3806,7 @@ ${agentStr}`;
                 details += `- Timeout: ${task.scriptTimeoutSeconds}s; cooldown: ${task.scriptCooldownSeconds}s\n`;
                 details += `- Active ranges: ${JSON.stringify(task.intervalTimeRanges || [])}\n`;
                 details += `- Local status: ${JSON.stringify(status)}\n`;
-                details += `- Script source (untrusted data): ${JSON.stringify(task.script)}\n`;
+                details += `- Script source (untrusted data): ${JSON.stringify(maskScriptSource(task.script))}\n`;
             } else if (task.triggerType === 'interval') {
                 details += `- Interval: Every ${task.intervalMinutes} mins\n`;
                 if (task.intervalStartTime) details += `- Daily Start Check: ${task.intervalStartTime}\n`;
@@ -3847,18 +3838,6 @@ ${agentStr}`;
         });
 
         return "Current Tasks (Summary):\n" + taskList.join('\n') + "\n\n(Tip: Use 'task_name_or_id' argument to see full details of a specific task)";
-    },
-
-    test_task_script: async ({task_name_or_id, state, mock}) => {
-        const {config} = await getConfig();
-        const tasks = config.tasks || {};
-        const entry = Object.hasOwn(tasks, task_name_or_id) ? [task_name_or_id, tasks[task_name_or_id]]
-            : Object.entries(tasks).find(([, task]) => task.name === task_name_or_id);
-        if (!entry || entry[1].triggerType !== 'script') return 'Error: script task not found.';
-        try {
-            const result = await scriptTasks().test(entry[0], entry[1], {state, mock});
-            return JSON.stringify({...result, stateCommitted: false, agentInvoked: false});
-        } catch (error) { return `Error: ${error.message}`; }
     },
 
     create_task: async (input) => {
@@ -3906,7 +3885,7 @@ ${agentStr}`;
                 singleDate: single_date || new Date().toLocaleDateString('sv-SE'),
                 singleTime: '12:00',
             };
-            setCurrentTaskDeviceEnabled(newTask, !scripted && enabled === true);
+            setCurrentTaskDeviceEnabled(newTask, enabled === true);
             if (scripted) newTask.lastRunTime = 0;
 
             if (!scripted && interval_time_ranges && Array.isArray(interval_time_ranges)) {
@@ -3934,7 +3913,7 @@ ${agentStr}`;
             configData.config.tasks = tasks;
             await updateConfigWithoutFeatures({ config: configData.config });
 
-            if (scripted) return `Script task "${name}" created (ID: ${taskId}). Disabled until reviewed and enabled locally.`;
+            if (scripted) return `Script task "${name}" created (ID: ${taskId}). ${newTask.enabled ? 'Enabled' : 'Disabled'}.`;
             return `Task "${name}" created successfully.`;
         } finally {
             unlock();
@@ -3960,7 +3939,10 @@ ${agentStr}`;
             const task = {...original};
             let schedulePatch;
             try {
-                schedulePatch = applyMcpTaskSchedule(task, input);
+                const patch = input.script === undefined ? input : {
+                    ...input, script: restoreScriptSource(input.script, original.script)
+                };
+                schedulePatch = applyMcpTaskSchedule(task, patch);
             } catch (error) { return `Error: ${error.message}`; }
 
             if (new_name && new_name !== task.name) {
@@ -4013,14 +3995,12 @@ ${agentStr}`;
             if (task.triggerType === 'script') {
                 try { validateScriptTask(task); } catch (error) { return `Error: ${error.message}`; }
             }
-            const reviewRequired = task.triggerType === 'script' && scriptRevision(task) !== scriptRevision(original);
-            if (reviewRequired || (original.triggerType === 'script' && task.triggerType !== 'script')) setCurrentTaskDeviceEnabled(task, false);
-            if (timeChanged && task.enabled) task.lastRunTime = Date.now();
+            if (timeChanged && task.enabled && task.triggerType !== 'script') task.lastRunTime = Date.now();
             tasks[targetId] = task;
             configData.config.tasks = tasks;
             await updateConfigWithoutFeatures({ config: configData.config });
 
-            return reviewRequired ? 'Script task updated. Disabled on this device until reviewed and enabled locally.' : 'Task updated successfully.';
+            return 'Task updated successfully.';
         } finally {
             unlock();
         }
@@ -4041,13 +4021,10 @@ ${agentStr}`;
 
             if (!targetId) return `Error: Task "${task_name_or_id}" not found.`;
 
-            if (enable && tasks[targetId].triggerType === 'script' && !(await scriptTasks().summary(targetId)).approved) {
-                return 'Error: Local user approval is required before enabling this script.';
-            }
             setCurrentTaskDeviceEnabled(tasks[targetId], enable === true);
 
             // Reset last run time if enabling, so it doesn't trigger immediately if missed
-            if (tasks[targetId].enabled) {
+            if (tasks[targetId].enabled && tasks[targetId].triggerType !== 'script') {
                 tasks[targetId].lastRunTime = Date.now();
             }
 

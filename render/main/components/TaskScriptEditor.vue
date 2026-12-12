@@ -1,12 +1,17 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { useI18n } from 'vue-i18n'
+import { computed, onBeforeUnmount, onActivated, onDeactivated, onMounted, ref, watch } from 'vue'
 import {
-  scriptDefaults,
-  scriptReviewContents,
-  scriptSettings
-} from '../../../shared/scriptTrigger.js'
+  ArrowDown,
+  ArrowRight,
+  QuestionFilled,
+  Tickets,
+  WarningFilled,
+  Check
+} from '@element-plus/icons-vue'
+import { marked } from 'marked'
+import DOMPurify from 'dompurify'
+import { useI18n } from 'vue-i18n'
+import { scriptDefaults } from '../../../shared/scriptTrigger.js'
 import guide from '../../../docs/script-trigger.md?raw'
 
 const props = defineProps({
@@ -17,18 +22,20 @@ const props = defineProps({
 const { t } = useI18n()
 const draft = ref({})
 const status = ref(null)
-const fixture = ref('')
-const mockState = ref('')
-const preview = ref(null)
 const error = ref('')
 const busy = ref(false)
+const saving = ref(false)
 const guideVisible = ref(false)
-const reviewVisible = ref(false)
-const options = ref({})
-const originLines = ref('')
+const guideHtml = computed(() => DOMPurify.sanitize(marked.parse(guide)))
+const saved = ref(false)
+const expanded = ref(false)
 const cron = ref(false)
-const persisted = computed(() => scriptReviewContents(props.task))
-const isCurrent = computed(() => status.value?.review === persisted.value)
+const lastCron = ref('*/5 * * * *')
+const cronOptions = [
+  { value: '*/5 * * * *', label: 'scriptEveryFive' },
+  { value: '0 9 * * 1-5', label: 'scriptWeekdays' },
+  { value: '0 9,18 * * *', label: 'scriptTwice' }
+]
 const savedFields = computed(() => ({
   ...Object.fromEntries(
     Object.keys(scriptDefaults).map((key) => [key, props.task[key] ?? scriptDefaults[key]])
@@ -40,18 +47,37 @@ const draftBase = ref('')
 const dirty = computed(() => JSON.stringify(draft.value) !== draftBase.value)
 const conflict = computed(() => storedDraft.value !== draftBase.value)
 const format = (value) => (value ? new Date(value).toLocaleString() : '—')
-const pretty = (value) => JSON.stringify(value, null, 2)
-const parse = (text) => (text.trim() ? JSON.parse(text) : undefined)
-const origins = computed(() =>
-  originLines.value
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-)
+const resultLabel = computed(() => {
+  const item = status.value
+  if (item?.pending) return t('tasks.scriptUnknown')
+  if (item?.failures) return t('tasks.scriptFailed')
+  if (!item?.lastCheckAt) return t('tasks.scriptNoRun')
+  return t(
+    item.lastCheckAt === item.lastTriggerAt ? 'tasks.scriptTriggered' : 'tasks.scriptNoTrigger'
+  )
+})
 let disposed = false
 let request = 0
+let saveFeedbackTimer
+let savingPromise
+let refreshTimer
+function startRefresh() {
+  if (refreshTimer) return
+  refreshTimer = setInterval(() => {
+    if (expanded.value && !document.hidden && props.task.enabled && !busy.value) void refresh()
+  }, 5000)
+  void refresh()
+}
+onMounted(startRefresh)
+onActivated(startRefresh)
+onDeactivated(() => {
+  clearInterval(refreshTimer)
+  refreshTimer = null
+})
 onBeforeUnmount(() => {
   disposed = true
+  clearInterval(refreshTimer)
+  clearTimeout(saveFeedbackTimer)
 })
 
 async function refresh() {
@@ -60,7 +86,7 @@ async function refresh() {
     const result = await window.api.scriptTask('status', props.taskId)
     if (!disposed && token === request) status.value = result
   } catch (e) {
-    if (token === request) error.value = e.message
+    if (!disposed && token === request) showFailure(e)
   }
 }
 
@@ -68,6 +94,8 @@ function reloadDraft() {
   draftBase.value = storedDraft.value
   draft.value = JSON.parse(draftBase.value)
   cron.value = !!draft.value.scriptCron
+  if (cron.value) lastCron.value = draft.value.scriptCron
+  error.value = ''
 }
 watch(
   storedDraft,
@@ -76,464 +104,347 @@ watch(
   },
   { immediate: true }
 )
-watch(
-  persisted,
-  () => {
-    reviewVisible.value = false
-    preview.value = null
-    error.value = ''
-    void refresh()
-  },
-  { immediate: true }
-)
-watch(
-  [draft, fixture, mockState],
-  () => {
-    preview.value = null
-  },
-  { deep: true }
-)
-
-function settings() {
-  if (cron.value && !draft.value.scriptCron.trim()) throw new Error(t('tasks.scriptCronRequired'))
-  return scriptSettings(draft.value)
+watch(() => props.task.enabled, refresh)
+function changePeriod(useCron) {
+  if (!useCron && draft.value.scriptCron.trim()) lastCron.value = draft.value.scriptCron
+  draft.value.scriptCron = useCron ? lastCron.value : ''
+}
+function showFailure(reason) {
+  error.value = reason?.message || String(reason)
+  expanded.value = true
 }
 
-async function action(fn) {
-  if (busy.value) return
-  error.value = ''
+// Save and Run Now share one ordered write. The editable buffer remains independent of task updates.
+async function flush() {
+  while (savingPromise) await savingPromise
+  if (!dirty.value) return
+  if (conflict.value || disposed) throw new Error(t('tasks.scriptReload'))
+  const base = draftBase.value
+  const before = JSON.stringify(draft.value)
+  const patch = JSON.parse(before)
+  saving.value = true
+  savingPromise = props.save(props.taskId, patch, base)
+  try {
+    await savingPromise
+    if (disposed) return
+    draftBase.value = storedDraft.value
+    if (JSON.stringify(draft.value) === before) reloadDraft()
+    error.value = ''
+  } finally {
+    savingPromise = null
+    saving.value = false
+  }
+}
+async function saveScript() {
+  try {
+    await flush()
+    if (disposed) return
+    saved.value = true
+    clearTimeout(saveFeedbackTimer)
+    saveFeedbackTimer = setTimeout(() => {
+      saved.value = false
+    }, 1300)
+  } catch (e) {
+    showFailure(e)
+  }
+}
+async function settleDelivery(actionName) {
+  const { revision, pending } = status.value
   busy.value = true
   try {
-    await fn()
+    await window.api.scriptTask(actionName, props.taskId, { revision, eventId: pending })
+    await refresh()
   } catch (e) {
-    if (e !== 'cancel' && e !== 'close') error.value = e.message || String(e)
+    showFailure(e)
   } finally {
     busy.value = false
   }
 }
-
-function test() {
-  return action(async () => {
-    preview.value = null
-    const before = JSON.stringify([
-      draft.value,
-      props.task.description,
-      fixture.value,
-      mockState.value
-    ])
-    const result = await window.api.scriptTask('test', props.taskId, {
-      draft: { ...settings(), description: props.task.description },
-      mock: parse(fixture.value),
-      state: parse(mockState.value)
-    })
-    if (
-      !disposed &&
-      before ===
-        JSON.stringify([draft.value, props.task.description, fixture.value, mockState.value])
-    )
-      preview.value = result
-  })
+function toggleLog() {
+  expanded.value = !expanded.value
+  if (expanded.value) void refresh()
+}
+function beginCheck() {
+  error.value = ''
+  expanded.value = true
 }
 
-function saveDraft() {
-  return action(async () => {
-    const patch = settings()
-    await window.api.scriptTask('validate', props.taskId, { draft: patch })
-    if (disposed) return
-    if (conflict.value) throw new Error(t('tasks.scriptReload'))
-    await props.save(props.taskId, patch, draftBase.value)
-    if (!disposed) reloadDraft()
-    await refresh()
-    ElMessage.success(t('tasks.scriptSaved'))
-  })
-}
-
-function openReview() {
-  const permissions = status.value.permissions
-  originLines.value = permissions.origins.join('\n')
-  options.value = {
-    read: [...permissions.read],
-    write: [...permissions.write],
-    credentialOrigin: permissions.credentialOrigin,
-    token: ''
-  }
-  reviewVisible.value = true
-}
-
-async function addFolder(mode) {
-  const folder = await window.api.selectDirectory()
-  if (folder && !options.value[mode].includes(folder)) options.value[mode].push(folder)
-}
-
-function confirmReview() {
-  return action(async () => {
-    if (!isCurrent.value || dirty.value || !reviewVisible.value)
-      throw new Error(t('tasks.scriptReload'))
-    await window.api.scriptTask('approve', props.taskId, {
-      revision: status.value.revision,
-      options: { ...options.value, origins: origins.value }
-    })
-    reviewVisible.value = false
-    await refresh()
-    ElMessage.success(t('tasks.scriptGranted'))
-  })
-}
-
-function change(actionName) {
-  return action(async () => {
-    const { revision, pending } = status.value
-    await ElMessageBox.confirm(t(`tasks.scriptConfirm_${actionName}`), t('tasks.triggerScript'), {
-      type: 'warning'
-    })
-    if (disposed) return
-    await window.api.scriptTask(actionName, props.taskId, { revision, eventId: pending })
-    await refresh()
-  })
-}
-
-defineExpose({ refresh, dirty })
+defineExpose({ refresh, flush, beginCheck, showFailure })
 </script>
 
 <template>
   <section class="script-editor">
-    <div class="toolbar">
+    <div class="row period">
       <strong>{{ t('tasks.scriptPeriod') }}</strong>
-      <el-radio-group
-        v-model="cron"
-        size="small"
-        @change="(useCron) => (draft.scriptCron = useCron ? '*/5 * * * *' : '')"
-      >
+      <el-radio-group v-model="cron" size="small" @change="changePeriod">
         <el-radio-button :value="false">{{ t('tasks.scriptSeconds') }}</el-radio-button>
         <el-radio-button :value="true">Cron</el-radio-button>
       </el-radio-group>
-      <el-button link type="primary" @click="guideVisible = true">{{
-        t('tasks.scriptGuide')
-      }}</el-button>
-    </div>
-    <div class="timing">
-      <label v-if="cron"
-        >Cron · {{ t('tasks.scriptLocal') }}
-        <el-input v-model="draft.scriptCron" aria-label="Cron" placeholder="*/5 * * * *" />
-      </label>
-      <label v-else
-        >{{ t('tasks.scriptPeriodSeconds') }}
+      <el-input
+        v-if="cron"
+        v-model="draft.scriptCron"
+        aria-label="Cron"
+        class="cron"
+        placeholder="*/5 * * * *"
+      >
+        <template #suffix>
+          <el-dropdown trigger="click" @command="(value) => (draft.scriptCron = value)">
+            <el-button text size="small" :aria-label="t('tasks.scriptCronExamples')"
+              ><el-icon><ArrowDown /></el-icon
+            ></el-button>
+            <template #dropdown
+              ><el-dropdown-menu>
+                <el-dropdown-item
+                  v-for="item in cronOptions"
+                  :key="item.value"
+                  :command="item.value"
+                  ><code>{{ item.value }}</code
+                  >&nbsp; {{ t('tasks.' + item.label) }}</el-dropdown-item
+                >
+              </el-dropdown-menu></template
+            >
+          </el-dropdown>
+        </template>
+      </el-input>
+      <template v-else>
         <el-input-number
           v-model="draft.scriptIntervalSeconds"
           controls-position="right"
+          :aria-label="t('tasks.scriptPeriodSeconds')"
           :min="5"
           :max="86400"
           :precision="0"
         />
-      </label>
-      <label
-        >{{ t('tasks.scriptTimeout') }}
-        <el-input-number
-          v-model="draft.scriptTimeoutSeconds"
-          controls-position="right"
-          :min="1"
-          :max="60"
-          :precision="0"
-        />
-      </label>
-      <label
-        >{{ t('tasks.scriptCooldown') }}
-        <el-input-number
-          v-model="draft.scriptCooldownSeconds"
-          controls-position="right"
-          :min="0"
-          :max="86400"
-          :precision="0"
-        />
-      </label>
+        <span>{{ t('tasks.scriptUnit') }}</span>
+      </template>
     </div>
-    <p class="hint">{{ cron ? t('tasks.scriptCronHelp') : t('tasks.scriptPeriodHelp') }}</p>
-    <details>
-      <summary>
-        {{ t('tasks.intervalTimeRangesLabel') }} ·
-        {{ draft.intervalTimeRanges.length || t('tasks.scriptAllDay') }}
-      </summary>
-      <div v-for="(range, index) in draft.intervalTimeRanges" :key="index" class="toolbar">
-        <el-time-picker
-          v-model="draft.intervalTimeRanges[index]"
-          is-range
-          format="HH:mm"
-          value-format="HH:mm"
-          :clearable="false"
+    <div class="code-box">
+      <div class="row code-header">
+        <strong>JavaScript</strong>
+        <el-button
+          link
+          :icon="QuestionFilled"
+          :aria-label="t('tasks.scriptGuide')"
+          :aria-expanded="guideVisible"
+          @click="guideVisible = !guideVisible"
         />
-        <el-button link type="danger" @click="draft.intervalTimeRanges.splice(index, 1)">{{
-          t('tasks.scriptRemove')
-        }}</el-button>
       </div>
-      <el-button size="small" @click="draft.intervalTimeRanges.push(['09:00', '18:00'])"
-        >+ {{ t('tasks.addTimeRange') }}</el-button
-      >
-    </details>
-    <div class="toolbar"><strong>JavaScript</strong><small>async function main(ctx)</small></div>
-    <el-input
-      v-model="draft.script"
-      class="source"
-      type="textarea"
-      :rows="9"
-      :maxlength="32768"
-      spellcheck="false"
-      aria-label="JavaScript"
-    />
-    <p class="hint">
-      {{ t('tasks.scriptOutputHelp') }} <code v-pre>{{ script.text }}</code>
-    </p>
-    <details>
-      <summary>{{ t('tasks.scriptMock') }}</summary>
-      <label
-        >HTTP · response.data
-        <el-input v-model="fixture" type="textarea" :rows="2" placeholder='{"value":42}'
-      /></label>
-      <label
-        >ctx.state
-        <el-input v-model="mockState" type="textarea" :rows="2" placeholder='{"count":1}'
-      /></label>
-    </details>
-    <div class="toolbar">
-      <el-button :loading="busy" @click="test">{{ t('tasks.scriptTest') }}</el-button>
-      <el-button type="primary" :disabled="busy || !dirty || conflict" @click="saveDraft">{{
-        t('tasks.scriptSave')
-      }}</el-button>
-      <el-button
-        :disabled="busy || dirty || conflict || !isCurrent || !!status?.pending"
-        @click="openReview"
-        >{{ t('tasks.scriptReview') }}</el-button
-      >
+      <el-input
+        v-model="draft.script"
+        class="source"
+        type="textarea"
+        :rows="8"
+        :maxlength="32768"
+        spellcheck="false"
+        aria-label="JavaScript"
+        @keydown.ctrl.s.prevent="saveScript"
+        @keydown.meta.s.prevent="saveScript"
+      />
     </div>
-    <p v-if="dirty" class="hint">{{ t('tasks.scriptDraft') }}</p>
-    <div v-if="conflict" class="error">
+    <div v-if="conflict" class="row error">
       {{ t('tasks.scriptReload') }}
       <el-button link @click="reloadDraft">{{ t('tasks.scriptLoadSaved') }}</el-button>
     </div>
-    <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <div v-if="preview" class="preview">
-      <strong>{{ t('tasks.scriptPreview') }}</strong>
-      <pre>{{ preview.trigger ? preview.prompt : t('tasks.scriptNoTrigger') }}</pre>
-      <details>
-        <summary>{{ t('tasks.scriptResult') }} · {{ preview.durationMs }} ms</summary>
-        <pre>{{ pretty(preview) }}</pre>
-      </details>
+    <!-- Bundled reference only, parsed and sanitized by guideHtml. -->
+    <!-- eslint-disable-next-line vue/no-v-html -->
+    <article v-if="guideVisible" class="guide" v-html="guideHtml" />
+    <div class="row actions">
+      <button
+        type="button"
+        class="row result-toggle"
+        :class="{ error: error || status?.failures || status?.pending }"
+        :aria-expanded="expanded"
+        @click="toggleLog"
+      >
+        <el-icon
+          ><WarningFilled v-if="error || status?.failures || status?.pending" /><Tickets v-else
+        /></el-icon>
+        {{ t('tasks.scriptStatus') }}
+        <el-icon><ArrowDown v-if="expanded" /><ArrowRight v-else /></el-icon>
+      </button>
+      <el-button
+        type="primary"
+        size="small"
+        :loading="saving"
+        :icon="saved && !dirty ? Check : undefined"
+        @click="saveScript"
+        >{{ t(saved && !dirty ? 'tasks.scriptSaved' : 'tasks.scriptSave') }}</el-button
+      >
     </div>
-    <div v-if="status" class="status">
-      <div class="toolbar">
-        <el-tag :type="isCurrent && status.approved ? 'success' : 'warning'">{{
-          t(isCurrent && status.approved ? 'tasks.scriptApproved' : 'tasks.scriptPending')
-        }}</el-tag>
-        <span>{{ t('tasks.scriptLastCheck') }} {{ format(status.lastCheckAt) }}</span>
-        <el-button link type="primary" @click="refresh">{{ t('tasks.scriptRefresh') }}</el-button>
-      </div>
-      <p v-if="status.message">{{ status.message }}</p>
-      <div v-if="status.pending" class="error">
-        {{ t('tasks.scriptUnknown') }} <code>{{ status.pending }}</code>
-        <div class="toolbar">
-          <el-button :disabled="busy" @click="change('ack')">{{ t('tasks.scriptAck') }}</el-button>
-          <el-button :disabled="busy" @click="change('discard')">{{
+    <div v-if="expanded" class="run-log" aria-live="polite">
+      <p v-if="error && error !== status?.message && error !== status?.lastError" class="error">
+        {{ error }}
+      </p>
+      <template v-if="status">
+        <div class="row" :class="{ error: status.failures }">
+          <strong>{{ resultLabel }}</strong>
+          <time v-if="status.lastCheckAt">{{ format(status.lastCheckAt) }}</time>
+        </div>
+        <p v-if="status.message && status.message !== status.lastError">{{ status.message }}</p>
+        <div v-if="status.lastError" class="last-error">
+          <div class="row">
+            <strong>{{ t('tasks.scriptLastError') }}</strong
+            ><time>{{ format(status.lastErrorAt) }}</time>
+          </div>
+          <pre>{{ status.lastError }}</pre>
+        </div>
+        <pre v-if="status.logs?.length">{{ status.logs.join('\n') }}</pre>
+        <div v-if="status.pending && !status.running" class="row">
+          <el-button size="small" :disabled="busy" @click="settleDelivery('ack')">{{
+            t('tasks.scriptAck')
+          }}</el-button>
+          <el-button size="small" :disabled="busy" @click="settleDelivery('discard')">{{
             t('tasks.scriptDiscard')
           }}</el-button>
         </div>
-      </div>
-      <details>
-        <summary>{{ t('tasks.scriptStatus') }}</summary>
-        <p>
-          {{ t('tasks.scriptLastTrigger') }} {{ format(status.lastTriggerAt) }} ·
-          {{ t('tasks.scriptNext') }} {{ format(status.nextCheckAt) }}
-        </p>
-        <pre>{{
-          pretty({ state: status.state, logs: status.logs, failures: status.failures })
-        }}</pre>
-        <div class="toolbar">
-          <el-button
-            :disabled="
-              busy || dirty || !isCurrent || !status.approved || !!status.pending || task.enabled
-            "
-            @click="change('initialize')"
-            >{{ t('tasks.scriptInitialize') }}</el-button
-          >
-          <el-button
-            :disabled="busy || !!status.pending || task.enabled"
-            @click="change('reset')"
-            >{{ t('tasks.scriptReset') }}</el-button
-          >
-          <el-button
-            type="danger"
-            plain
-            :disabled="busy || !status.approved"
-            @click="change('revoke')"
-            >{{ t('tasks.scriptRevoke') }}</el-button
-          >
-        </div>
-      </details>
-    </div>
-    <el-dialog
-      v-model="guideVisible"
-      :title="t('tasks.scriptGuide')"
-      width="min(780px, 92vw)"
-      append-to-body
-    >
-      <pre class="guide">{{ guide }}</pre>
-    </el-dialog>
-    <el-dialog
-      v-model="reviewVisible"
-      :title="t('tasks.scriptReview')"
-      append-to-body
-      width="min(720px, 94vw)"
-      @closed="options.token = ''"
-    >
-      <div class="script-editor review">
-        <p>{{ t('tasks.scriptReviewHelp') }}</p>
-        <strong>{{ task.name }} · {{ task.conversationId || task.promptKey }}</strong>
-        <details v-if="status?.reviewedSource && status.reviewedSource !== task.script" open>
-          <summary>{{ t('tasks.scriptPrevious') }}</summary>
-          <pre>{{ status.reviewedSource }}</pre>
-        </details>
-        <strong>{{ t('tasks.scriptCurrent') }}</strong>
-        <pre>{{ task.script }}</pre>
-        <strong>Prompt</strong>
-        <pre>{{ task.description }}</pre>
-        <label
-          >{{ t('tasks.scriptOrigins')
-          }}<el-input
-            v-model="originLines"
-            type="textarea"
-            :rows="2"
-            placeholder="https://example.org"
-        /></label>
-        <div v-for="mode in ['read', 'write']" :key="mode" class="toolbar">
-          <el-button plain @click="addFolder(mode)">{{
-            t(mode === 'read' ? 'tasks.scriptRead' : 'tasks.scriptWrite')
-          }}</el-button>
-          <el-tag
-            v-for="(dir, i) in options[mode]"
-            :key="dir"
-            closable
-            @close="options[mode].splice(i, 1)"
-            >{{ dir }}</el-tag
-          >
-        </div>
-        <label
-          >{{ t('tasks.scriptCredential') }}
-          <el-select
-            v-model="options.credentialOrigin"
-            clearable
-            :placeholder="t('tasks.scriptCredentialOrigin')"
-          >
-            <el-option v-for="origin in origins" :key="origin" :value="origin" :label="origin" />
-          </el-select>
-          <el-input
-            v-model="options.token"
-            type="password"
-            autocomplete="new-password"
-            :placeholder="t('tasks.scriptTokenHint')"
-          />
-        </label>
-        <p v-if="error" class="error">{{ error }}</p>
-      </div>
-      <template #footer>
-        <el-button @click="reviewVisible = false">{{ t('common.cancel') }}</el-button>
-        <el-button
-          type="primary"
-          :loading="busy"
-          :disabled="dirty || !isCurrent"
-          @click="confirmReview"
-          >{{ t('tasks.scriptApprove') }}</el-button
-        >
       </template>
-    </el-dialog>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.script-editor {
+.script-editor,
+.run-log {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   width: 100%;
   font-size: 13px;
-  color: var(--text-primary);
+  color: var(--text-secondary);
 }
-.toolbar {
+.row {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px 12px;
 }
-.toolbar .el-button {
+.row .el-button {
   margin: 0;
 }
-.timing {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
-  gap: 12px;
+.period .el-input-number {
+  width: 110px;
 }
-label {
-  display: grid;
-  gap: 6px;
-  color: var(--text-secondary);
+.cron {
+  max-width: 240px;
+  min-width: 150px;
+  flex: 1;
 }
-.timing .el-input-number {
-  width: 100%;
-}
-.source :deep(textarea),
+.cron :deep(input),
 code,
-pre {
+pre,
+.source :deep(textarea) {
   font:
-    13px/1.6 Consolas,
+    13px/1.65 Consolas,
     monospace;
 }
-.source :deep(textarea) {
+.actions {
+  justify-content: space-between;
+}
+.run-log {
+  padding: 12px;
+  box-sizing: border-box;
+  border-radius: var(--radius-md, 8px);
+  background: var(--el-fill-color-light);
+  overflow-wrap: anywhere;
+}
+.run-log time {
+  font-size: 12px;
+  margin-left: auto;
+  color: var(--text-secondary);
+}
+.run-log p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.run-log pre {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+.last-error {
+  display: grid;
+  gap: 6px;
+  color: var(--el-color-danger);
+}
+.code-box {
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-md, 8px);
+  overflow: hidden;
+  background: var(--bg-primary);
+}
+.code-box:focus-within {
+  border-color: var(--text-accent);
+}
+.code-header {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-primary);
+  background: var(--el-fill-color-lighter);
+}
+.code-header strong {
+  margin-right: auto;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.source :deep(textarea),
+.source :deep(textarea:focus) {
   padding: 12px;
   tab-size: 2;
-}
-.hint,
-small,
-.status {
-  color: var(--text-secondary);
-  line-height: 1.6;
+  box-shadow: none;
+  color: var(--text-primary);
+  background: transparent;
+  border: 0;
 }
 .error {
   color: var(--el-color-danger);
   overflow-wrap: anywhere;
+  margin: 0;
 }
-summary {
+.result-toggle {
   cursor: pointer;
+  border: 0;
+  padding: 4px 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  gap: 6px;
+}
+.result-toggle.error {
+  color: var(--el-color-danger);
+}
+.result-toggle:hover {
   color: var(--el-color-primary);
 }
-details[open] > summary {
-  margin-bottom: 10px;
-}
-details > label + label {
-  margin-top: 8px;
-}
-p {
-  margin: 0;
-}
-pre {
+pre,
+.guide :deep(pre) {
   padding: 12px;
-  margin: 0;
-  max-height: 220px;
+  max-height: 260px;
   overflow: auto;
+  margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: var(--bg-primary);
-  border-radius: var(--radius-md);
-}
-.guide,
-.review {
-  max-height: 62vh;
-  overflow: auto;
+  background: var(--el-fill-color-light);
+  border-radius: 8px;
 }
 .guide {
+  max-height: 65vh;
+  overflow: auto;
+  padding: 0 14px;
   line-height: 1.8;
-}
-.status {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-  border-top: 1px solid var(--border-primary);
-  padding-top: 12px;
   overflow-wrap: anywhere;
+}
+.guide :deep(h1) {
+  display: none;
+}
+.guide :deep(h2) {
+  font-size: 16px;
+  margin: 20px 0 8px;
+}
+.guide :deep(code) {
+  font:
+    13px/1.65 Consolas,
+    monospace;
+  background: var(--el-fill-color-light);
+  border-radius: 4px;
+  padding: 2px 4px;
 }
 </style>

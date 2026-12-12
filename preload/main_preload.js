@@ -147,7 +147,7 @@ getDroppedFilePath: (file) => {
     electronAPI.ipcRenderer.invoke('data:restoreImportedConfig', importedConfig),
   getTaskDeviceIdentity: () => electronAPI.ipcRenderer.invoke('data:getTaskDeviceIdentity'),
   setTaskDeviceEnabled: (taskId = '', enabled = false) =>
-    electronAPI.ipcRenderer.invoke('data:setTaskDeviceEnabled', taskId, enabled),
+    invokeOrThrow('data:setTaskDeviceEnabled', taskId, enabled),
   removeTaskAppliedDevice: (taskId = '', device = {}) =>
     electronAPI.ipcRenderer.invoke('data:removeTaskAppliedDevice', taskId, toPlainPayload(device) || {}),
 

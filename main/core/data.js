@@ -1657,7 +1657,7 @@ export async function setTaskDeviceEnabled(taskId = '', enabled = false) {
   if (!task || typeof task !== 'object') throw new Error('task_not_found')
 
   setCurrentTaskDeviceEnabled(task, enabled === true)
-  if (task.enabled) task.lastRunTime = Date.now()
+  if (task.enabled && task.triggerType !== 'script') task.lastRunTime = Date.now()
   return updateConfigWithoutFeatures({ config })
 }
 

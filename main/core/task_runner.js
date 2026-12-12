@@ -42,7 +42,8 @@ export async function runTaskById({ taskId = '', dataApi, openWindow, scriptEven
 
 
   const deviceState = reconcileTaskDeviceState(task)
-  if (!deviceState.enabled) {
+  const manualScript = task.triggerType === 'script' && scriptEvent?.manual === true
+  if (!deviceState.enabled && !manualScript) {
     return {
       success: false,
       reason: 'task_not_enabled_on_current_device',
@@ -53,7 +54,7 @@ export async function runTaskById({ taskId = '', dataApi, openWindow, scriptEven
   // No raw template or script code may be dispatched by a manual/ordinary run.
   if (task.triggerType === 'script' || scriptEvent) {
     if (!scriptEvent || task.triggerType !== 'script' || scriptRevision(task) !== scriptEvent.revision) {
-      return { success: false, reason: 'script_check_or_review_required' }
+      return { success: false, reason: 'script_check_required' }
     }
     task = { ...task, description: scriptEvent.prompt, scriptEventId: scriptEvent.eventId }
     delete task.script

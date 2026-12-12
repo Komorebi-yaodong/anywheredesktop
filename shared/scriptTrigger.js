@@ -13,8 +13,8 @@ export const scriptDefaults = {
   scriptCooldownSeconds: 0
 }
 
-// The settings view must be reviewing the same task that the host is authorizing.
-export function scriptReviewContents(task) {
+// Bind in-flight checks to a stable configuration, excluding mutable run receipts.
+export function scriptConfigSnapshot(task) {
   return JSON.stringify([
     task.triggerType,
     task.name,
@@ -41,7 +41,7 @@ export const scriptFields = {
   script: {
     type: 'string',
     description:
-      'Full JavaScript source: async function main(ctx) { return {trigger:true, data:{text:"Hello"}} }. Only trigger:true wakes AI. Use {{script.text}} in instruction. Optional nextState object becomes ctx.state; message is a local status. ctx.http.get(url), ctx.fs.readText(path) require local user grants. Never embed credentials. New/changed scripts require local review.'
+      'Full JavaScript source: async function main(ctx) { return {trigger:true, data:{text:"Hello"}} }. Only trigger:true wakes AI. Use {{script.text}} in instruction. Optional nextState object becomes ctx.state; message is a local status. Use await ctx.http.get(url), ctx.http.post(url, body, {headers}) or ctx.http.request({url, method, headers, body}) for HTTP(S) or ctx.fs.readText(relativePath) in the task folder. Throw on failure. Never embed credentials.'
   },
   script_interval_seconds: {
     type: 'integer',

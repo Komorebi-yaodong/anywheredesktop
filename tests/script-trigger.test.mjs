@@ -8,7 +8,9 @@ import { runTaskById } from '../main/core/task_runner.js'
 import { getCurrentTaskDevice } from '../main/core/task_devices.js'
 import { createScriptTasks } from '../main/core/scriptTasks.js'
 import {
-  buildGrant,
+  maskScriptSource,
+  restoreScriptSource,
+  scriptResources,
   executeScript,
   nextScriptCheck,
   scriptRevision,
@@ -41,7 +43,7 @@ let outcome = { success: true }
 let requests = 0
 const api = {
   fetch: async (_url, options) => {
-    assert.equal(options.redirect, 'error')
+    assert.equal(options.redirect, 'follow')
     assert.equal(options.credentials, 'omit')
     requests++
     return new Response(JSON.stringify({ number: 5 }))
@@ -59,7 +61,15 @@ const options = {
   }
 }
 const service = createScriptTasks(options)
-const run = (script) => service.test('example', { ...task, script })
+const run = (script, timeout = 10) =>
+  executeScript({
+    createWorker,
+    settings: { ...task, script, scriptTimeoutSeconds: timeout },
+    input: { firstRun: true, state: {} },
+    api,
+    grant: scriptResources(directory, 'example', script, {}),
+    signal: new AbortController().signal
+  })
 try {
   const cron = validateScriptTask({ ...task, scriptCron: '*/5 * * * *' })
   assert.equal(nextScriptCheck(cron, time), +new Date(2026, 0, 12, 9, 0))
@@ -80,25 +90,12 @@ try {
     ),
     '{{script.flag}} 0 false'
   )
-  const preview = await run(exampleScript)
-  assert.equal(preview.prompt, '请用一句话回应：Hello, Anywhere!')
+  const example = await run(exampleScript)
+  const rendered = renderScriptPrompt(exampleInstruction, example.data, task, time)
+  assert.equal(rendered, '请用一句话回应：Hello, Anywhere!')
   assert.equal(deliveries.length, 0)
-  await assert.rejects(service.run('example', scriptRevision(task)), /review_required/)
   await assert.rejects(run('async function main(){return {trigger:1}}'), /trigger_boolean/)
-  await assert.rejects(
-    run(
-      'async function main(ctx){await ctx.fs.writeText("untouched", "data");return {trigger:false}}'
-    ),
-    /mock_only/
-  )
-  await assert.rejects(
-    service.test('example', {
-      ...task,
-      scriptTimeoutSeconds: 1,
-      script: 'async function main(){while(true){}}'
-    }),
-    /timeout|interrupt/
-  )
+  await assert.rejects(run('async function main(){while(true){}}', 1), /timeout|interrupt/)
   const isolated = await run(
     'async function main(){return {trigger:true,data:{text:[typeof process,typeof require,typeof fetch]}}}'
   )
@@ -109,10 +106,6 @@ try {
     return {trigger: !ctx.firstRun, data:{text: response.data.number}, nextState:{n}}
   }`
   const rev = scriptRevision(task)
-  const dry = await service.test('example', task, { state: { n: 2 }, mock: { number: 6 } })
-  assert.equal(dry.prompt, '请用一句话回应：6')
-  assert.equal(requests, 0)
-  await service.approve('example', rev, { origins: ['https://example.invalid'] })
   await service.run('example', rev)
   assert.deepEqual((await service.status('example')).state, { n: 1 })
   assert.equal(deliveries.length, 0)
@@ -139,8 +132,8 @@ try {
   await reopened.changeState('example', rev, 'ack', deliveries.at(-1).eventId)
   assert.deepEqual((await reopened.status('example')).state, { n: 3 })
   task.description = 'changed'
-  assert.equal((await reopened.summary('example')).approved, false)
-  await assert.rejects(reopened.run('example', scriptRevision(task)), /review_required/)
+  assert.deepEqual((await reopened.status('example')).state, { n: 3 })
+  await assert.rejects(reopened.run('example', rev), /changed_or_disabled/)
   reopened.stop()
   // Exercise the real scheduler tick and task runner with fake window and admission endpoints.
   const delivered = []
@@ -183,9 +176,8 @@ try {
     assert.equal((await scheduler.status('scheduled')).running, false)
   }
   assert.equal((await dispatch('scheduled')).success, false)
-  await scheduler.approve('scheduled', scriptRevision(scheduled), {})
   await tick()
-  assert.equal(delivered[0].payload, preview.prompt)
+  assert.equal(delivered[0].payload, rendered)
   assert.equal(delivered[0].taskConfig.script, undefined)
   time += 31000
   await tick()
@@ -194,24 +186,27 @@ try {
   scheduled.conversationId = 'fixture-chat'
   scheduled.script = exampleScript.replace('ctx.firstRun', 'true')
   await tick()
-  assert.equal(delivered.length, 1, 'unreviewed edits stay inert')
-  await scheduler.approve('scheduled', scriptRevision(scheduled), {})
-  await tick()
+  assert.equal(delivered.length, 2, 'editing an enabled task applies its next schedule')
   assert.equal(delivered[1].conversationId, 'fixture-chat')
-  assert.equal(delivered[1].payload, preview.prompt)
+  assert.equal(delivered[1].payload, rendered)
   assert.ok(delivered[1].taskConfig.scriptEventId)
   assert.equal(delivered[1].taskConfig.script, undefined)
   scheduled.enabled = false
-  await scheduler.initialize('scheduled', scriptRevision(scheduled))
-  assert.equal(delivered.length, 2)
+  await tick()
+  assert.equal(delivered.length, 2, 'disabled timer stays idle')
+  scheduled.appliedDevices = []
+  await scheduler.run('scheduled', scriptRevision(scheduled), true)
+  assert.equal(delivered.length, 3, 'manual runs also work with automatic checks off')
+  assert.equal(scheduled.enabled, false)
+  await assert.rejects(scheduler.run('scheduled', scriptRevision(scheduled)), /disabled/)
   scheduler.stop()
-  const root = await fs.mkdtemp(path.join(temp, 'authorized-'))
-  const grant = await buildGrant({ read: [root], write: [root] }, null, path.join(temp, 'private'))
+  const grant = scriptResources(directory, 'fs', exampleScript, {})
+  const root = grant.folder
   const real = (script) =>
     executeScript({
       createWorker,
       settings: { ...scriptDefaults, script },
-      input: { testMode: false },
+      input: { firstRun: true },
       grant,
       api,
       signal: new AbortController().signal
@@ -227,12 +222,85 @@ try {
     ),
     /not_authorized/
   )
-  await assert.rejects(
-    real(
-      'async function main(ctx){await ctx.http.get("https://not-authorized.invalid");return {trigger:false}}'
-    ),
-    /not_authorized/
+  const http = await real(
+    'async function main(ctx){const r=await ctx.http.get("http://example.invalid");return {trigger:false,data:r.data}}'
   )
+  assert.equal(http.data.number, 5)
+  const relative = await real(
+    `async function main(ctx){return {trigger:false,data:await ctx.fs.readJSON('generated.json')}}`
+  )
+  assert.equal(relative.data.a, 3)
+  // Exercise the complete HTTP bridge, not an injected script result. Never use an external endpoint.
+  const poll = {
+    ...task,
+    description: 'Updates: {{script.changed}}',
+    script: `async function main(ctx) {
+    let response
+    try {
+      response = await ctx.http.post('https://fixture.invalid/mcp', {jsonrpc:'2.0',method:'tools/call'}, {headers:{'content-type':'application/json', Authorization:'Bearer fixture-only','X-App-Version':'2.1','X-Client-Nonce':'fixture','X-Api-Key':'synthetic' }})
+    } catch (e) {return {trigger:false,message:'request failed: '+e.message}}
+    if (!response.ok || !response.data.result?.content) return {trigger:false,message:'no content'}
+    const items=JSON.parse(response.data.result.content[0].text).items
+    const seq={...ctx.state.seq}
+    const changed=items.filter(item=>seq[item.id]===undefined || item.last_seq > seq[item.id])
+    for (const item of changed) seq[item.id]=item.last_seq
+    return {trigger:changed.length>0,data:{changed},nextState:{seq},message:changed.length?'updated':'unchanged'}
+  }`
+  }
+  let seq = 1093,
+    errorCode = 0
+  const sent = []
+  const poller = createScriptTasks({
+    ...options,
+    getTask: async () => poll,
+    api: {
+      fetch: async (url, init) => {
+        assert.equal(url, 'https://fixture.invalid/mcp')
+        assert.equal(init.headers.get('authorization'), 'Bearer fixture-only')
+        assert.equal(init.method, 'POST')
+        assert.equal(JSON.parse(init.body).method, 'tools/call')
+        assert.equal(init.headers.get('x-client-nonce'), 'fixture')
+        assert.equal(init.headers.get('x-app-version'), '2.1')
+        assert.equal(init.headers.get('x-api-key'), 'synthetic')
+        assert.equal(init.redirect, 'follow')
+        assert.equal(init.credentials, 'omit')
+        if (errorCode === 1) throw new Error('network_offline')
+        if (errorCode === 401) return new Response('{}', { status: 401 })
+        const content = [
+          { type: 'text', text: JSON.stringify({ items: [{ id: 'a', last_seq: seq }] }) }
+        ]
+        return new Response(JSON.stringify({ jsonrpc: '2.0', result: { content, isError: false } }))
+      }
+    },
+    deliver: async (_id, event) => {
+      sent.push(event.prompt)
+      return { success: true }
+    }
+  })
+  const check = () => poller.run('poll', scriptRevision(poll), true)
+  await check()
+  assert.equal((await check()).message, 'unchanged')
+  seq++
+  errorCode = 1
+  await assert.rejects(check(), /request failed: network_offline/)
+  errorCode = 401
+  await assert.rejects(check(), /HTTP 401/)
+  assert.deepEqual((await poller.status('poll')).state, { seq: { a: 1093 } })
+  assert.equal((await poller.summary('poll')).failures, 2)
+  errorCode = 0
+  await check()
+  await check()
+  assert.equal(sent.length, 2)
+  assert.match(sent[1], /1094/)
+  assert.equal((await poller.summary('poll')).failures, 0)
+  const recovered = await poller.status('poll')
+  assert.equal(recovered.message, 'unchanged')
+  assert.equal(recovered.lastError, 'HTTP 401', 'a good poll must not erase the latest failure')
+  assert.equal(recovered.lastErrorAt, time)
+  const restarted = createScriptTasks({ ...options, getTask: async () => poll })
+  assert.equal((await restarted.status('poll')).lastError, 'HTTP 401')
+  restarted.stop()
+  poller.stop()
 
   // Real builtin schemas and handlers with in-memory data and no application or network session.
   const source = await fs.readFile(new URL('../main/core/mcp_builtin.js', import.meta.url), 'utf8')
@@ -257,8 +325,9 @@ try {
     getDailyTimes,
     getMonthlySchedules,
     validateScriptTask,
-    scriptRevision,
-    scriptTasks: () => ({ summary: async () => ({ approved: false }), test: service.test }),
+    maskScriptSource,
+    restoreScriptSource,
+    scriptTasks: () => ({ summary: async () => ({ failures: 0 }) }),
     getConfig: async () => ({ config }),
     updateConfigWithoutFeatures: async () => {},
     acquireLock: async () => () => {},
@@ -274,29 +343,34 @@ try {
     script_interval_seconds: 20,
     enabled: true
   }
-  assert.match(await tools.create_task(params), /Disabled/)
+  assert.match(await tools.create_task(params), /Enabled/)
   const id = Object.keys(config.tasks)[0]
   const target = { task_name_or_id: id }
-  assert.equal(config.tasks[id].enabled, false)
-  assert.match(await tools.control_task({ ...target, enable: true }), /approval/)
+  assert.equal(config.tasks[id].enabled, true)
+  assert.match(await tools.control_task({ ...target, enable: false }), /DISABLED/)
+  assert.match(await tools.control_task({ ...target, enable: true }), /ENABLED/)
   assert.match(
     await tools.edit_task({
       ...target,
       script: exampleScript.replace('Anywhere', 'Edited'),
       script_cron: '0 9 * * 1-5'
     }),
-    /reviewed/
+    /updated/
   )
   assert.match(await tools.list_tasks(target), /Edited/)
   assert.equal(config.tasks[id].scriptCron, '0 9 * * 1-5')
+  assert.equal(config.tasks[id].enabled, true)
   assert.equal(
-    JSON.parse(await tools.test_task_script(target)).prompt,
-    '请用一句话回应：Hello, Edited!'
+    definitions.some((tool) => tool.name === 'test_task_script'),
+    false
   )
+  assert.match(await tools.edit_task({ ...target, script: poll.script }), /updated/)
+  assert.doesNotMatch(await tools.list_tasks(target), /fixture-only/)
+  assert.equal(restoreScriptSource(maskScriptSource(poll.script), poll.script), poll.script)
   assert.match(await tools.edit_task({ ...target, script_interval_seconds: 5 }), /updated/)
   assert.equal(config.tasks[id].scriptCron, '')
   console.log(
-    'PASS script checks: QuickJS, offline test, file scopes, cron, no replay, state, MCP create/edit/list/test and review'
+    'PASS script triggers: HTTPS POST, bearer, JSON-RPC, failure recovery, manual and scheduled delivery, state, file scopes, cron, MCP CRUD'
   )
 } finally {
   service.stop()

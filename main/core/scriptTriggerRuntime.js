@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { CronExpressionParser } from 'cron-parser'
-import { scriptReviewContents, scriptSettings } from '../../shared/scriptTrigger.js'
+import { scriptConfigSnapshot, scriptSettings } from '../../shared/scriptTrigger.js'
 import { writeDurableFile } from './durableFiles.js'
 
 const maxBytes = 512 * 1024
@@ -10,7 +10,7 @@ const isObject = (value) => value !== null && typeof value === 'object' && !Arra
 export const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 
 export function scriptRevision(task) {
-  return hash(scriptReviewContents(task))
+  return hash(scriptConfigSnapshot(task))
 }
 
 export function nextScriptCheck(task, now) {
@@ -22,8 +22,6 @@ export function nextScriptCheck(task, now) {
 
 export function validateScriptTask(task) {
   const settings = scriptSettings(task)
-  if (!task.description?.trim() || task.description.length > 65536)
-    throw new Error('script_prompt_required_or_too_long')
   nextScriptCheck(settings, Date.now())
   return settings
 }
@@ -44,8 +42,6 @@ function checkedObject(value, key, limit) {
 export function validateScriptOutput({ output, logs }) {
   if (!isObject(output) || typeof output.trigger !== 'boolean')
     throw new Error('script_return_trigger_boolean_required')
-  if (Object.keys(output).some((key) => !['trigger', 'data', 'nextState', 'message'].includes(key)))
-    throw new Error('unknown_script_output_field')
   if (output.message !== undefined && typeof output.message !== 'string')
     throw new Error('invalid_script_message')
   const data = checkedObject(output.data === undefined ? {} : output.data, 'data', 65536)
@@ -59,53 +55,21 @@ export function validateScriptOutput({ output, logs }) {
   }
 }
 
-function httpsOrigin(value) {
-  const parsed = new URL(value)
-  if (
-    parsed.protocol !== 'https:' ||
-    parsed.username ||
-    parsed.password ||
-    parsed.href !== parsed.origin + '/'
-  )
-    throw new Error('https_origin_required')
-  return parsed.origin
-}
-
-export async function buildGrant(options, safeStorage, privateRoot) {
-  const origins = [...new Set((options.origins || []).map(httpsOrigin))]
-  const grant = { origins, read: [], write: [] }
-  for (const mode of ['read', 'write']) {
-    for (const entry of options[mode] || []) {
-      if (!path.isAbsolute(entry) || !entry.trim()) throw new Error('absolute_directory_required')
-      const root = await fs.realpath(entry)
-      if (
-        root === path.parse(root).root ||
-        !(await fs.stat(root)).isDirectory() ||
-        inside(root, privateRoot) ||
-        inside(privateRoot, root)
-      )
-        throw new Error('choose_a_dedicated_directory')
-      grant[mode].push(root)
-    }
+// Keep v1 folder bindings and encrypted credentials scoped to their original source.
+// New scripts can use relative paths in their own data folder without setup.
+export function scriptResources(directory, id, source, record) {
+  const folder = path.join(directory, 'files', hash(id))
+  const sameSource = record.sourceHash
+    ? record.sourceHash === hash(source ?? '')
+    : record.reviewedSource === source
+  const legacy = sameSource ? record.grant : undefined
+  return {
+    folder,
+    read: legacy?.read || [],
+    write: legacy?.write || [],
+    credentialOrigin: legacy?.credentialOrigin,
+    ciphertext: legacy?.ciphertext
   }
-  if (options.token) {
-    const origin = httpsOrigin(options.credentialOrigin)
-    if (
-      !origins.includes(origin) ||
-      typeof options.token !== 'string' ||
-      options.token.length > 8192 ||
-      /[\r\n]/.test(options.token)
-    )
-      throw new Error('invalid_credential')
-    if (
-      !safeStorage.isEncryptionAvailable() ||
-      safeStorage.getSelectedStorageBackend?.() === 'basic_text'
-    )
-      throw new Error('secure_storage_unavailable')
-    grant.credentialOrigin = origin
-    grant.ciphertext = safeStorage.encryptString(options.token).toString('base64')
-  }
-  return grant
 }
 
 function inside(root, file) {
@@ -153,8 +117,14 @@ async function checkedPath(input, roots, allowMissing = false) {
   return { file, info: await fs.stat(file) }
 }
 
-async function fileOperation(op, args, grant, signal) {
-  const [input, value] = args
+async function fileOperation(op, args, resources, signal) {
+  const { folder } = resources
+  const [name, value] = args
+  if (typeof name !== 'string' || !name) throw new Error('script_path_required')
+  await fs.mkdir(folder, { recursive: true })
+  if ((await fs.realpath(folder)) !== folder) throw new Error('unsafe_file_target')
+  const grant = { read: [folder, ...resources.read], write: [folder, ...resources.write] }
+  const input = path.resolve(folder, name)
   const writing = ['writeText', 'writeJSON', 'appendText', 'mkdir'].includes(op)
   const { file, info } = await checkedPath(
     input,
@@ -186,7 +156,7 @@ async function fileOperation(op, args, grant, signal) {
     return op === 'readText' ? text : JSON.parse(text)
   }
   if (op === 'copy' || op === 'move') {
-    const target = await checkedPath(value, grant.write, true)
+    const target = await checkedPath(path.resolve(folder, value), grant.write, true)
     if (target.info) throw new Error('destination_exists')
     if (op === 'move') await checkedPath(file, grant.write)
     signal.throwIfAborted()
@@ -219,23 +189,17 @@ async function fileOperation(op, args, grant, signal) {
 
 async function httpRequest(options, grant, api, signal) {
   const url = new URL(options.url)
-  if (
-    url.protocol !== 'https:' ||
-    url.username ||
-    url.password ||
-    !grant.origins.includes(url.origin)
-  )
-    throw new Error('https_origin_not_authorized')
-  const method = options.method || 'GET'
-  if (!['GET', 'POST'].includes(method)) throw new Error('unsupported_http_method')
+  if (!['https:', 'http:'].includes(url.protocol)) throw new Error('invalid_http_url')
+  const method = String(options.method || 'GET').toUpperCase()
   for (const [key, value] of Object.entries(options.query || {}))
     url.searchParams.set(key, String(value))
   const headers = new Headers(options.headers || {})
-  for (const key of headers.keys()) {
-    if (!['accept', 'content-type', 'accept-language'].includes(key))
-      throw new Error('unsupported_http_header')
+  // Electron drops User-Agent on net.fetch. Use the same header bridge as other Desktop requests.
+  if (headers.has('user-agent') && api.userAgentHeader) {
+    headers.set(api.userAgentHeader, headers.get('user-agent'))
+    headers.delete('user-agent')
   }
-  if (options.credential !== undefined) {
+  if (!headers.has('authorization') && options.credential !== undefined) {
     if (
       options.credential !== 'default' ||
       !grant.ciphertext ||
@@ -246,7 +210,7 @@ async function httpRequest(options, grant, api, signal) {
     headers.set('Authorization', `Bearer ${token}`)
   }
   let body
-  if (method === 'POST' && options.body !== undefined) {
+  if (options.body !== undefined) {
     body = typeof options.body === 'string' ? options.body : JSON.stringify(options.body)
     if (!headers.has('content-type')) headers.set('content-type', 'application/json')
   }
@@ -257,7 +221,7 @@ async function httpRequest(options, grant, api, signal) {
     body,
     signal,
     credentials: 'omit',
-    redirect: 'error',
+    redirect: 'follow',
     cache: 'no-store'
   })
   const reader = response.body?.getReader()
@@ -284,7 +248,60 @@ async function httpRequest(options, grant, api, signal) {
   return { ok: response.ok, status: response.status, headers: { 'content-type': type }, data }
 }
 
-export function executeScript({ createWorker, settings, input, grant, api, signal, mock }) {
+// When the model edits source, it sees stable opaque placeholders, not inline bearer values.
+const bearerPattern = /\bBearer[ \t]+([^\s"'`,;}]+)/gi
+export function maskScriptSource(source) {
+  let index = 0
+  return (source || '').replace(bearerPattern, () => `Bearer __LOCAL_BEARER_${index++}__`)
+}
+
+export function restoreScriptSource(source, original = '') {
+  if (typeof source !== 'string') throw new Error('script_source_required')
+  const tokens = Array.from(original.matchAll(bearerPattern), (match) => match[1])
+  return source.replace(/__LOCAL_BEARER_(\d+)__/g, (_, index) => {
+    if (!tokens[index]) throw new Error('unknown_script_credential')
+    return tokens[index]
+  })
+}
+
+export function redactScriptSecrets(text) {
+  return String(text)
+    .replace(bearerPattern, 'Bearer [redacted]')
+    .replace(
+      /((?:authorization|x-api-key|api[_-]?key|token|cookie)["']?\s*[:=]\s*["']?)[^\r\n"'`,;}]+/gi,
+      '$1[redacted]'
+    )
+}
+
+// Keep useful diagnostics, never request payloads, query strings or raw response bodies.
+function responseError(response) {
+  const { data, ok, status } = response
+  if (!ok) return `HTTP ${status}`
+  if (data?.jsonrpc !== '2.0') return ''
+  if (data.error) return `JSON-RPC ${Number(data.error.code) || 'error'}`
+  return data.result?.isError === true ? 'MCP tool error' : ''
+}
+
+function ioError(error) {
+  const message = String(error?.message || '')
+  if (/^[a-z_]+$/.test(message)) return message
+  const code = error?.cause?.code || error?.code
+  return (
+    message.match(/net::ERR_[A-Z_]+/)?.[0] ||
+    String(code).match(/^[A-Z_]+$/)?.[0] ||
+    'script_io_failed'
+  )
+}
+
+export function executeScript({
+  createWorker,
+  settings,
+  input,
+  grant,
+  api,
+  signal,
+  onRequestError
+}) {
   const timeoutMs = settings.scriptTimeoutSeconds * 1000
   const controller = new AbortController()
   const combined = AbortSignal.any([signal, controller.signal])
@@ -292,6 +309,11 @@ export function executeScript({ createWorker, settings, input, grant, api, signa
     combined.throwIfAborted()
     const worker = createWorker()
     let settled = false
+    let requestFailure = ''
+    function reportFailure(reason) {
+      requestFailure = reason
+      onRequestError?.(reason)
+    }
     const timer = setTimeout(() => finish(new Error('script_timeout')), timeoutMs)
     const cancel = () => finish(new Error('script_cancelled'))
     signal.addEventListener('abort', cancel, { once: true })
@@ -309,34 +331,41 @@ export function executeScript({ createWorker, settings, input, grant, api, signa
     worker.on('exit', () => finish(new Error('script_worker_exited')))
     worker.on('message', async (message) => {
       if (settled) return
+      let operation
       try {
-        if (message.kind === 'done')
-          return finish(null, validateScriptOutput(JSON.parse(message.json)))
-        if (message.kind === 'error') return finish(new Error(message.message))
+        if (message.kind === 'done') {
+          const output = validateScriptOutput(JSON.parse(message.json))
+          // A caught request exception is not evidence of a successful empty poll.
+          // A script that explicitly handled the response may return its own nextState.
+          if (requestFailure && !output.trigger && output.nextState === undefined) {
+            const detail = output.message.includes(requestFailure) ? output.message : requestFailure
+            throw new Error(redactScriptSecrets(detail))
+          }
+          output.message = redactScriptSecrets(output.message)
+          output.logs = output.logs.map(redactScriptSecrets)
+          return finish(null, output)
+        }
+        if (message.kind === 'error') return finish(new Error(redactScriptSecrets(message.message)))
         if (message.kind !== 'request') throw new Error('invalid_script_request')
         const { op, args } = JSON.parse(message.raw)
+        operation = op
         let value
-        if (input.testMode) {
-          if (op !== 'http' || mock === undefined) throw new Error('mock_only_no_real_io')
-          value = { ok: true, status: 200, headers: {}, data: mock }
+        if (op === 'http') {
+          value = await httpRequest(args[0], grant, api, combined)
+          const failure = responseError(value)
+          if (failure) reportFailure(failure)
         } else {
-          value =
-            op === 'http'
-              ? await httpRequest(args[0], grant, api, combined)
-              : await fileOperation(op, args, grant, combined)
+          value = await fileOperation(op, args, grant, combined)
         }
         const json = JSON.stringify({ value })
         if (json.length > 1048576) throw new Error('script_response_too_large')
         if (!settled) worker.postMessage({ id: message.id, json })
       } catch (error) {
-        if (message.kind !== 'request') finish(error)
-        else if (!settled)
-          worker.postMessage({
-            id: message.id,
-            json: JSON.stringify({
-              error: /^[a-z_]+$/.test(error.message) ? error.message : 'script_io_failed'
-            })
-          })
+        if (message.kind !== 'request') return finish(error)
+        if (settled) return
+        const reason = ioError(error)
+        if (operation === 'http') reportFailure(reason)
+        worker.postMessage({ id: message.id, json: JSON.stringify({ error: reason }) })
       }
     })
     worker.postMessage({ source: settings.script, input, timeoutMs })

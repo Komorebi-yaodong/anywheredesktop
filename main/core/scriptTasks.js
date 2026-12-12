@@ -2,13 +2,10 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { writeDurableFile } from './durableFiles.js'
+import { renderScriptPrompt } from '../../shared/scriptTrigger.js'
 import {
-  renderScriptPrompt,
-  scriptReviewContents,
-  scriptSettings
-} from '../../shared/scriptTrigger.js'
-import {
-  buildGrant,
+  scriptResources,
+  redactScriptSecrets,
   executeScript,
   hash,
   nextScriptCheck,
@@ -26,30 +23,23 @@ export function scriptTasks() {
   return instance
 }
 
+// Keep cursors and the last check local. Configuration edits do not reset a cursor.
 function localView(record, revision) {
-  const { grant, ...status } = record
   return {
-    approved: !!grant && revision === record.revision,
     revision,
-    reviewedSource: record.reviewedSource || '',
-    permissions: {
-      origins: grant?.origins || [],
-      read: grant?.read || [],
-      write: grant?.write || [],
-      credentialOrigin: grant?.credentialOrigin || ''
-    },
-    state: status.state ?? {},
-    lastCheckAt: status.lastCheckAt ?? null,
-    lastTriggerAt: status.lastTriggerAt ?? null,
-    nextCheckAt: status.nextCheckAt ?? null,
-    message: status.message || '',
-    failures: status.failures || 0,
-    pending: status.pending?.id || '',
-    logs: status.logs || []
+    lastError: redactScriptSecrets(record.lastError || ''),
+    lastErrorAt: record.lastErrorAt ?? null,
+    state: record.state ?? {},
+    lastCheckAt: record.lastCheckAt ?? null,
+    lastTriggerAt: record.lastTriggerAt ?? null,
+    nextCheckAt: record.nextCheckAt ?? null,
+    message: redactScriptSecrets(record.message || ''),
+    failures: record.failures || 0,
+    pending: record.pending?.id || '',
+    logs: (record.logs || []).map(redactScriptSecrets)
   }
 }
 
-// Local approval and cursors never enter config sync, renderer task snapshots or model context.
 export function createScriptTasks({
   directory,
   createWorker,
@@ -65,7 +55,6 @@ export function createScriptTasks({
   const queued = new Set()
   const file = (id) => path.join(directory, `${hash(id)}.json`)
   let closed = false
-  let testing = 0
 
   async function read(id) {
     try {
@@ -102,59 +91,39 @@ export function createScriptTasks({
     const view = localView(await read(id), scriptRevision(task))
     const next = due.get(id)
     if (Number.isFinite(next)) view.nextCheckAt = next
-    if (!task.enabled || !view.approved || view.pending) view.nextCheckAt = null
-    return { ...view, review: scriptReviewContents(task), running: active.has(id) }
+    if (!task.enabled || view.pending) view.nextCheckAt = null
+    return { ...view, running: active.has(id) }
   }
   async function summary(id) {
-    const { approved, lastCheckAt, lastTriggerAt, nextCheckAt, failures, pending, running } =
+    const { lastCheckAt, lastTriggerAt, nextCheckAt, lastErrorAt, failures, pending, running } =
       await status(id)
     return {
-      approved,
       lastCheckAt,
       lastTriggerAt,
       nextCheckAt,
+      lastErrorAt,
       failures,
       pending: !!pending,
       running
     }
   }
-  async function approve(id, revision, options) {
-    return exclusively(id, async () => {
-      const task = await current(id, revision)
-      validateScriptTask(task)
-      if (revision !== scriptRevision(task)) throw new Error('script_review_required')
-      const grant = await buildGrant(options, api.safeStorage, path.dirname(directory))
-      const previous = await read(id)
-      if (previous.pending) throw new Error('resolve_pending_delivery_first')
-      const sameSource = previous.reviewedSource === task.script
-      const next = {
-        ...(sameSource ? previous : {}),
-        grant,
-        revision,
-        reviewedSource: task.script,
-        nextCheckAt: null,
-        failures: 0,
-        message: '已授权，等待检查'
-      }
-      await current(id, revision)
-      await save(id, next)
-      due.delete(id)
-      return localView(next, revision)
-    })
+  async function runtimeRecord(id, task) {
+    const record = await read(id)
+    const grant = scriptResources(directory, id, task.script, record)
+    // A v1 state file may have retained a second plaintext copy of the full script.
+    delete record.reviewedSource
+    record.grant = grant
+    record.sourceHash = hash(task.script ?? '')
+    if (record.revision !== scriptRevision(task)) record.nextCheckAt = null
+    record.revision = scriptRevision(task)
+    return record
   }
   async function changeState(id, revision, action, eventId) {
     return exclusively(id, async () => {
       const task = await current(id, revision)
       const record = await read(id)
       if (record.pending && record.pending.id !== eventId) throw new Error('pending_event_mismatch')
-      if (action === 'revoke') {
-        delete record.grant
-      } else if (action === 'reset' && !record.pending && !task.enabled) {
-        delete record.state
-        delete record.lastTriggerAt
-        delete record.lastCheckAt
-        record.failures = 0
-      } else if (record.pending && action === 'ack') {
+      if (record.pending && action === 'ack') {
         record.state = record.pending.state
         record.lastTriggerAt = record.pending.at
         delete record.pending
@@ -169,39 +138,7 @@ export function createScriptTasks({
       return localView(record, scriptRevision(task))
     })
   }
-  async function initialize(id, revision) {
-    return exclusively(id, async (signal) => {
-      const task = await current(id, revision)
-      if (task.enabled) throw new Error('disable_before_initialization')
-      const record = await read(id)
-      if (!record.grant || record.pending || !revision || record.revision !== revision)
-        throw new Error('script_review_required')
-      const result = await evaluate(
-        id,
-        task,
-        { grant: record.grant },
-        signal,
-        false,
-        undefined,
-        true
-      )
-      await current(id, revision)
-      signal.throwIfAborted()
-      await save(id, {
-        ...record,
-        state: result.nextState ?? {},
-        lastCheckAt: now(),
-        failures: 0,
-        nextCheckAt: nextScriptCheck(scriptSettings(task), now()),
-        message: '已初始化，未唤醒 AI',
-        logs: result.logs
-      })
-      due.delete(id)
-      return { initialized: true }
-    })
-  }
-  async function evaluate(id, task, record, signal, testMode, mock, initializing = false) {
-    const settings = validateScriptTask(task)
+  async function evaluate(id, task, settings, record, signal) {
     const time = now()
     const input = {
       task: { id, name: task.name },
@@ -210,7 +147,7 @@ export function createScriptTasks({
       firstRun: !Object.hasOwn(record, 'state'),
       lastCheckAt: record.lastCheckAt ?? null,
       lastTriggerAt: record.lastTriggerAt ?? null,
-      testMode
+      cwd: record.grant.folder
     }
     const output = await executeScript({
       settings,
@@ -219,40 +156,45 @@ export function createScriptTasks({
       signal,
       api,
       grant: record.grant,
-      mock
+      onRequestError: (reason) => {
+        record.lastError = reason
+        record.lastErrorAt = now()
+      }
     })
-    const prompt =
-      output.trigger && !initializing
-        ? renderScriptPrompt(task.description, output.data, input.task, time)
-        : ''
-    return { ...output, prompt, durationMs: now() - time }
-  }
-  async function test(id, task, { state, mock } = {}) {
-    if (testing >= 2 || closed) throw new Error('script_test_busy')
-    if (state !== undefined && (!state || Array.isArray(state) || typeof state !== 'object'))
-      throw new Error('test_state_requires_object')
-    if (JSON.stringify({ mock, state }).length > 131072) throw new Error('script_fixture_too_large')
-    testing++
-    try {
-      const input = state === undefined ? {} : { state }
-      return await evaluate(id, task, input, new AbortController().signal, true, mock)
-    } finally {
-      testing--
-    }
+    const prompt = output.trigger
+      ? renderScriptPrompt(task.description, output.data, input.task, time)
+      : ''
+    return { ...output, prompt }
   }
   async function run(id, revision, force = false) {
     return exclusively(id, async (signal) => {
-      runningChecks.add(id)
-      const task = await current(id, revision, true)
-      const record = await read(id)
-      if (!record.grant || record.revision !== revision || record.pending) {
+      const task = await current(id, revision, !force)
+      if (task.enabled) runningChecks.add(id)
+      const record = await runtimeRecord(id, task)
+      if (record.pending) {
         due.set(id, Infinity)
-        throw new Error(
-          record.pending ? 'resolve_pending_delivery_first' : 'script_review_required'
-        )
+        throw new Error('resolve_pending_delivery_first')
       }
-      const settings = validateScriptTask(task)
       const at = now()
+      let settings
+      try {
+        settings = validateScriptTask(task)
+      } catch (error) {
+        // Save accepts edits as written; schedule parse errors belong in the run log.
+        const message = redactScriptSecrets(error.message).slice(0, 300)
+        due.set(id, Infinity)
+        await save(id, {
+          ...record,
+          message,
+          lastError: message,
+          lastErrorAt: at,
+          lastCheckAt: at,
+          failures: 1,
+          nextCheckAt: null,
+          logs: []
+        })
+        throw new Error(message)
+      }
       if (!force && !due.has(id)) {
         const startOfMinute = Math.floor(at / 60000) * 60000
         const firstDue = settings.scriptCron
@@ -271,19 +213,19 @@ export function createScriptTasks({
       }
       const ensureLive = async () => {
         signal.throwIfAborted()
-        await current(id, revision, true)
+        await current(id, revision, !force || task.enabled)
         signal.throwIfAborted()
       }
       let dispatched = false
       try {
-        const output = await evaluate(id, task, record, signal, false)
+        const output = await evaluate(id, task, settings, record, signal)
         await ensureLive()
         const state = output.nextState ?? record.state ?? {}
         const next = {
           ...record,
           lastCheckAt: at,
           logs: output.logs,
-          message: output.message || (output.trigger ? '已触发' : '无更新'),
+          message: output.message,
           failures: 0,
           nextCheckAt: nextTime()
         }
@@ -294,7 +236,12 @@ export function createScriptTasks({
           await save(id, { ...next, pending, message: '等待投递确认' })
           await ensureLive()
           dispatched = true
-          const result = await deliver(id, { revision, eventId, prompt: output.prompt })
+          const result = await deliver(id, {
+            revision,
+            eventId,
+            prompt: output.prompt,
+            manual: force
+          })
           if (!result?.success) {
             if (
               result?.reason !== 'task_receipt_timeout' &&
@@ -318,6 +265,9 @@ export function createScriptTasks({
           due.set(id, Infinity)
           throw new Error('script_delivery_needs_review')
         }
+        const failureMessage = redactScriptSecrets(error.message || 'script_failed').slice(0, 300)
+        record.lastError = failureMessage
+        record.lastErrorAt = now()
         const failures = (record.failures || 0) + 1
         const retryAt = Math.max(
           nextTime(),
@@ -330,10 +280,10 @@ export function createScriptTasks({
           failures,
           nextCheckAt,
           logs: [],
-          message: String(error.message || 'script_failed').slice(0, 300)
+          message: failureMessage
         })
         due.set(id, nextCheckAt)
-        throw error
+        throw new Error(failureMessage)
       }
     }).finally(() => runningChecks.delete(id))
   }
@@ -386,5 +336,5 @@ export function createScriptTasks({
     for (const controller of active.values()) controller.abort()
     queued.clear()
   }
-  return { tick, stop, test, status, summary, approve, changeState, initialize, run }
+  return { tick, stop, status, summary, changeState, run }
 }

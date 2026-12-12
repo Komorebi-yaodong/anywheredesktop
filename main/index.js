@@ -88,7 +88,7 @@ import { setCurrentTaskDeviceEnabled } from './core/task_devices.js'
 import { getQuickAssistantWeight, recordQuickAssistantUsage } from './core/quickAssistantUsage.js'
 
 
-import { applyNetworkProxyConfig, installRequestHeaderBridge, fetchWithProxy } from './core/net.js'
+import { applyNetworkProxyConfig, installRequestHeaderBridge, fetchWithProxy, BRIDGE_UA_HEADER } from './core/net.js'
 import { startTaskScheduler, stopTaskScheduler } from './core/task_scheduler.js'
 import { runTaskById } from './core/task_runner.js'
 import { createScriptTasks, setScriptTasks } from './core/scriptTasks.js'
@@ -1074,6 +1074,7 @@ app.whenReady().then(async () => {
     api: {
       safeStorage,
       fetch: fetchWithProxy,
+      userAgentHeader: BRIDGE_UA_HEADER,
       confirmDeleted: dataApi.isTaskDeleted,
       recordRun: (id, revision, at) => dataApi.recordTaskSchedulerRuns([[id, {
         lastRunTime: at, lastRunSlotKey: `script:${at}`, scriptRevision: revision

@@ -93,6 +93,7 @@ import { startTaskScheduler, stopTaskScheduler } from './core/task_scheduler.js'
 import { runTaskById } from './core/task_runner.js'
 import { createScriptTasks, setScriptTasks } from './core/scriptTasks.js'
 import createScriptWorker from './core/scriptTriggerWorker.js?nodeWorker'
+import taskScriptGuide from '../docs/script-trigger.md?raw'
 import { createDatabaseBackupScheduler, takeDatabaseRecoveryNotice } from './core/databaseBackups.js'
 
 let appTray = null
@@ -169,6 +170,8 @@ const remoteManagementService = createRemoteManagementService({
   getConfig: dataApi.getConfig, updateConfig: dataApi.updateConfigWithoutFeatures,
   readProjects: projectsApi.readLocalProjects,
   skills: remoteSkillManagement,
+  getScripts: () => scriptService,
+  scriptGuide: taskScriptGuide,
   setTaskEnabled: setCurrentTaskDeviceEnabled, getTaskDevice: dataApi.getTaskDeviceIdentity
 })
 

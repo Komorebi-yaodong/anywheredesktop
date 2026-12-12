@@ -287,7 +287,10 @@ async function main() {
     getConfig: async () => ({ config: structuredClone(businessConfig) }),
     updateConfig: async ({ config }) => { businessConfig = structuredClone(config); return { success: true, config: structuredClone(config) } }
   })
+  let scriptRuns = 0
   const remoteManagementService = createRemoteManagementService({
+    scriptGuide: 'fixture-guide',
+    getScripts: () => ({run: async () => {scriptRuns++; return {triggered:false, checkId:'fixture-check'}}}),
     getConfig: async () => ({config:structuredClone(businessConfig)}),
     updateConfig: async ({config}) => {businessConfig=structuredClone(config);return {success:true}},
     readProjects: async () => ({projects:[]}),
@@ -1058,6 +1061,24 @@ async function main() {
     assert.equal(resourceV11.ok, true)
     assert.equal(resourceV11.result.value.messages[0].payload.blocks[0].text, 'hello')
     assert.equal(Object.hasOwn(resourceV11.result.value.messages[0].payload, 'content'), false)
+    const guide = await sendEncryptedRequest({socket, session, requestId:'script-guide-request', method:'resource.get',
+      params:{resource:'management.catalog',params:{section:'tasks',view:'scriptGuide'}}})
+    assert.equal(guide.result.value.markdown,'fixture-guide')
+    const scriptTarget = {section:'tasks', id:'script-gateway'}
+    const submitScript = (suffix, params, requestId = suffix) => {
+      const issuedAt = scriptTime
+      return sendEncryptedRequest({socket,session,requestId:`request-mobile-script-${requestId}`, method:'command.submit',
+        params:{issuedAt,commandId:`command-${issuedAt}-mobile-script-fixture-${suffix}`,method:'management.mutate',params:{...scriptTarget,...params}}})
+    }
+    const scriptTime = Date.now()
+    const creation = await submitScript('create',{operation:'create',patch:{triggerType:'script',script:'async function main(){return {trigger:false}}'}})
+    assert.equal(creation.result.state,'succeeded')
+    const runOnce = {operation:'runScript',expectedRevision:creation.result.receipt.item.revision}
+    const executed = await submitScript('manual',runOnce)
+    assert.equal(executed.result.receipt.checkId,'fixture-check')
+    const replay = await submitScript('manual',runOnce,'repeat')
+    assert.deepEqual(replay.result,executed.result)
+    assert.equal(scriptRuns,1)
     const durableIssuedAt = Date.now()
     const durableInput = {commandId: `command-${durableIssuedAt}-project-v11-fixture`, issuedAt: durableIssuedAt, method: 'management.mutate', params: {section: 'assistants', id: 'DurableAssistant', operation: 'create', patch: {name: 'Durable Synthetic Project'}}}
     const durable = await sendEncryptedRequest({socket, session, requestId: 'request-durable-v11', method: 'command.submit', params: durableInput})

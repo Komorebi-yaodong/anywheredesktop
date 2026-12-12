@@ -315,7 +315,7 @@ export function createScriptTasks({
           },
           'failed'
         )
-        throw new Error(message)
+        throw Object.assign(new Error(message), { checkId })
       }
       if (!force && !due.has(id)) {
         const startOfMinute = Math.floor(at / 60000) * 60000
@@ -387,7 +387,7 @@ export function createScriptTasks({
         await saveCheck(next, output.trigger ? 'triggered' : 'unchanged')
         due.set(id, next.nextCheckAt)
         if (output.trigger) await api.recordRun?.(id, revision, at).catch(() => {})
-        return { success: true, triggered: output.trigger, message: next.message }
+        return { success: true, triggered: output.trigger, message: next.message, checkId }
       } catch (error) {
         if (dispatched) {
           due.set(id, Infinity)
@@ -408,7 +408,7 @@ export function createScriptTasks({
               'pending'
             ).catch(() => {})
           }
-          throw new Error('script_delivery_needs_review')
+          throw Object.assign(new Error('script_delivery_needs_review'), { checkId })
         }
         const failureMessage = redactScriptSecrets(error.message || 'script_failed').slice(0, 300)
         record.lastError = failureMessage
@@ -432,7 +432,7 @@ export function createScriptTasks({
           'failed'
         )
         due.set(id, nextCheckAt)
-        throw new Error(failureMessage)
+        throw Object.assign(new Error(failureMessage), { checkId })
       }
     }).finally(() => runningChecks.delete(id))
   }

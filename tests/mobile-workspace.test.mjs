@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { updateConfigurationRevisions } from '../main/core/remote/workspaceRevisions.js'
 import { createMobileWorkspaceService } from '../main/core/remote/mobileWorkspace.js'
 
 let config = {
@@ -135,9 +136,23 @@ config.providerFolders = { 'work-folder': { name: '工作', collapsed: false } }
 const settingsBefore = await service.settingsRevision({params: {}})
 assert.match(settingsBefore.revision, /^[A-Za-z0-9_-]{43}$/)
 assert.equal((await service.settingsRevision({params: {}})).revision, settingsBefore.revision)
+// Match data.js: version changes are published on write, not by re-reading all settings.
 config.providers.p.name = 'cache revision change'
-assert.notEqual((await service.settingsRevision({params: {}})).revision, settingsBefore.revision)
-assert.deepEqual(Object.keys(settingsBefore).sort(), ['ok', 'revision'])
+updateConfigurationRevisions(config)
+const afterProviderChange = await service.settingsRevision({params: {}})
+assert.notEqual(afterProviderChange.revision, settingsBefore.revision)
+assert.notEqual(afterProviderChange.resources.providers.hash, settingsBefore.resources.providers.hash)
+assert.equal(afterProviderChange.resources.tasks.hash, settingsBefore.resources.tasks.hash)
+assert.deepEqual(Object.keys(settingsBefore).sort(), ['checkedAt', 'ok', 'resources', 'revision'])
+assert.doesNotMatch(JSON.stringify(settingsBefore), /PRIVATE_/)
+config.tasks.scriptFixture = {triggerType:'script', script:'async function main() {return {trigger: false}}'}
+updateConfigurationRevisions(config)
+const afterScriptChange = await service.settingsRevision({params: {}})
+assert.notEqual(afterScriptChange.resources.tasks.hash, afterProviderChange.resources.tasks.hash)
+assert.equal(afterScriptChange.resources.providers.hash, afterProviderChange.resources.providers.hash)
+assert.doesNotMatch(JSON.stringify(afterScriptChange), /function main/)
+delete config.tasks.scriptFixture
+updateConfigurationRevisions(config)
 await assert.rejects(service.settingsRevision({params: {dirPath: 'forbidden'}}), {code: 'remote_parameter_unknown'})
 
 const providerCatalog = await service.providerCatalog({ params: {} })

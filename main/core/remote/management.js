@@ -1,4 +1,6 @@
 import { normalizeDailyTimes, normalizeMonthlySchedules, normalizeTaskSchedulePatch, getDailyTimes, getMonthlySchedules, taskCalendarSummary } from '../../../shared/taskSchedule.js'
+import { scriptDefaults, exampleInstruction } from '../../../shared/scriptTrigger.js'
+import { maskScriptSource, restoreScriptSource, scriptRevision } from '../scriptTriggerRuntime.js'
 import crypto from 'node:crypto'
 import { remoteError, stableStringify, normalizeIdentifier } from './protocol.js'
 
@@ -7,7 +9,7 @@ const rev = (value) =>
   crypto.createHash('sha256').update(stableStringify(value)).digest('base64url')
 const field = (key, label, type = 'text', extra = {}) => ({ key, label, type, ...extra })
 const common = [field('name', '名称')]
-const schemas = {
+const baseSchemas = {
   assistants: [
     ...common,
     field('enable', '启用', 'boolean'),
@@ -89,6 +91,34 @@ const sections = {
   mcp: 'mcpServers',
   tasks: 'tasks'
 }
+// A check or completed AI turn changes history, not the configuration being edited.
+function revisionFor(section, item) {
+  if (section !== 'tasks' || item?.triggerType !== 'script') return rev(item)
+  const config = { ...item }
+  delete config.history
+  delete config.lastRunTime
+  delete config.lastRunSlotKey
+  return rev(config)
+}
+
+function scheduleSummary(task) {
+  if (task.triggerType !== 'script') return taskCalendarSummary(task)
+  return task.scriptCron ? `脚本 · ${task.scriptCron}` : `脚本 · 每 ${task.scriptIntervalSeconds ?? 30} 秒`
+}
+
+function taskScriptSchema() {
+  const fields = structuredClone(baseSchemas.tasks)
+  fields.find(item => item.key === 'triggerType').options.push('script')
+  fields.push(
+    // The editor fetches the source separately. Neither catalogs nor durable receipts contain it.
+    field('script', 'JavaScript', 'code', { example: scriptDefaults.script, instruction: exampleInstruction }),
+    field('scriptIntervalSeconds', '检查周期（秒）', 'number', { min: 5, max: 86400 }),
+    field('scriptCron', 'Cron', 'text'),
+    field('scriptCooldownSeconds', '触发后暂停检查（秒）', 'number', { min: 0, max: 86400 })
+  )
+  return fields
+}
+
 function checkParams(value, keys) {
   if (
     !value ||
@@ -166,7 +196,7 @@ function validate(schema, input) {
     }
     if (
       typeof value !== 'string' ||
-      value.length > (spec.type === 'multiline' ? 64000 : spec.type === 'secret' ? 8192 : 2048)
+      value.length > (spec.type === 'code' ? 32768 : spec.type === 'multiline' ? 64000 : spec.type === 'secret' ? 8192 : 2048)
     )
       throw remoteError('remote_management_invalid')
     if (spec.type === 'select' && !spec.options.includes(value))
@@ -208,8 +238,12 @@ export function createRemoteManagementService({
   readProjects,
   skills,
   setTaskEnabled,
-  getTaskDevice
+  getTaskDevice,
+  getScripts,
+  scriptGuide
 }) {
+  const supportsScripts = typeof getScripts === 'function' && Boolean(scriptGuide)
+  const schemas = supportsScripts ? { ...baseSchemas, tasks: taskScriptSchema() } : baseSchemas
   let tail = Promise.resolve()
   const requests = new Map()
   async function config() {
@@ -228,7 +262,55 @@ export function createRemoteManagementService({
     if (section === 'skills') return skills.get(c.skillPath, safeId(id))
     return Object.hasOwn(obj(c[sections[section]]), id) ? c[sections[section]][id] : null
   }
+  async function scriptView(params) {
+    if (!supportsScripts || params.section !== 'tasks') throw remoteError('remote_method_unavailable')
+    if (params.view === 'scriptGuide') {
+      checkParams(params, ['section', 'view'])
+      return { ok: true, markdown: scriptGuide }
+    }
+    checkParams(params, ['section', 'view', 'id', 'checkId', 'expectedRevision'])
+    const id = safeId(params.id)
+    const task = await source(await config(), 'tasks', id)
+    if (task?.triggerType !== 'script') throw remoteError('remote_workspace_item_not_found')
+    if (params.view === 'scriptSource') {
+      const revision = revisionFor('tasks', task)
+      if (revision !== params.expectedRevision) throw remoteError('remote_workspace_revision_conflict')
+      return { ok: true, revision, script: maskScriptSource(task.script) }
+    }
+    if (params.view !== 'scriptLog') throw remoteError('remote_parameter_unknown')
+    const scripts = getScripts()
+    if (!scripts) throw remoteError('remote_method_unavailable')
+    const checkId = params.checkId ? safeId(params.checkId) : undefined
+    const log = await scripts.runLog(id, checkId)
+    const summary = await scripts.summary(id)
+    const aiHistory = Array.isArray(task.history)
+      ? task.history.slice(0, 50).filter(item => Number.isFinite(item?.time))
+        .map(({ time, status }) => ({ time, status: status === 'success' ? 'success' : 'failed' }))
+      : []
+    // Do not expose a different check under an expired id or send the runtime cursor to Mobile.
+    if (checkId && log.selected?.id !== checkId) throw remoteError('remote_script_check_expired')
+    return { ok: true, checks: log.checks, selected: log.selected, lastError: log.lastError,
+      lastErrorAt: log.lastErrorAt, lastErrorId: log.lastErrorId, summary, aiHistory }
+  }
+
+  async function runScript(id, task) {
+    const scripts = getScripts()
+    if (!scripts || task.triggerType !== 'script') throw remoteError('remote_management_invalid')
+    try {
+      const result = await scripts.run(id, scriptRevision(task), true)
+      return { ok: true, checkId: result.checkId, triggered: result.triggered }
+    } catch (error) {
+      // A failed check is still a completed command. Only its id belongs in the journal.
+      if (error.checkId) return { ok: true, checkId: error.checkId, failed: true }
+      if (error.message === 'script_busy') throw remoteError('remote_script_busy')
+      if (error.message === 'resolve_pending_delivery_first') throw remoteError('remote_script_pending')
+      if (error.message === 'script_task_changed_or_disabled') throw remoteError('remote_workspace_revision_conflict')
+      throw remoteError('remote_script_run_failed')
+    }
+  }
+
   async function catalog({ params = {} } = {}) {
+    if (params.view !== undefined) return scriptView(params)
     checkParams(params, ['section', 'id'])
     const section = params.section
     if (!Object.hasOwn(schemas, section)) throw remoteError('remote_workspace_section_invalid')
@@ -272,8 +354,8 @@ export function createRemoteManagementService({
         items: entries.map(([id, p]) => ({
           id,
           name: p.name || id,
-          revision: rev(p),
-          ...(section === 'tasks' ? {schedule: taskCalendarSummary(p)} : {}),
+          revision: revisionFor(section, p),
+          ...(section === 'tasks' ? {schedule: scheduleSummary(p)} : {}),
           enabled:
             section === 'skills'
               ? p.enabled !== false
@@ -290,6 +372,7 @@ export function createRemoteManagementService({
     const effective = localMcp ? schema.filter((s) => ['name', 'isActive'].includes(s.key)) : schema
     const value = {}
     for (const spec of effective) {
+      if (spec.type === 'code') continue
       if (spec.type === 'secret' || spec.type === 'pairs') {
         if (spec.type === 'pairs') value[spec.key] = {}
         continue
@@ -317,7 +400,7 @@ export function createRemoteManagementService({
       ok: true,
       section,
       id,
-      revision: rev(raw),
+      revision: revisionFor(section, raw),
       schema: effective,
       options,
       value,
@@ -328,9 +411,10 @@ export function createRemoteManagementService({
   async function mutate({ deviceId, requestId, params = {} }) {
     checkParams(params, ['section', 'id', 'operation', 'expectedRevision', 'patch', 'confirmed'])
     const { section, operation } = params
+    const manual = supportsScripts && section === 'tasks' && operation === 'runScript'
     if (
       !Object.hasOwn(schemas, section) ||
-      !['create', 'patch', 'delete'].includes(operation) ||
+      (!manual && !['create', 'patch', 'delete'].includes(operation)) ||
       (section === 'general' && operation !== 'patch')
     )
       throw remoteError('remote_management_invalid')
@@ -339,7 +423,8 @@ export function createRemoteManagementService({
     const target = section === 'general' ? '' : safeId(params.id)
     if (operation === 'delete' && params.confirmed !== true)
       throw remoteError('remote_confirmation_required')
-    const patch = operation === 'delete' ? {} : validate(schemas[section], params.patch)
+    if (manual) checkParams(params, ['section', 'id', 'operation', 'expectedRevision'])
+    const patch = manual || operation === 'delete' ? {} : validate(schemas[section], params.patch)
     if (Buffer.byteLength(stableStringify(params), 'utf8') > 96 * 1024)
       throw remoteError('remote_request_too_large')
     const fingerprint = rev(params),
@@ -362,8 +447,9 @@ export function createRemoteManagementService({
           raw = await source(c, section, target)
         let committed = c, committedSkill = null
         if (operation === 'create' && raw) throw remoteError('remote_management_item_exists')
-        if (operation !== 'create' && (!raw || rev(raw) !== params.expectedRevision))
+        if (operation !== 'create' && (!raw || revisionFor(section, raw) !== params.expectedRevision))
           throw remoteError('remote_workspace_revision_conflict')
+        if (manual) return runScript(target, raw)
         if (
           section === 'mcp' &&
           raw &&
@@ -426,6 +512,7 @@ export function createRemoteManagementService({
                           dailyTime: '12:00',
                           intervalMinutes: 60,
                           promptKey: '__DEFAULT__',
+                          autoSaveProjectId: '',
                           appliedDevices: [],
                           history: []
                         }
@@ -436,6 +523,24 @@ export function createRemoteManagementService({
               if (section === 'providers' && patch.api_key === '')
                 merged.api_key = raw?.api_key || ''
               if (section === 'tasks') {
+                if (merged.triggerType === 'script') {
+                  if (Object.hasOwn(patch, 'script')) {
+                    try {
+                      merged.script = restoreScriptSource(patch.script, raw?.script)
+                    } catch {
+                      throw remoteError('remote_script_placeholder_invalid')
+                    }
+                  }
+                  if (raw?.triggerType !== 'script') {
+                    for (const [key, value] of Object.entries(scriptDefaults)) merged[key] ??= value
+                    if (!merged.description?.trim()) merged.description = exampleInstruction
+                    if (!Object.hasOwn(patch, 'script')) throw remoteError('remote_management_invalid')
+                  }
+                  if (Object.hasOwn(patch, 'scriptIntervalSeconds') && !patch.scriptCron) merged.scriptCron = ''
+                  if (typeof merged.scriptCron === 'string') merged.scriptCron = merged.scriptCron.trim()
+                } else if (Object.keys(patch).some(key => key.startsWith('script'))) {
+                  throw remoteError('remote_management_invalid')
+                }
                 if (patch.conversationId && patch.promptKey) throw remoteError('remote_task_target_conflict')
                 if (patch.conversationId) merged.promptKey = ''
                 if (patch.promptKey) merged.conversationId = ''
@@ -468,7 +573,7 @@ export function createRemoteManagementService({
               }
               if (section === 'tasks' && Object.hasOwn(patch, 'enabled')) {
                 setTaskEnabled(merged, patch.enabled, getTaskDevice())
-                if (patch.enabled) merged.lastRunTime = Date.now()
+                if (patch.enabled && merged.triggerType !== 'script') merged.lastRunTime = Date.now()
               }
               next[key][target] = merged
             }
@@ -489,15 +594,15 @@ export function createRemoteManagementService({
         }
         if (operation === 'delete') return {ok: true, section, id: target, operation}
         const result = section === 'skills' ? committedSkill : section === 'general' ? general(committed) : committed[sections[section]][target]
-        const value = Object.fromEntries(schemas[section].filter(spec => !['secret', 'pairs'].includes(spec.type) && Object.hasOwn(result, spec.key)).map(spec => [spec.key, structuredClone(result[spec.key])]))
+        const value = Object.fromEntries(schemas[section].filter(spec => !['secret', 'pairs', 'code'].includes(spec.type) && Object.hasOwn(result, spec.key)).map(spec => [spec.key, structuredClone(result[spec.key])]))
         if (section === 'tasks') {value.dailyTimes = getDailyTimes(result); value.monthlySchedules = getMonthlySchedules(result)}
         if (value.url) {try {const url = new URL(value.url); url.username = ''; url.password = ''; url.search = ''; url.hash = ''; value.url = url.toString()} catch {value.url = ''}}
         const localMcp = section === 'mcp' && (!result.transport || result.transport === 'stdio' || result.type === 'stdio' || result.builtin)
         const effective = localMcp ? schemas[section].filter(spec => ['name', 'isActive'].includes(spec.key)) : schemas[section]
         if (localMcp) for (const key of Object.keys(value)) if (!effective.some(spec => spec.key === key)) delete value[key]
         return {ok: true, section, id: target, operation,
-          item: {id: target, name: result.name || target, enabled: (result.enable ?? result.isActive ?? result.enabled) !== false, revision: rev(result), ...(section === 'tasks' ? {schedule: taskCalendarSummary(result)} : {})},
-          detail: {ok: true, section, id: target, revision: rev(result), schema: effective, value, localOnly: localMcp, hasSecrets: Boolean(result.api_key || Object.keys(result.headers || {}).length)}}
+          item: {id: target, name: result.name || target, enabled: (result.enable ?? result.isActive ?? result.enabled) !== false, revision: revisionFor(section, result), ...(section === 'tasks' ? {schedule: scheduleSummary(result)} : {})},
+          detail: {ok: true, section, id: target, revision: revisionFor(section, result), schema: effective, value, localOnly: localMcp, hasSecrets: Boolean(result.api_key || Object.keys(result.headers || {}).length)}}
 
       })
     tail = record.promise.catch(() => {})

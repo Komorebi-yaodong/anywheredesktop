@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { STATUS_CODES } from 'node:http'
 import { createHash } from 'node:crypto'
 import { CronExpressionParser } from 'cron-parser'
 import { scriptConfigSnapshot, scriptSettings } from '../../shared/scriptTrigger.js'
@@ -187,12 +188,44 @@ async function fileOperation(op, args, resources, signal) {
   return true
 }
 
-async function httpRequest(options, grant, api, signal) {
+function requestAddress(url) {
+  const address = new URL(url)
+  address.username = ''
+  address.password = ''
+  address.hash = ''
+  for (const key of new Set(address.searchParams.keys())) {
+    if (
+      /^(?:authorization|cookie|(?:access[_-]?|refresh[_-]?)?token|api[_-]?key|password|secret|signature|x-amz-signature)$/i.test(
+        key
+      )
+    ) {
+      address.searchParams.delete(key)
+    }
+  }
+  return address.href.slice(0, 2048)
+}
+
+function mcpToolName(body) {
+  if (typeof body === 'string') {
+    if (!body.trimStart().startsWith('{')) return ''
+    try {
+      body = JSON.parse(body)
+    } catch {
+      return ''
+    }
+  }
+  if (body?.method !== 'tools/call' || typeof body.params?.name !== 'string') return ''
+  return body.params.name.slice(0, 256)
+}
+
+async function httpRequest(options, grant, api, signal, request) {
   const url = new URL(options.url)
   if (!['https:', 'http:'].includes(url.protocol)) throw new Error('invalid_http_url')
   const method = String(options.method || 'GET').toUpperCase()
   for (const [key, value] of Object.entries(options.query || {}))
     url.searchParams.set(key, String(value))
+  request.address = requestAddress(url)
+  request.tool = mcpToolName(options.body)
   const headers = new Headers(options.headers || {})
   // Electron drops User-Agent on net.fetch. Use the same header bridge as other Desktop requests.
   if (headers.has('user-agent') && api.userAgentHeader) {
@@ -224,6 +257,9 @@ async function httpRequest(options, grant, api, signal) {
     redirect: 'follow',
     cache: 'no-store'
   })
+  signal.throwIfAborted()
+  request.status = response.status
+  request.statusText = (response.statusText || STATUS_CODES[response.status] || '').slice(0, 90)
   const reader = response.body?.getReader()
   let size = 0
   const chunks = []
@@ -273,7 +309,7 @@ export function redactScriptSecrets(text) {
     )
 }
 
-// Keep useful diagnostics, never request payloads, query strings or raw response bodies.
+// Keep the protocol failure separate from the transport status (a tool may fail over HTTP 200).
 function responseError(response) {
   const { data, ok, status } = response
   if (!ok) return `HTTP ${status}`
@@ -285,10 +321,12 @@ function responseError(response) {
 function ioError(error) {
   const message = String(error?.message || '')
   if (/^[a-z_]+$/.test(message)) return message
+  if (error instanceof SyntaxError) return 'invalid_json'
   const code = error?.cause?.code || error?.code
   return (
     message.match(/net::ERR_[A-Z_]+/)?.[0] ||
     String(code).match(/^[A-Z_]+$/)?.[0] ||
+    (message && redactScriptSecrets(message).slice(0, 240)) ||
     'script_io_failed'
   )
 }
@@ -300,7 +338,8 @@ export function executeScript({
   grant,
   api,
   signal,
-  onRequestError
+  onRequestError,
+  diagnostics = { requests: [], logs: [] }
 }) {
   const timeoutMs = settings.scriptTimeoutSeconds * 1000
   const controller = new AbortController()
@@ -320,6 +359,11 @@ export function executeScript({
     function finish(error, value) {
       if (settled) return
       settled = true
+      for (const item of diagnostics.requests) {
+        if (item.durationMs !== undefined) continue
+        item.durationMs = Math.max(0, Date.now() - item.time)
+        item.error = error?.message === 'script_timeout' ? 'script_timeout' : 'script_cancelled'
+      }
       clearTimeout(timer)
       signal.removeEventListener('abort', cancel)
       controller.abort()
@@ -331,31 +375,70 @@ export function executeScript({
     worker.on('exit', () => finish(new Error('script_worker_exited')))
     worker.on('message', async (message) => {
       if (settled) return
-      let operation
+      let request
       try {
+        if (message.kind === 'log') {
+          diagnostics.logs.push(redactScriptSecrets(message.line))
+          return
+        }
         if (message.kind === 'done') {
           const output = validateScriptOutput(JSON.parse(message.json))
+          output.message = redactScriptSecrets(output.message)
+          output.logs = diagnostics.logs
+          diagnostics.output = {
+            trigger: output.trigger,
+            message: output.message,
+            fields: Object.keys(output.data)
+              .slice(0, 32)
+              .map((key) => key.slice(0, 80))
+          }
           // A caught request exception is not evidence of a successful empty poll.
           // A script that explicitly handled the response may return its own nextState.
           if (requestFailure && !output.trigger && output.nextState === undefined) {
+            diagnostics.stage = 'request'
             const detail = output.message.includes(requestFailure) ? output.message : requestFailure
             throw new Error(redactScriptSecrets(detail))
           }
-          output.message = redactScriptSecrets(output.message)
-          output.logs = output.logs.map(redactScriptSecrets)
           return finish(null, output)
         }
-        if (message.kind === 'error') return finish(new Error(redactScriptSecrets(message.message)))
+        if (message.kind === 'error') {
+          if (diagnostics.requests.some((item) => item.error === message.message))
+            diagnostics.stage = 'request'
+          return finish(new Error(redactScriptSecrets(message.message)))
+        }
         if (message.kind !== 'request') throw new Error('invalid_script_request')
         const { op, args } = JSON.parse(message.raw)
-        operation = op
+        const http = op === 'http'
+        request = {
+          time: Date.now(),
+          method: http
+            ? String(args[0]?.method || 'GET')
+                .toUpperCase()
+                .slice(0, 32)
+            : `fs.${op}`,
+          address: http ? '' : String(args[0] ?? '').slice(0, 1024)
+        }
+        if (op === 'copy' || op === 'move')
+          request.address += ` → ${String(args[1] ?? '').slice(0, 1024)}`
+        diagnostics.requests.push(request)
         let value
-        if (op === 'http') {
-          value = await httpRequest(args[0], grant, api, combined)
+        if (http) {
+          value = await httpRequest(args[0], grant, api, combined, request)
+          if (settled) return
           const failure = responseError(value)
-          if (failure) reportFailure(failure)
+          if (failure) {
+            reportFailure(failure)
+            const reason =
+              value.data?.error?.message ??
+              (value.data?.result?.isError ? value.data.result.content?.[0]?.text : null)
+            request.error =
+              typeof reason === 'string' && reason
+                ? `${failure}: ${redactScriptSecrets(reason).slice(0, 240)}`
+                : failure
+          }
         } else {
           value = await fileOperation(op, args, grant, combined)
+          if (settled) return
         }
         const json = JSON.stringify({ value })
         if (json.length > 1048576) throw new Error('script_response_too_large')
@@ -364,8 +447,13 @@ export function executeScript({
         if (message.kind !== 'request') return finish(error)
         if (settled) return
         const reason = ioError(error)
-        if (operation === 'http') reportFailure(reason)
+        if (request) {
+          request.error = reason
+          if (!request.method.startsWith('fs.')) reportFailure(reason)
+        }
         worker.postMessage({ id: message.id, json: JSON.stringify({ error: reason }) })
+      } finally {
+        if (request) request.durationMs ??= Math.max(0, Date.now() - request.time)
       }
     })
     worker.postMessage({ source: settings.script, input, timeoutMs })

@@ -141,6 +141,10 @@ try {
   await assert.rejects(service.run('example', rev), /needs_review/)
   const reopened = createScriptTasks(options)
   assert.ok((await reopened.status('example')).pending)
+  const unresolved = await reopened.runLog('example')
+  assert.equal(unresolved.selected.message, 'task_receipt_timeout')
+  assert.equal(unresolved.selected.details.stage, 'delivery')
+  assert.equal(unresolved.checks.length, 4)
   await assert.rejects(reopened.run('example', rev), /resolve_pending/)
   assert.equal(deliveries.length, 3, 'no replay after lost receipt')
   await reopened.changeState('example', rev, 'ack', deliveries.at(-1).eventId)
@@ -377,6 +381,87 @@ try {
   assert.equal((await restarted.status('poll')).lastError, 'HTTP 401')
   restarted.stop()
   poller.stop()
+
+  const diagnosticsTask = {
+    ...task,
+    description: '{{script.message}}',
+    script: `async function main(ctx) {
+      ctx.log('checking')
+      await Promise.all([
+        ctx.http.get('https://fixture.invalid/page?lang=en',{query:{page:3}}),
+        ctx.http.post('https://fixture.invalid/rpc', JSON.stringify({method:'tools/call', params:{name:'list_items',arguments:{q:'private-input'}}}),{headers:{Authorization:'Bearer fixture-secret'}})
+      ])
+      await ctx.fs.exists('status.txt')
+      ctx.log('finished')
+      return {trigger:true, message:'received', data:{text:'sample'}, nextState:{n:42}}
+    }`
+  }
+  const diagOptions = {
+    ...options,
+    getTask: async () => diagnosticsTask,
+    api: {
+      fetch: async (url) => {
+        if (url.includes('/page')) await new Promise((resolve) => setTimeout(resolve, 15))
+        if (url.includes('/slow')) return new Promise(() => {})
+        if (url.includes('/rpc-error'))
+          return Response.json({ jsonrpc: '2.0', error: { code: -32602, message: 'Invalid name' } })
+        return Response.json({ text: 'private-response' })
+      }
+    }
+  }
+  const inspector = createScriptTasks(diagOptions)
+  const inspect = () => inspector.run('diagnostics', scriptRevision(diagnosticsTask), true)
+  await assert.rejects(inspect(), /missing_template_variable: script.message/)
+  const firstLog = await inspector.runLog('diagnostics')
+  const info = firstLog.selected.details
+  assert.equal(info.stage, 'prompt')
+  assert.deepEqual(
+    info.requests.map((r) => r.method),
+    ['GET', 'POST', 'fs.exists']
+  )
+  assert.equal(info.requests[0].address, 'https://fixture.invalid/page?lang=en&page=3')
+  assert.equal(info.requests[0].status, 200)
+  assert.equal(info.requests[1].tool, 'list_items')
+  assert.ok(info.requests.every((r) => r.time > 0 && r.durationMs >= 0))
+  assert.deepEqual(info.output, { trigger: true, message: 'received', fields: ['text'] })
+  assert.deepEqual(info.logs, ['checking', 'finished'])
+  assert.doesNotMatch(JSON.stringify(firstLog), /fixture-secret|private-input|private-response/)
+  assert.equal((await inspector.status('diagnostics')).checks[0].details, undefined)
+  diagnosticsTask.script = `async function main(ctx) {
+    ctx.log('before failure')
+    await ctx.http.post('https://fixture.invalid/rpc-error',{method:'tools/call', params:{name:'sample'}})
+    return {trigger:false}
+  }`
+  await assert.rejects(inspect(), /JSON-RPC/)
+  const rpcLog = (await inspector.runLog('diagnostics')).selected.details
+  assert.equal(rpcLog.requests[0].status, 200)
+  assert.equal(rpcLog.requests[0].tool, 'sample')
+  assert.match(rpcLog.requests[0].error, /Invalid name/)
+  assert.equal(rpcLog.stage, 'request')
+  diagnosticsTask.scriptTimeoutSeconds = 1
+  diagnosticsTask.script = `async function main(ctx) {ctx.log('waiting'); await ctx.http.get('https://fixture.invalid/slow')}`
+  await assert.rejects(inspect(), /timeout/)
+  const timeoutLog = (await inspector.runLog('diagnostics')).selected.details
+  assert.equal(timeoutLog.requests[0].error, 'script_timeout')
+  assert.deepEqual(timeoutLog.logs, ['waiting'])
+  diagnosticsTask.script = `async function main(ctx) {ctx.log('started');throw new Error('unexpected value')}`
+  await assert.rejects(inspect(), /unexpected value/)
+  const failedLog = (await inspector.runLog('diagnostics')).selected
+  assert.deepEqual(failedLog.details.logs, ['started'])
+  inspector.stop()
+  const restored = createScriptTasks(diagOptions)
+  diagnosticsTask.script = `async function main(){return {trigger:false, message:'no changes'}}`
+  await restored.run('diagnostics', scriptRevision(diagnosticsTask), true)
+  const historical = await restored.runLog('diagnostics', firstLog.selected.id)
+  assert.equal(historical.checks.length, 5)
+  assert.equal(historical.lastErrorId, failedLog.id)
+  assert.equal(historical.selected.details.stage, 'prompt')
+  await restored.clearChecks('diagnostics')
+  const cleared = await restored.runLog('diagnostics')
+  assert.equal(cleared.selected, null)
+  assert.equal(cleared.lastError, '')
+  assert.equal(cleared.checks.length, 0)
+  restored.stop()
 
   // Real builtin schemas and handlers with in-memory data and no application or network session.
   const source = await fs.readFile(new URL('../main/core/mcp_builtin.js', import.meta.url), 'utf8')

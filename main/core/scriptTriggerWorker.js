@@ -22,13 +22,22 @@ async function execute({ source, input, timeoutMs }) {
   })
   vm.setProp(vm.global, '__request', bridge)
   bridge.dispose()
+  // Stream diagnostics before the check settles, including the lines preceding a timeout.
+  let logCount = 0
+  const log = vm.newFunction('log', (line) => {
+    if (logCount++ < 12)
+      parentPort.postMessage({ kind: 'log', line: vm.getString(line).slice(0, 250) })
+  })
+  vm.setProp(vm.global, '__log', log)
+  log.dispose()
   const program = `
-    (async function (request, ctx) {
+    (async function (request, log, ctx) {
       'use strict';
       delete globalThis.__request;
-      const logs = [];
+      delete globalThis.__log;
+      let lines = 0;
       ctx.log = (...values) => {
-        if (logs.length < 12) logs.push(values.map(String).join(' ').slice(0, 250));
+        if (lines++ < 12) log(values.map(String).join(' ').slice(0, 250));
       };
       const call = async (op, ...args) => {
         const result = JSON.parse(await request(JSON.stringify({op, args})));
@@ -49,8 +58,8 @@ async function execute({ source, input, timeoutMs }) {
         if (typeof main !== 'function') throw new Error('main(ctx) required');
         return main(ctx);
       })();
-      return JSON.stringify({output, logs});
-    })(globalThis.__request, JSON.parse(${JSON.stringify(JSON.stringify(input))}))`
+      return JSON.stringify({output});
+    })(globalThis.__request, globalThis.__log, JSON.parse(${JSON.stringify(JSON.stringify(input))}))`
   const evaluated = vm.evalCode(program, 'trigger.js', { type: 'global' })
   if (evaluated.error) throw new Error(vm.dump(evaluated.error)?.message || 'script_syntax_error')
   function pump() {

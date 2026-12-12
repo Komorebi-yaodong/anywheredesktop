@@ -1402,7 +1402,7 @@ IMPORTANT:
         },
         {
             name: "get_task_script_guide",
-            description: "Read the complete Desktop JavaScript trigger reference and examples: ctx APIs, return fields, Prompt variables, cron, cooldown and HTTP/MCP requests. Read before writing a task script.",
+            description: "Read the complete Desktop JavaScript trigger reference and examples: ctx APIs, return fields, Prompt variables, cron, cooldown, HTTP requests and file operations. Read before writing a task script.",
             inputSchema: { type: "object", properties: {}, additionalProperties: false }
         },
         {

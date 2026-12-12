@@ -1,16 +1,10 @@
 <script setup>
 import { computed, onBeforeUnmount, onActivated, onDeactivated, onMounted, ref, watch } from 'vue'
-import {
-  ArrowDown,
-  ArrowRight,
-  QuestionFilled,
-  Tickets,
-  WarningFilled,
-  Check
-} from '@element-plus/icons-vue'
+import { ArrowDown, QuestionFilled, Tickets, WarningFilled, Check } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { scriptDefaults } from '../../../shared/scriptTrigger.js'
 import TaskScriptGuide from './TaskScriptGuide.vue'
+import TaskScriptLog from './TaskScriptLog.vue'
 
 const props = defineProps({
   task: { type: Object, required: true },
@@ -25,7 +19,8 @@ const busy = ref(false)
 const saving = ref(false)
 const guideVisible = ref(false)
 const saved = ref(false)
-const expanded = ref(false)
+const logVisible = ref(false)
+const selectedCheck = ref('')
 const cron = ref(false)
 const lastCron = ref('*/5 * * * *')
 const cronOptions = [
@@ -48,16 +43,6 @@ const conflict = computed(() =>
       savedFields.value[key] !== draftBase.value[key] && savedFields.value[key] !== draft.value[key]
   )
 )
-const format = (value) => (value ? new Date(value).toLocaleString() : '—')
-const resultLabel = computed(() => {
-  const item = status.value
-  if (item?.pending) return t('tasks.scriptUnknown')
-  if (item?.failures) return t('tasks.scriptFailed')
-  if (!item?.lastCheckAt) return t('tasks.scriptNoRun')
-  return t(
-    item.lastCheckAt === item.lastTriggerAt ? 'tasks.scriptTriggered' : 'tasks.scriptNoTrigger'
-  )
-})
 let disposed = false
 let request = 0
 let saveFeedbackTimer
@@ -74,6 +59,7 @@ onMounted(startRefresh)
 onActivated(startRefresh)
 onDeactivated(() => {
   guideVisible.value = false
+  logVisible.value = false
   clearInterval(refreshTimer)
   refreshTimer = null
 })
@@ -87,7 +73,10 @@ async function refresh() {
   const token = ++request
   try {
     const result = await window.api.scriptTask('status', props.taskId)
-    if (!disposed && token === request) status.value = result
+    if (disposed || token !== request) return
+    status.value = result
+    // Once the check is persisted, its error belongs only to that check, not the next run.
+    if (error.value === result.lastError || error.value === result.message) error.value = ''
   } catch (e) {
     if (!disposed && token === request) showFailure(e)
   }
@@ -119,7 +108,6 @@ function showFailure(reason) {
   const message = reason?.message || String(reason)
   if (message === t('tasks.scriptReload')) return
   error.value = message
-  expanded.value = true
 }
 
 // Save and Run Now share one ordered write. The editable buffer remains independent of task updates.
@@ -168,16 +156,16 @@ async function settleDelivery(actionName) {
     busy.value = false
   }
 }
-function toggleLog() {
-  expanded.value = !expanded.value
-  if (expanded.value) void refresh()
+function openLog(checkId = '') {
+  selectedCheck.value = checkId
+  logVisible.value = true
+  void refresh()
 }
 function beginCheck() {
   error.value = ''
-  expanded.value = true
 }
 
-defineExpose({ refresh, flush, beginCheck, showFailure, status })
+defineExpose({ refresh, flush, beginCheck, showFailure, status, openLog })
 </script>
 
 <template>
@@ -275,14 +263,13 @@ defineExpose({ refresh, flush, beginCheck, showFailure, status })
         type="button"
         class="row result-toggle"
         :class="{ error: error || status?.failures || status?.pending }"
-        :aria-expanded="expanded"
-        @click="toggleLog"
+        aria-haspopup="dialog"
+        @click="openLog()"
       >
         <el-icon
           ><WarningFilled v-if="error || status?.failures || status?.pending" /><Tickets v-else
         /></el-icon>
         {{ t('tasks.scriptStatus') }}
-        <el-icon><ArrowDown v-if="expanded" /><ArrowRight v-else /></el-icon>
       </button>
       <el-button
         type="primary"
@@ -293,45 +280,22 @@ defineExpose({ refresh, flush, beginCheck, showFailure, status })
         >{{ t(saved && !dirty ? 'tasks.scriptSaved' : 'tasks.scriptSave') }}</el-button
       >
     </div>
-    <div v-if="expanded" class="run-log" aria-live="polite">
-      <p v-if="error && error !== status?.message && error !== status?.lastError" class="error">
-        {{ error }}
-      </p>
-      <template v-if="status">
-        <div class="row" :class="{ error: status.failures }">
-          <strong>{{ resultLabel }}</strong>
-          <time v-if="status.lastCheckAt">{{ format(status.lastCheckAt) }}</time>
-        </div>
-        <p v-if="status.message && status.message !== status.lastError">{{ status.message }}</p>
-        <div v-if="status.cooldownUntil && task.enabled" class="row">
-          <strong>{{ t('tasks.scriptCooldownUntil') }}</strong>
-          <time>{{ format(status.cooldownUntil) }}</time>
-        </div>
-        <div v-if="status.lastError" class="last-error">
-          <div class="row">
-            <strong>{{ t('tasks.scriptLastError') }}</strong
-            ><time>{{ format(status.lastErrorAt) }}</time>
-          </div>
-          <pre>{{ status.lastError }}</pre>
-        </div>
-        <pre v-if="status.logs?.length">{{ status.logs.join('\n') }}</pre>
-        <div v-if="status.pending && !status.running" class="row">
-          <el-button size="small" :disabled="busy" @click="settleDelivery('ack')">{{
-            t('tasks.scriptAck')
-          }}</el-button>
-          <el-button size="small" :disabled="busy" @click="settleDelivery('discard')">{{
-            t('tasks.scriptDiscard')
-          }}</el-button>
-        </div>
-      </template>
-    </div>
+    <TaskScriptLog
+      v-model="logVisible"
+      :task-id="taskId"
+      :task-name="task.name"
+      :check-id="selectedCheck"
+      :status="status"
+      :error="error"
+      :busy="busy"
+      @settle="settleDelivery"
+    />
     <TaskScriptGuide v-model="guideVisible" />
   </section>
 </template>
 
 <style scoped>
-.script-editor,
-.run-log {
+.script-editor {
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -413,7 +377,6 @@ defineExpose({ refresh, flush, beginCheck, showFailure, status })
 }
 .cron :deep(input),
 code,
-pre,
 .source :deep(textarea) {
   font:
     13px/1.65 Consolas,
@@ -421,31 +384,6 @@ pre,
 }
 .actions {
   justify-content: space-between;
-}
-.run-log {
-  padding: 12px;
-  box-sizing: border-box;
-  border-radius: var(--radius-md, 8px);
-  background: var(--el-fill-color-light);
-  overflow-wrap: anywhere;
-}
-.run-log time {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-.run-log p {
-  margin: 0;
-  white-space: pre-wrap;
-}
-.run-log pre {
-  margin: 0;
-  padding: 0;
-  background: transparent;
-}
-.last-error {
-  display: grid;
-  gap: 6px;
-  color: var(--el-color-danger);
 }
 .code-box {
   border: 1px solid var(--border-primary);
@@ -494,15 +432,5 @@ pre,
 }
 .result-toggle:hover {
   color: var(--el-color-primary);
-}
-pre {
-  padding: 12px;
-  max-height: 260px;
-  overflow: auto;
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--el-fill-color-light);
-  border-radius: 8px;
 }
 </style>

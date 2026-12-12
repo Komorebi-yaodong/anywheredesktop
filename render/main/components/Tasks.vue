@@ -1207,12 +1207,20 @@ async function openTaskChat(logFile, conversationId = '') {
                                             <div v-if="!recentHistory.length" class="no-history">
                                                 {{ t(showingChecks ? 'tasks.scriptNoRun' : 'tasks.noExecutionHistory') }}
                                             </div>
-                                            <div v-for="(log, i) in recentHistory" :key="i" class="history-item" :class="{ 'script-check': showingChecks }">
+                                            <div v-for="(log, i) in recentHistory" :key="log.id || i" class="history-item"
+                                                :class="{ 'script-check': showingChecks }"
+                                                :role="showingChecks ? 'button' : undefined"
+                                                :tabindex="showingChecks ? 0 : undefined"
+                                                :aria-haspopup="showingChecks ? 'dialog' : undefined"
+                                                @click="showingChecks && scriptEditor?.openLog(log.id)"
+                                                @keydown.enter.prevent="showingChecks && scriptEditor?.openLog(log.id)"
+                                                @keydown.space.prevent="showingChecks && scriptEditor?.openLog(log.id)">
                                                 <span class="log-time">{{ formatTime(log.time) }}</span>
                                                 <template v-if="showingChecks">
                                                     <span class="check-source">{{ log.manual == null ? '—' : t(log.manual ? 'tasks.scriptManual' : 'tasks.scriptAuto') }}</span>
                                                     <el-tag size="small" :type="checkColors[log.outcome]">{{ t('tasks.' + checkLabels[log.outcome]) }}</el-tag>
                                                     <span class="check-message">{{ log.message }}</span>
+                                                    <span v-if="log.requestCount" class="check-source">{{ t('tasks.scriptRequestCount', {count: log.requestCount}) }}</span>
                                                 </template>
                                                 <template v-else>
                                                     <el-tag size="small"
@@ -1614,7 +1622,7 @@ html.dark .task-window-toggle.el-button.is-text[aria-pressed="true"] {
 
 /* ====== 执行记录列表 ====== */
 .log-card .task-card-header { flex-wrap: wrap; }
-.history-item.script-check { flex-wrap: wrap; gap: 6px 12px; }
+.history-item.script-check { flex-wrap: wrap; gap: 6px 12px; cursor: pointer; }
 .check-source { color: var(--text-secondary); }
 .check-message { flex: 1 1 120px; color: var(--text-primary); overflow-wrap: anywhere; white-space: pre-wrap; }
 .history-list {

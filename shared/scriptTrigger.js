@@ -44,7 +44,7 @@ export const scriptFields = {
   script: {
     type: 'string',
     description:
-      'Full JavaScript source: async function main(ctx) { return {trigger:true, data:{text:"Hello"}} }. Only trigger:true wakes AI. Pass data fields with matching placeholders. Optional nextState becomes ctx.state; top-level message is log-only. Use await ctx.http.get(url), ctx.http.post(url, body, {headers}) or ctx.http.request({url, method, headers, body}) for HTTP(S) or ctx.fs.readText(relativePath) in the task folder. For Streamable HTTP MCP POST include Accept: application/json, text/event-stream. Throw on failure. Never embed credentials.'
+      'Full JavaScript source: async function main(ctx) { return {trigger:true, data:{text:"Hello"}} }. Only trigger:true wakes AI. Pass data fields with matching placeholders. Optional nextState becomes ctx.state; top-level message is log-only. Use await ctx.http.get(url), ctx.http.post(url, body, {headers}) or ctx.http.request({url, method, headers, body}) for HTTP(S) or ctx.fs.readText(relativePath) in the task folder. Throw on failure. Never embed credentials.'
   },
   script_interval_seconds: {
     type: 'integer',

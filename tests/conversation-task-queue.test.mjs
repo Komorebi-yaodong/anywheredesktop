@@ -10,7 +10,7 @@ const between = (start, end) => {
   return source.slice(a, b)
 }
 const normalize = between('const normalizePendingInputBuffer =', '  .filter(Boolean);') + '  .filter(Boolean);'
-const drain = between('const drainBufferIntoHistory =', plugin ? 'const resolveProviderByModelValue =' : 'const isAbortError =')
+const drain = between('let scheduledQueueMutationTail =', plugin ? 'const resolveProviderByModelValue =' : 'const isAbortError =')
 const task = between('const conversationTaskReady =', 'const getSessionDataAsObject =')
 const ref = value => ({value})
 const copy = value => JSON.parse(JSON.stringify(value))
@@ -25,7 +25,7 @@ function harness() {
     pendingAppendBuffer: ref([]), currentTaskConfig: ref(null),
     currentConversationStorage: ref({conversationId: 'target'}),
     prompt: ref('unsent draft'), fileList: ref(['draft attachment']),
-    loading: ref(false), compacting: ref(false), isPreparingSend: ref(false), isMcpLoading: ref(false), isClosingWindow: ref(false),
+    conversationLeasePending: ref(false), loading: ref(false), compacting: ref(false), isPreparingSend: ref(false), isMcpLoading: ref(false), isClosingWindow: ref(false),
     desktopTakeoverPending: ref(false), controlTransferPending: ref(false), mobileControlActive: ref(false),
     activeRemoteCommand: ref(null), activeLocalExecution: ref(null), activeAssistantTurnMeta: null, remoteCommandExecutionPromise: null,
     sessionMutationVersion: 0, scheduledTaskQueueSaving: 0, isFlushingAppendBuffer: false,
@@ -97,12 +97,20 @@ const roundTrip = h.api.normalizePendingInputBuffer(copy(h.c.pendingAppendBuffer
 assert.equal(roundTrip[1].taskConfig.id, 'b'); assert.equal(roundTrip[0].requestId, 'a')
 h.c.pendingAppendBuffer.value = roundTrip
 h.c.loading.value = true; const owner = {controller: {signal: {aborted: false}}}; h.c.activeAssistantTurnMeta = owner
-assert.equal(await h.api.drainBufferIntoHistory({toolBoundaryTurn: owner}), false, 'tasks never merge at a tool boundary')
-assert.equal(h.c.pendingAppendBuffer.value.length, 2)
+assert.equal(await h.api.drainBufferIntoHistory({toolBoundaryTurn: owner}), true, 'admit tasks at the next complete tool boundary')
+assert.equal(h.c.pendingAppendBuffer.value.length, 0)
+assert.deepEqual(Array.from(owner.bufferedScheduledTasks, item => item.requestId), ['a', 'b'])
+assert.equal(h.runs.length, 0, 'the current turn retains the executor')
+assert.deepEqual(h.c.fullHistory.value.slice(1).map(item => item.scheduledTaskRequestId), ['a', 'b'])
 h.c.loading.value = false; h.c.activeAssistantTurnMeta = null
-await h.api.flushAppendBuffer(); await h.api.flushAppendBuffer()
-assert.deepEqual(h.runs.map(run => run.config.id), ['a', 'b'])
-assert.equal(h.runs[0].history.some(m => m.content?.includes('instruction b')), false)
+await h.api.flushAppendBuffer()
+assert.equal(h.runs.length, 0, 'consumed entries are not replayed')
+const idle = harness()
+await idle.api.handleConversationTask(idle.input('a'))
+await idle.api.handleConversationTask(idle.input('b'))
+await idle.api.flushAppendBuffer(); await idle.api.flushAppendBuffer()
+assert.deepEqual(idle.runs.map(run => run.config.id), ['a', 'b'])
+assert.equal(idle.runs[0].history.some(m => m.content?.includes('instruction b')), false)
 
 const fifo = harness()
 fifo.c.pendingAppendBuffer.value.push({kind: 'input', text: 'earlier input', files: []})
@@ -162,13 +170,15 @@ if (!plugin) {
 }
 
 // Evaluate the actual auto-close condition with queue/save/control variations.
-const closeIf = source.match(/if \((currentTaskConfig\.value\.autoClose[^\n]+)\) \{\s*window\.api\.windowControl\('close-window'\)/)
+const closeIf = source.match(/if \((finishingTask\.autoClose[^\n]+)\) \{\s*window\.api\.windowControl\('close-window'\)/)
 assert.ok(closeIf)
 const canClose = c => vm.runInNewContext(closeIf[1], c)
-const closeContext = {currentTaskConfig: ref({autoClose: true}), pendingAppendBuffer: ref([{}]), scheduledTaskQueueSaving: 0, mobileControlActive: ref(false), controlTransferPending: ref(false)}
+const closeContext = {finishingTask: {autoClose: true}, turnMeta: {}, pendingAppendBuffer: ref([{}]), scheduledTaskQueueSaving: 0, mobileControlActive: ref(false), controlTransferPending: ref(false)}
 assert.equal(canClose(closeContext), false)
 closeContext.pendingAppendBuffer.value = []; closeContext.scheduledTaskQueueSaving = 1; assert.equal(canClose(closeContext), false)
 closeContext.scheduledTaskQueueSaving = 0
 if (!plugin) {closeContext.mobileControlActive.value = true; assert.equal(canClose(closeContext), false); closeContext.mobileControlActive.value = false}
 assert.equal(canClose(closeContext), true)
+closeContext.turnMeta.bufferedScheduledTasks = [{}]
+assert.equal(canClose(closeContext), false)
 console.log(`PASS ${plugin ? 'uTools' : 'Desktop'} actual renderer durable admission/remote control/transfer/FIFO/independent tasks/dedup/restart/busy states/save failures/drafts/auto-close`)

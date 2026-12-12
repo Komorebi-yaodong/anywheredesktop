@@ -7,7 +7,7 @@ const block = source.slice(start, source.indexOf('export function startTaskSched
 const task = {conversationId: 'fixture', triggerType: 'single'}
 const processedRunSlots = new Map()
 let runs = 0, saves = 0
-const dataApi = {getConfig: async () => ({config: {tasks: {task}}}), updateConfigWithoutFeatures: async () => {saves++}}
+const dataApi = {getConfig: async () => ({config: {tasks: {task}}}), recordTaskSchedulerRuns: async updates => {assert.equal(updates[0][0], 'task'); saves++}}
 const c = {Date, Object, console: {warn() {}, error() {}}, isChecking: false, processedRunSlots,
   reconcileTaskDeviceState: () => ({enabled: true, changed: false}), getDueRunSlotKey: () => processedRunSlots.size ? null : 'slot',
   runTaskById: async () => {runs++; return {success: false, reason: 'task_receipt_timeout'}},

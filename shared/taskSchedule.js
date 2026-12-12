@@ -1,3 +1,5 @@
+import { scriptFields, scriptSchedulePatch } from './scriptTrigger.js'
+
 export function normalizeScheduleTime(value) {
   if (typeof value !== 'string') return ''
   const match = value.trim().match(/^(\d{1,2}):(\d{2})$/)
@@ -97,6 +99,8 @@ export function taskCalendarSummary(task) {
 
 export function applyMcpTaskSchedule(current, input, creating = false) {
   const type = input.schedule_type || current.triggerType
+  if (type === 'script') return scriptSchedulePatch(current, input)
+  if (Object.keys(scriptFields).some(key => input[key] !== undefined)) throw new Error('script_fields_require_script_schedule')
   if (!['interval', 'daily', 'weekly', 'monthly', 'single'].includes(type))
     throw new Error('unknown_schedule_type')
   if (input.daily_times !== undefined && type !== 'daily')

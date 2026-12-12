@@ -164,7 +164,8 @@ getDroppedFilePath: (file) => {
 
   coderedirect: (label = '', payload = null) =>
     electronAPI.ipcRenderer.invoke('data:coderedirect', label, payload),
-  runTaskNow: (taskId = '') => electronAPI.ipcRenderer.invoke('data:runTaskNow', taskId),
+  scriptTask: (action, id, input = {}) => invokeOrThrow('task:script', action, id, toPlainPayload(input)),
+  runTaskNow: (taskId = '') => invokeOrThrow('data:runTaskNow', taskId),
 
   createChatCompletion: (params = {}) =>
     electronAPI.ipcRenderer.invoke('chat:createCompletion', params),

@@ -1,6 +1,7 @@
+import { scriptRevision } from './scriptTriggerRuntime.js'
 import { reconcileTaskDeviceState } from './task_devices.js'
 
-export async function runTaskById({ taskId = '', dataApi, openWindow, runConversation = async input => (await import('../windowManager.js')).runTaskInConversation(input) } = {}) {
+export async function runTaskById({ taskId = '', dataApi, openWindow, scriptEvent, runConversation = async input => (await import('../windowManager.js')).runTaskInConversation(input) } = {}) {
   const normalizedTaskId = typeof taskId === 'string' ? taskId.trim() : ''
   if (!normalizedTaskId) {
     return {
@@ -29,7 +30,7 @@ export async function runTaskById({ taskId = '', dataApi, openWindow, runConvers
   const fullConfig =
     configResult?.config && typeof configResult.config === 'object' ? configResult.config : {}
   const tasks = fullConfig?.tasks && typeof fullConfig.tasks === 'object' ? fullConfig.tasks : {}
-  const task = tasks[normalizedTaskId]
+  let task = tasks[normalizedTaskId]
 
   if (!task || typeof task !== 'object') {
     return {
@@ -47,6 +48,18 @@ export async function runTaskById({ taskId = '', dataApi, openWindow, runConvers
       reason: 'task_not_enabled_on_current_device',
       taskId: normalizedTaskId
     }
+  }
+
+  // No raw template or script code may be dispatched by a manual/ordinary run.
+  if (task.triggerType === 'script' || scriptEvent) {
+    if (!scriptEvent || task.triggerType !== 'script' || scriptRevision(task) !== scriptEvent.revision) {
+      return { success: false, reason: 'script_check_or_review_required' }
+    }
+    task = { ...task, description: scriptEvent.prompt, scriptEventId: scriptEvent.eventId }
+    delete task.script
+  } else if (task.script !== undefined) {
+    task = {...task}
+    delete task.script
   }
 
   if (task.promptKey === '' && !task.conversationId) return {success: false, reason: 'task_conversation_required', taskId: normalizedTaskId}

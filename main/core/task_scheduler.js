@@ -120,7 +120,7 @@ function getDueRunSlotKey(taskId, task, now, nowDate) {
   return null
 }
 
-async function checkTasks({ dataApi, openWindow } = {}) {
+async function checkTasks({ dataApi, openWindow, scripts } = {}) {
   if (isChecking) return
   isChecking = true
 
@@ -128,6 +128,7 @@ async function checkTasks({ dataApi, openWindow } = {}) {
     const configResult = await dataApi.getConfig()
     const config = configResult?.config && typeof configResult.config === 'object' ? configResult.config : {}
     const tasks = config?.tasks && typeof config.tasks === 'object' ? config.tasks : {}
+    scripts?.tick(tasks)
     let needsUpdate = false
     const receiptUpdates = new Map()
 
@@ -136,6 +137,7 @@ async function checkTasks({ dataApi, openWindow } = {}) {
       const nowDate = new Date(now)
       const task = tasks[taskId]
 
+      if (task?.triggerType === 'script') continue
       const deviceState = reconcileTaskDeviceState(task)
       if (!deviceState.enabled) continue
       needsUpdate = needsUpdate || deviceState.changed
@@ -183,7 +185,7 @@ async function checkTasks({ dataApi, openWindow } = {}) {
   }
 }
 
-export function startTaskScheduler({ dataApi, openWindow } = {}) {
+export function startTaskScheduler({ dataApi, openWindow, scripts } = {}) {
   if (schedulerTimer) {
     return {
       ok: true,
@@ -209,11 +211,11 @@ export function startTaskScheduler({ dataApi, openWindow } = {}) {
   }
 
   schedulerTimer = setInterval(() => {
-    void checkTasks({ dataApi, openWindow })
+    void checkTasks({ dataApi, openWindow, scripts })
   }, CHECK_INTERVAL_MS)
   schedulerTimer.unref?.()
 
-  void checkTasks({ dataApi, openWindow })
+  void checkTasks({ dataApi, openWindow, scripts })
 
   console.info('[Task Scheduler] started')
   return {

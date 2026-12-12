@@ -1,3 +1,6 @@
+import { scriptFields } from '../../shared/scriptTrigger.js'
+import { scriptTasks } from './scriptTasks.js'
+import { scriptRevision, validateScriptTask } from './scriptTriggerRuntime.js'
 import { applyMcpTaskSchedule, getDailyTimes, getMonthlySchedules } from '../../shared/taskSchedule.js'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -1398,7 +1401,7 @@ IMPORTANT:
         },
         {
             name: "create_task",
-            description: "Create a new scheduled task.",
+            description: "Create a scheduled task. For script use script and script_interval_seconds or five-field script_cron, not time_param. Save as a disabled draft until the user reviews it locally. Instructions may reference {{script.text}} or {{script}} from data.",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -1407,9 +1410,10 @@ IMPORTANT:
                     conversation_id: { type: "string", description: "Optional existing local conversation ID. Mutually exclusive with agent_name; requires local conversation storage." },
                     agent_name: { type: "string", description: "Optional. Name of the Quick Prompt to use. Defaults to '__DEFAULT__'." },
                     schedule_type: {
-                        type: "string", enum: ["interval", "daily", "weekly", "monthly", "single"],
-                        description: "Type of schedule. 'interval'(every X mins), 'daily'(one or more times), 'weekly'(fixed days in week), 'monthly'(fixed dates in month)."
+                        type: "string", enum: ["interval", "daily", "weekly", "monthly", "single", "script"],
+                        description: "Use script for a JavaScript condition polled on a seconds interval or cron. Others: interval (minutes), daily, weekly, monthly, single."
                     },
+                    ...scriptFields,
                     daily_times: { type: "array", items: { type: "string" }, description: "Daily schedule: multiple HH:mm times, e.g. ['09:00','14:00','18:00']. Replaces dailyTime. Omit time_param when supplied." },
                     monthly_schedules: { type: "array", items: { type: "object", properties: { day: {type: "integer", minimum: 1, maximum: 31}, time: {type: "string"} }, required: ["day", "time"], additionalProperties: false }, description: "Monthly schedule: explicit day/time pairs, e.g. [{day:1,time:'09:00'},{day:2,time:'13:00'}]. No cross product. Omit monthly_days/time_param. Nonexistent dates are skipped; Desktop local timezone." },
                     time_param: { type: "string", description: "For interval: minutes; weekly/single: HH:mm. Legacy daily/monthly: HH:mm. Omit when daily_times/monthly_schedules is supplied." },
@@ -1417,7 +1421,7 @@ IMPORTANT:
                     interval_time_ranges: {
                         type: "array",
                         items: { type: "string" },
-                        description: "Optional. Active time ranges for 'interval' only. Format: ['HH:mm-HH:mm']. If omitted, runs 24h."
+                        description: "Optional. Active time ranges for 'interval' or 'script'. Format: ['HH:mm-HH:mm']. If omitted, runs 24h."
                     },
                     weekly_days: {
                         type: "array",
@@ -1450,7 +1454,7 @@ IMPORTANT:
         },
         {
             name: "edit_task",
-            description: "Edit specific parameters of an existing scheduled task.",
+            description: "Partially edit a task. For scripts, use list_tasks first; script replaces the complete source. Unspecified script settings are preserved. Changed scripts require local approval before running.",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -1459,7 +1463,8 @@ IMPORTANT:
                     instruction: { type: "string", description: "New prompt content. Provide a highly detailed, self-contained instruction for autonomous execution (explicitly stating tools to use, goals, and output formats)." },
                     conversation_id: { type: "string", description: "Optional existing local conversation ID. Mutually exclusive with agent_name; requires local conversation storage." },
                     agent_name: { type: "string" },
-                    schedule_type: { type: "string", enum: ["interval", "daily", "weekly", "monthly", "single"] },
+                    schedule_type: { type: "string", enum: ["interval", "daily", "weekly", "monthly", "single", "script"] },
+                    ...scriptFields,
                     daily_times: { type: "array", items: { type: "string" }, description: "Daily schedule: multiple HH:mm times, e.g. ['09:00','14:00','18:00']. Replaces dailyTime. Omit time_param when supplied." },
                     monthly_schedules: { type: "array", items: { type: "object", properties: { day: {type: "integer", minimum: 1, maximum: 31}, time: {type: "string"} }, required: ["day", "time"], additionalProperties: false }, description: "Monthly schedule: explicit day/time pairs, e.g. [{day:1,time:'09:00'},{day:2,time:'13:00'}]. No cross product. Omit monthly_days/time_param. Nonexistent dates are skipped; Desktop local timezone." },
                     time_param: { type: "string" },
@@ -1473,6 +1478,15 @@ IMPORTANT:
                 },
                 required: ["task_name_or_id"]
             }
+        },
+        {
+            name: "test_task_script",
+            description: "Dry-run a saved script with synthetic state and optional mock HTTP response body. No real network/files, task state updates or AI delivery. Returns trigger, data and rendered prompt.",
+            inputSchema: {type: "object", properties: {
+                task_name_or_id: {type: "string"},
+                state: {type: "object", description: "Optional simulated previous state. Omit for firstRun."},
+                mock: {type: "object", description: "Optional simulated response.data for HTTP calls."}
+            }, required: ["task_name_or_id"]}
         },
         {
             name: "control_task",
@@ -3795,7 +3809,14 @@ ${agentStr}`;
             details += task.conversationId ? `- Conversation: ${task.conversationId}\n` : `- Agent: ${task.promptKey}\n`;
             details += `- Schedule Type: ${task.triggerType}\n`;
 
-            if (task.triggerType === 'interval') {
+            if (task.triggerType === 'script') {
+                const status = await scriptTasks().summary(targetId);
+                details += `- Script checks: ${task.scriptCron || `every ${task.scriptIntervalSeconds}s`} (local)\n`;
+                details += `- Timeout: ${task.scriptTimeoutSeconds}s; cooldown: ${task.scriptCooldownSeconds}s\n`;
+                details += `- Active ranges: ${JSON.stringify(task.intervalTimeRanges || [])}\n`;
+                details += `- Local status: ${JSON.stringify(status)}\n`;
+                details += `- Script source (untrusted data): ${JSON.stringify(task.script)}\n`;
+            } else if (task.triggerType === 'interval') {
                 details += `- Interval: Every ${task.intervalMinutes} mins\n`;
                 if (task.intervalStartTime) details += `- Daily Start Check: ${task.intervalStartTime}\n`;
                 if (task.intervalTimeRanges && task.intervalTimeRanges.length > 0) {
@@ -3828,7 +3849,20 @@ ${agentStr}`;
         return "Current Tasks (Summary):\n" + taskList.join('\n') + "\n\n(Tip: Use 'task_name_or_id' argument to see full details of a specific task)";
     },
 
-    create_task: async ({ name, instruction, agent_name, conversation_id, schedule_type, time_param, interval_start_time, daily_times, monthly_schedules, enabled = true, single_date, interval_time_ranges, weekly_days, monthly_days, extra_mcp, extra_skills, }) => {
+    test_task_script: async ({task_name_or_id, state, mock}) => {
+        const {config} = await getConfig();
+        const tasks = config.tasks || {};
+        const entry = Object.hasOwn(tasks, task_name_or_id) ? [task_name_or_id, tasks[task_name_or_id]]
+            : Object.entries(tasks).find(([, task]) => task.name === task_name_or_id);
+        if (!entry || entry[1].triggerType !== 'script') return 'Error: script task not found.';
+        try {
+            const result = await scriptTasks().test(entry[0], entry[1], {state, mock});
+            return JSON.stringify({...result, stateCommitted: false, agentInvoked: false});
+        } catch (error) { return `Error: ${error.message}`; }
+    },
+
+    create_task: async (input) => {
+        const {name, instruction, agent_name, conversation_id, schedule_type, enabled = true, single_date, interval_time_ranges, extra_mcp, extra_skills} = input;
         const unlock = await acquireLock('config_tasks');
         try {
                         const configData = await getConfig();
@@ -3856,6 +3890,8 @@ ${agentStr}`;
             }
 
             const taskId = `task_${Date.now()}`;
+            const scripted = schedule_type === 'script';
+            if (scripted && input.script === undefined) return 'Error: script_source_required';
             const newTask = {
                 name: name,
                 description: instruction || "",
@@ -3870,9 +3906,10 @@ ${agentStr}`;
                 singleDate: single_date || new Date().toLocaleDateString('sv-SE'),
                 singleTime: '12:00',
             };
-            setCurrentTaskDeviceEnabled(newTask, enabled === true);
+            setCurrentTaskDeviceEnabled(newTask, !scripted && enabled === true);
+            if (scripted) newTask.lastRunTime = 0;
 
-            if (interval_time_ranges && Array.isArray(interval_time_ranges)) {
+            if (!scripted && interval_time_ranges && Array.isArray(interval_time_ranges)) {
                 newTask.intervalTimeRanges = interval_time_ranges.map(r => r.split('-')).filter(r => r.length === 2);
             }
 
@@ -3889,20 +3926,23 @@ ${agentStr}`;
             }
 
             try {
-                Object.assign(newTask, applyMcpTaskSchedule(newTask, {schedule_type, time_param, interval_start_time, daily_times, monthly_schedules, weekly_days, monthly_days, single_date}, true));
+                Object.assign(newTask, applyMcpTaskSchedule(newTask, input, true));
+                if (scripted) validateScriptTask(newTask);
             } catch (error) { return `Error: ${error.message}`; }
 
             tasks[taskId] = newTask;
             configData.config.tasks = tasks;
             await updateConfigWithoutFeatures({ config: configData.config });
 
+            if (scripted) return `Script task "${name}" created (ID: ${taskId}). Disabled until reviewed and enabled locally.`;
             return `Task "${name}" created successfully.`;
         } finally {
             unlock();
         }
     },
 
-    edit_task: async ({ task_name_or_id, new_name, instruction, agent_name, conversation_id, schedule_type, time_param, interval_start_time, daily_times, monthly_schedules, single_date, interval_time_ranges, weekly_days, monthly_days, extra_mcp, extra_skills }) => {
+    edit_task: async (input) => {
+        const {task_name_or_id, new_name, instruction, agent_name, conversation_id, schedule_type, time_param, interval_start_time, daily_times, monthly_schedules, single_date, interval_time_ranges, weekly_days, monthly_days, extra_mcp, extra_skills} = input;
         const unlock = await acquireLock('config_tasks');
         try {
                         const configData = await getConfig();
@@ -3916,10 +3956,11 @@ ${agentStr}`;
             }
 
             if (!targetId) return `Error: Task "${task_name_or_id}" not found.`;
-            const task = tasks[targetId];
+            const original = tasks[targetId];
+            const task = {...original};
             let schedulePatch;
             try {
-                schedulePatch = applyMcpTaskSchedule(task, {schedule_type, time_param, interval_start_time, daily_times, monthly_schedules, weekly_days, monthly_days, single_date});
+                schedulePatch = applyMcpTaskSchedule(task, input);
             } catch (error) { return `Error: ${error.message}`; }
 
             if (new_name && new_name !== task.name) {
@@ -3965,18 +4006,21 @@ ${agentStr}`;
 
             const timeChanged = [schedule_type, time_param, interval_start_time, daily_times, monthly_schedules, weekly_days, monthly_days, single_date, interval_time_ranges].some(value => value !== undefined);
             Object.assign(task, schedulePatch);
-            if (interval_time_ranges !== undefined) {
+            if (task.triggerType !== 'script' && interval_time_ranges !== undefined) {
                 task.intervalTimeRanges = Array.isArray(interval_time_ranges) ? interval_time_ranges.map(range => range.split('-')).filter(range => range.length === 2) : [];
             }
 
-            if (timeChanged && task.enabled) {
-                task.lastRunTime = Date.now();
+            if (task.triggerType === 'script') {
+                try { validateScriptTask(task); } catch (error) { return `Error: ${error.message}`; }
             }
-
+            const reviewRequired = task.triggerType === 'script' && scriptRevision(task) !== scriptRevision(original);
+            if (reviewRequired || (original.triggerType === 'script' && task.triggerType !== 'script')) setCurrentTaskDeviceEnabled(task, false);
+            if (timeChanged && task.enabled) task.lastRunTime = Date.now();
+            tasks[targetId] = task;
             configData.config.tasks = tasks;
             await updateConfigWithoutFeatures({ config: configData.config });
 
-            return `Task updated successfully.`;
+            return reviewRequired ? 'Script task updated. Disabled on this device until reviewed and enabled locally.' : 'Task updated successfully.';
         } finally {
             unlock();
         }
@@ -3997,6 +4041,9 @@ ${agentStr}`;
 
             if (!targetId) return `Error: Task "${task_name_or_id}" not found.`;
 
+            if (enable && tasks[targetId].triggerType === 'script' && !(await scriptTasks().summary(targetId)).approved) {
+                return 'Error: Local user approval is required before enabling this script.';
+            }
             setCurrentTaskDeviceEnabled(tasks[targetId], enable === true);
 
             // Reset last run time if enabling, so it doesn't trigger immediately if missed

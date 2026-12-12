@@ -6,10 +6,14 @@ import { ElCheckbox, ElMessage, ElMessageBox } from 'element-plus';
 
 import { getDailyTimes, getMonthlySchedules, normalizeTaskSchedulePatch } from '../../../shared/taskSchedule.js';
 import TaskTimePicker from './TaskTimePicker.vue';
+import TaskScriptEditor from './TaskScriptEditor.vue';
+import { exampleInstruction, scriptDefaults } from '../../../shared/scriptTrigger.js';
 
 const { t, locale } = useI18n();
 const currentConfig = inject('config');
 const activeTaskId = ref(null);
+const scriptEditor = ref(null);
+const scriptTokens = ['{{script.text}}', '{{script}}', '{{task.name}}', '{{time.now}}'];
 
 
 const currentTaskDevice = ref(null);
@@ -32,7 +36,16 @@ async function refreshTaskConfigSilently() {
 async function handleTaskEnabledChange(enabled) {
     if (!activeTaskId.value || !window.api?.setTaskDeviceEnabled) return;
     try {
-        await window.api.setTaskDeviceEnabled(activeTaskId.value, enabled === true);
+        const id = activeTaskId.value;
+        if (enabled && selectedTask.value?.triggerType === 'script') {
+            await taskSaveQueue;
+            const status = await window.api.scriptTask('status', id);
+            if (id !== activeTaskId.value || scriptEditor.value?.dirty || !status.approved || status.pending) {
+                ElMessage.warning(t('tasks.scriptReviewFirst'));
+                return;
+            }
+        }
+        await window.api.setTaskDeviceEnabled(id, enabled === true);
         await refreshTaskConfigSilently();
     } catch (error) {
         ElMessage.error(t('common.saveFailed'));
@@ -331,7 +344,49 @@ async function refreshTasksConfig() {
 // 添加任务
 const showAddDialog = ref(false);
 const showGlobalSettingDialog = ref(false);
-const addTaskForm = reactive({ name: "" });
+const addTaskForm = reactive({ name: "", scripted: false });
+
+async function changeTriggerType(type) {
+    const id = activeTaskId.value;
+    const oldType = selectedTask.value?.triggerType;
+    if (!id || type === oldType) return;
+    if (scriptEditor.value?.dirty) {
+        try { await ElMessageBox.confirm(t('tasks.scriptUnsaved'), t('tasks.triggerScript'), {type:'warning'}); }
+        catch { return; }
+    }
+    if (id !== activeTaskId.value) return;
+    if ((type === 'script' || oldType === 'script') && selectedTask.value.enabled) {
+        await handleTaskEnabledChange(false);
+        if (id !== activeTaskId.value || selectedTask.value.enabled) return;
+    }
+    await atomicSave(config => {
+        const task = config.tasks[id];
+        if (!task) return;
+        task.triggerType = type;
+        if (type === 'script') {
+            for (const [key, value] of Object.entries(scriptDefaults)) task[key] ??= value;
+            if (!task.description?.trim()) task.description = exampleInstruction;
+        }
+    });
+}
+
+async function saveScriptDraft(id, fields, draftBase) {
+    if (id !== activeTaskId.value) throw new Error(t('tasks.scriptReload'));
+    if (selectedTask.value.enabled) {
+        await handleTaskEnabledChange(false);
+        if (id !== activeTaskId.value || selectedTask.value.enabled) throw new Error(t('tasks.scriptReload'));
+    }
+    const snapshot = JSON.parse(JSON.stringify(fields));
+    return atomicSave(config => {
+        if (config.tasks[id]?.triggerType !== 'script') throw new Error(t('tasks.scriptReload'));
+        const task = config.tasks[id];
+        const current = Object.fromEntries(Object.keys(scriptDefaults).map(key => [key, task[key] ?? scriptDefaults[key]]));
+        current.intervalTimeRanges = task.intervalTimeRanges ?? [];
+        if (JSON.stringify(current) !== draftBase) throw new Error(t('tasks.scriptReload'));
+        Object.assign(task, snapshot);
+    });
+}
+
 
 const defaultAssistantRouteOptions = computed(() => ([
     { value: 'superior', label: t('tasks.defaultAssistantRoutes.superior.label') },
@@ -355,6 +410,7 @@ function handleAddTask() {
     }
 
     const taskId = `task_${Date.now()}`;
+    const scripted = addTaskForm.scripted;
 
     const builtinIds = Object.entries(currentConfig.value.mcpServers || {})
         .filter(([, server]) => server.type === 'builtin' && server.isActive !== false)
@@ -363,7 +419,8 @@ function handleAddTask() {
     atomicSave(config => {
         config.tasks[taskId] = {
             name: name,
-            triggerType: 'interval',
+            triggerType: scripted ? 'script' : 'interval',
+            ...(scripted ? scriptDefaults : {}),
             intervalMinutes: 60,
             intervalStartTime: '00:00',
             intervalTimeRanges: [],
@@ -376,7 +433,7 @@ function handleAddTask() {
             singleTime: '12:00',
             promptKey: '__DEFAULT__',
             modelRoute: 'general',
-            description: '',
+            description: scripted ? exampleInstruction : '',
             extraMcp: builtinIds,
             extraSkills: [],
             autoSave: true,
@@ -390,6 +447,7 @@ function handleAddTask() {
     });
 
     addTaskForm.name = "";
+    addTaskForm.scripted = false;
     showAddDialog.value = false;
 }
 
@@ -569,7 +627,18 @@ async function saveTaskSetting(key, value) {
 async function runTaskNow() {
     if (!activeTaskId.value) return;
     try {
-        const result = await window.api.runTaskNow(activeTaskId.value);
+        const id = activeTaskId.value;
+        if (selectedTask.value?.triggerType === 'script') {
+            if (!selectedTask.value.enabled || scriptEditor.value?.dirty) return ElMessage.warning(t('tasks.scriptReviewFirst'));
+            try { await ElMessageBox.confirm(t('tasks.scriptRunConfirm'), t('tasks.triggerScript'), { type:'warning' }); }
+            catch { return; }
+            if (id !== activeTaskId.value) return;
+        }
+        const result = await window.api.runTaskNow(id);
+        if (result?.triggered !== undefined && id === activeTaskId.value) {
+            await scriptEditor.value?.refresh();
+            ElMessage.info(result.triggered ? t('tasks.scriptTriggered') : t('tasks.scriptNoTrigger'));
+        }
         if (result === false || result?.success === false) ElMessage.error(result?.reason || '任务未启动，请检查目标会话与本地存储设置');
     } catch (error) {
         ElMessage.error(error?.message || '任务未启动');
@@ -718,9 +787,9 @@ async function openTaskChat(logFile, conversationId = '') {
                                     <div class="task-card-body">
                                         <el-row :gutter="20">
                                             <el-col :span="24" style="margin-bottom: 15px;">
-                                                <el-radio-group v-model="selectedTask.triggerType"
+                                                <el-radio-group :model-value="selectedTask.triggerType"
                                                     class="trigger-type-group"
-                                                    @change="(val) => saveTaskSetting('triggerType', val)">
+                                                    @change="changeTriggerType">
                                                     <el-radio-button value="single">{{ t('tasks.triggerSingle')
                                                     }}</el-radio-button>
                                                     <el-radio-button value="interval">{{ t('tasks.triggerInterval')
@@ -731,9 +800,14 @@ async function openTaskChat(logFile, conversationId = '') {
                                                     }}</el-radio-button>
                                                     <el-radio-button value="monthly">{{ t('tasks.triggerMonthly')
                                                     }}</el-radio-button>
+                                                    <el-radio-button value="script">{{ t('tasks.triggerScript') }}</el-radio-button>
                                                 </el-radio-group>
                                             </el-col>
 
+                                            <el-col v-if="selectedTask.triggerType === 'script'" :span="24">
+                                                <TaskScriptEditor :key="activeTaskId" ref="scriptEditor" :task-id="activeTaskId"
+                                                    :task="selectedTask" :save="saveScriptDraft" />
+                                            </el-col>
                                             <template v-if="selectedTask.triggerType === 'single'">
                                                 <el-col :span="12">
                                                     <el-form-item :label="t('tasks.singleDateLabel')">
@@ -929,7 +1003,14 @@ async function openTaskChat(logFile, conversationId = '') {
                                             </el-select>
                                         </el-form-item>
 
-<el-form-item :label="t('tasks.promptContentLabel')"
+                                        <div v-if="selectedTask.triggerType === 'script'" class="script-prompt-help">
+                                            <span>{{ t('tasks.scriptInsert') }}</span>
+                                            <el-button v-for="token in scriptTokens" :key="token" size="small" plain
+                                                @click="saveTaskSetting('description', (selectedTask.description || '') + token)">
+                                                {{ token }}
+                                            </el-button>
+                                        </div>
+                                        <el-form-item :label="t('tasks.promptContentLabel')"
                                             class="task-desc-form-item">
                                             <el-scrollbar max-height="220px" class="task-textarea-scrollbar">
                                                 <el-input v-model="selectedTask.description" type="textarea"
@@ -1084,6 +1165,7 @@ async function openTaskChat(logFile, conversationId = '') {
                     <el-input v-model="addTaskForm.name" :placeholder="t('tasks.addDialogNamePlaceholder')"
                         @keyup.enter="handleAddTask" />
                 </el-form-item>
+                <el-checkbox v-model="addTaskForm.scripted">{{ t('tasks.scriptNew') }}</el-checkbox>
             </el-form>
             <template #footer>
                 <el-button @click="showAddDialog = false">{{ t('common.cancel') }}</el-button>
@@ -1624,6 +1706,16 @@ html.dark .task-textarea-scrollbar :deep(.el-scrollbar__thumb:hover) {
     font-size: 12px;
 }
 
+.script-prompt-help {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+    color: var(--text-secondary);
+    font-size: 12px;
+}
+.script-prompt-help .el-button { margin: 0; }
 .trigger-type-group {
     display: flex;
     width: 100%;

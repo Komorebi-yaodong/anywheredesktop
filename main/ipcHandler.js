@@ -4,6 +4,8 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import { serializeError, serializeIpcPayload } from './dataConverter.js'
+import { scriptTasks } from './core/scriptTasks.js'
+import { scriptRevision, validateScriptTask } from './core/scriptTriggerRuntime.js'
 import { runTaskById } from './core/task_runner.js'
 import { getQuickAssistantWeight, recordQuickAssistantUsage } from './core/quickAssistantUsage.js'
 import { createConversationMetadataRouter } from './core/conversationMetadataRouter.js'
@@ -849,7 +851,28 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
   })
 
   handleInvoke('task:conversationReceipt', (event, input = {}) => completeConversationTask(getWindowRefByWebContentsId(event.sender.id), input))
+  handleInvoke('task:script', async (event, action, id, payload = {}) => {
+    const main = getWindowByRef('main')
+    if (!main || event.sender !== main.webContents || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) {
+      throw new Error('script_main_window_required')
+    }
+    const service = scriptTasks()
+    const task = (await dataApi.getConfig()).config.tasks?.[id]
+    if (task?.triggerType !== 'script') throw new Error('script_task_required')
+    if (action === 'status') return service.status(id)
+    if (action === 'validate') { validateScriptTask({...task, ...payload.draft}); return true }
+    if (action === 'test') return service.test(id, {...task, ...payload.draft}, {mock: payload.mock, state: payload.state})
+    if (action === 'approve') return service.approve(id, payload.revision, payload.options)
+    if (action === 'initialize') return service.initialize(id, payload.revision)
+    if (['revoke', 'reset', 'ack', 'discard'].includes(action)) return service.changeState(id, payload.revision, action, payload.eventId)
+    throw new Error('unknown_script_action')
+  })
   handleInvoke('data:runTaskNow', async (_event, taskId = '') => {
+    const task = (await dataApi.getConfig()).config.tasks?.[taskId]
+    if (task?.triggerType === 'script') {
+      if (getWindowByRef('main')?.webContents !== _event.sender || !_event.senderFrame || _event.senderFrame !== _event.sender.mainFrame) throw new Error('script_main_window_required')
+      return scriptTasks().run(taskId, scriptRevision(task), true)
+    }
     return runTaskById({ taskId, dataApi, openWindow })
   })
 

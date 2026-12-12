@@ -12,6 +12,7 @@ import {
   preserveLocalRemoteSettings,
   splitLocalRemoteSettings
 } from './remote/configLocal.js'
+import { scriptRevision } from './scriptTriggerRuntime.js'
 import { getBuiltinServers as getBuiltinMcpServers } from './mcp_builtin.js'
 
 import {
@@ -1674,6 +1675,12 @@ export async function removeTaskAppliedDevice(taskId = '', device = {}) {
 }
 
 
+export async function isTaskDeleted(id) {
+  const result = await dbGet(TASKS_DOC_ID)
+  const tasks = result?.doc?.data
+  return result?.ok === true && tasks && typeof tasks === 'object' && !Array.isArray(tasks) && !Object.hasOwn(tasks, id)
+}
+
 export async function recordTaskSchedulerRuns(updates = []) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const existing = await dbGet(TASKS_DOC_ID).then(result => result?.ok ? result.doc : null)
@@ -1682,6 +1689,7 @@ export async function recordTaskSchedulerRuns(updates = []) {
     for (const [id, update] of updates) {
       const task = tasks[id]
       if (!task || typeof task !== 'object') continue
+      if (update.scriptRevision && (task.triggerType !== 'script' || scriptRevision(task) !== update.scriptRevision)) continue
       task.lastRunTime = update.lastRunTime
       task.lastRunSlotKey = update.lastRunSlotKey
       if (update.single && task.triggerType === 'single' && task.singleDate === update.singleDate && task.singleTime === update.singleTime) setCurrentTaskDeviceEnabled(task, false)

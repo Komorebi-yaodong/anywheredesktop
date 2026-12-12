@@ -88,8 +88,11 @@ import { setCurrentTaskDeviceEnabled } from './core/task_devices.js'
 import { getQuickAssistantWeight, recordQuickAssistantUsage } from './core/quickAssistantUsage.js'
 
 
-import { applyNetworkProxyConfig, installRequestHeaderBridge } from './core/net.js'
-import { startTaskScheduler } from './core/task_scheduler.js'
+import { applyNetworkProxyConfig, installRequestHeaderBridge, fetchWithProxy } from './core/net.js'
+import { startTaskScheduler, stopTaskScheduler } from './core/task_scheduler.js'
+import { runTaskById } from './core/task_runner.js'
+import { createScriptTasks, setScriptTasks } from './core/scriptTasks.js'
+import createScriptWorker from './core/scriptTriggerWorker.js?nodeWorker'
 import { createDatabaseBackupScheduler, takeDatabaseRecoveryNotice } from './core/databaseBackups.js'
 
 let appTray = null
@@ -97,6 +100,7 @@ let trayConversationSignature = ''
 let trayConversationIcons = null
 let appQuitStarted = false
 let configurationBackups = null
+let scriptService = null
 
 let remoteShutdownPromise = null
 let remoteShutdownCompleted = false
@@ -758,6 +762,8 @@ async function triggerPromptShortcut(promptKey = '') {
 
 
 function beginAppQuit() {
+  stopTaskScheduler()
+  scriptService?.stop()
   if (appQuitStarted) return remoteShutdownPromise
   appQuitStarted = true
   configurationBackups?.stop()
@@ -1062,7 +1068,22 @@ app.whenReady().then(async () => {
   powerMonitor.on('resume', () => {
     void configurationBackups.check().catch(error => console.warn('[config-backup] resume failed:', error?.code || 'backup_failed'))
   })
-  startTaskScheduler({ dataApi, openWindow })
+  scriptService = createScriptTasks({
+    directory: path.join(app.getPath('userData'), 'script-trigger-v1'),
+    createWorker: createScriptWorker,
+    api: {
+      safeStorage,
+      fetch: fetchWithProxy,
+      confirmDeleted: dataApi.isTaskDeleted,
+      recordRun: (id, revision, at) => dataApi.recordTaskSchedulerRuns([[id, {
+        lastRunTime: at, lastRunSlotKey: `script:${at}`, scriptRevision: revision
+      }]])
+    },
+    getTask: async id => (await dataApi.getConfig()).config.tasks?.[id],
+    deliver: (taskId, scriptEvent) => runTaskById({ taskId, scriptEvent, dataApi, openWindow })
+  })
+  setScriptTasks(scriptService)
+  startTaskScheduler({ dataApi, openWindow, scripts: scriptService })
   await remoteGateway.configure(initialRuntime?.config || {}).catch((error) => {
     console.error('remote-gateway:startup-failed', error?.message || error)
   })

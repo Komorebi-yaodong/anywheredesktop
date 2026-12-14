@@ -226,7 +226,8 @@ export function normalizeRemoteSettings(config = {}) {
     enabled: source.enabled === true,
     host: normalizeHost(source.host),
     port: normalizePort(source.port),
-    publicEndpoint
+    publicEndpoint,
+    ...(typeof source.smartConnect === 'boolean' ? { smartConnect: source.smartConnect } : {})
   }
 }
 
@@ -236,6 +237,7 @@ export function sanitizeRemoteSettingsForConfig(settings = {}) {
     enabled: normalized.enabled,
     host: normalized.host,
     port: normalized.port,
-    publicEndpoint: normalized.publicEndpoint
+    publicEndpoint: normalized.publicEndpoint,
+    ...(typeof normalized.smartConnect === 'boolean' ? { smartConnect: normalized.smartConnect } : {})
   }
 }

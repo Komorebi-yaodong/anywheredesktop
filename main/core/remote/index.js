@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { startConnect } from './connect.js'
 
 
 import {createBusinessProtocol} from './businessProtocol.js'
@@ -252,6 +253,7 @@ export function createRemoteGateway({
   onStatusChanged = null,
   onPairingCreated = null,
   getLanAddresses = getLanIpv4Addresses,
+  openConnect = startConnect,
   logger = console
 } = {}) {
   if (!app || typeof app.getPath !== 'function') throw new Error('remote_app_required')
@@ -266,6 +268,7 @@ export function createRemoteGateway({
   let operationQueue = Promise.resolve()
   let pairingQueue = Promise.resolve()
   let identityCache = null
+  let smartRoute = null
   let tlsCache = null
   const pairings = new Map()
   const pairingAttempts = new Map()
@@ -499,6 +502,37 @@ export function createRemoteGateway({
     return rotated
   }
 
+  async function authorizeStream(matches) {
+    for (const pairing of pairings.values()) {
+      if (pairing.expiresAtMs > Date.now() && matches(Buffer.from(pairing.pairingChallenge, 'base64url'))) return true
+    }
+    const { devices } = await readDevices()
+    for (const device of devices) {
+      const secret = getRootSecret(device)
+      try { if (matches(secret)) return true } finally { secret.fill(0) }
+    }
+    return false
+  }
+
+  async function configureConnect(enabled) {
+    if (!enabled) {
+      const old = smartRoute
+      smartRoute = null
+      await old?.close().catch(() => {})
+      return
+    }
+    if (smartRoute) return
+    try {
+      const key = 'remote:connect:seed:v1'
+      const stored = await storageGet(key, null)
+      const seed = stored ? Buffer.from(decryptLocalSecret(stored), 'base64url') : crypto.randomBytes(32)
+      if (!stored) await storageSet(key, encryptLocalSecret(seed.toString('base64url')))
+      smartRoute = await openConnect({ seed, server, authorize: authorizeStream })
+    } catch {
+      log('warn', 'smart connection unavailable', { code: 'remote_connect_unavailable' })
+    }
+  }
+
   async function refreshPairingTransport() {
     const lanAddresses = getLanAddresses()
     const previousFingerprint = runtime.certificateFingerprint
@@ -515,9 +549,9 @@ export function createRemoteGateway({
     const endpoints = buildEndpoints(configuredSettings, { cert: tls.cert, lanAddresses })
     const uncoveredLan = !certificateCoversLanAddresses(tls.cert, lanAddresses)
     runtime = { ...runtime, endpoints, certificateFingerprint: tls.fingerprint,
-      lastError: uncoveredLan ? 'remote_certificate_lan_address_changed' : '' }
+      lastError: uncoveredLan && !smartRoute ? 'remote_certificate_lan_address_changed' : '' }
     notifyStatus()
-    if (!endpoints.length) throw remoteError(uncoveredLan
+    if (!endpoints.length && !smartRoute) throw remoteError(uncoveredLan
       ? 'remote_certificate_lan_address_changed' : 'remote_endpoint_unavailable')
   }
 
@@ -825,6 +859,7 @@ export function createRemoteGateway({
       running: runtime.running,
       enabled: configuredSettings.enabled,
       devicesOnline,
+      smartReady: Boolean(smartRoute),
       // UI-facing, read-only diagnostics: these never affect the QR endpoint
       // selection nor the persisted Remote configuration.
       lanAddresses,
@@ -844,7 +879,7 @@ export function createRemoteGateway({
     const pairingCode = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0')
     const pairingChallenge = randomBase64Url(32)
     const expiresAtMs = Date.now() + REMOTE_PAIRING_TTL_MS
-    const endpoint = runtime.endpoints[0]
+    const endpoint = runtime.endpoints[0] || (smartRoute && `https://connect.invalid/${smartRoute.id}`)
     if (!endpoint) throw remoteError('remote_endpoint_unavailable')
 
     const pairingPayload = {
@@ -866,6 +901,7 @@ export function createRemoteGateway({
       d: pairingPayload.desktopId,
       n: pairingPayload.desktopName,
       e: pairingPayload.endpoint,
+      ...(smartRoute && { p: smartRoute.id }),
       // Fallbacks are emitted only from runtime.endpoints: LAN addresses are
       // certificate-covered and public Tunnel addresses keep system TLS.
       endpoints: pairingPayload.endpoints,
@@ -1597,6 +1633,7 @@ export function createRemoteGateway({
           protocolVersion: REMOTE_PROTOCOL_VERSION,
           desktopId: identity.desktopId,
           device: publicDevice(device),
+          connectId: smartRoute?.id || null,
           capabilities: getCapabilities()
         }
       })) {
@@ -1765,6 +1802,7 @@ export function createRemoteGateway({
 
     server = nextServer
     webSocketServer = nextWebSocketServer
+    await configureConnect(settings.smartConnect)
 
     activeSessionManager?.resume?.()
     runtime = {
@@ -1803,6 +1841,7 @@ export function createRemoteGateway({
       throw error
     }
 
+    await configureConnect(false)
     const closingWss = webSocketServer
     const closingServer = server
     webSocketServer = null
@@ -1857,6 +1896,11 @@ export function createRemoteGateway({
     }
 
     if (sameListener) {
+      const previousConnectId = smartRoute?.id
+      await configureConnect(settings.smartConnect)
+      if (previousConnectId !== smartRoute?.id) {
+        broadcastEncryptedEvent('remote.connect.changed', { connectId: smartRoute?.id || null })
+      }
       const lanAddresses = getLanAddresses()
       const tls = await getTlsMaterial(lanAddresses)
       activeSessionManager?.resume?.()

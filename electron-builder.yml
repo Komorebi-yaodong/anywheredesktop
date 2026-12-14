@@ -11,6 +11,7 @@ files:
   - '!dist/**'
   - '!release/**'
   - '!tests/**'
+  - '!services/connect/**'
   - '!coverage/**'
   - '!{jest.config.*,vitest.config.*,playwright.config.*}'
   - '!node_modules/{fluent-ffmpeg,pngjs}/coverage/**'
@@ -23,6 +24,7 @@ files:
   - '!项目AGENT.md'
   - '!**/*.map'
 asarUnpack:
+  - node_modules/@number0/**
   - resources/**
 
 win:

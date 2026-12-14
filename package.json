@@ -133,5 +133,8 @@
       "electron",
       "esbuild"
     ]
+  },
+  "optionalDependencies": {
+    "@number0/iroh": "1.2.0"
   }
 }

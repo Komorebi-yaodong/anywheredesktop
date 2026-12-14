@@ -70,6 +70,7 @@ const visibleAuditEntries = computed(() => auditOpen.value ? auditEntries.value 
 function normalizeSettings(source = {}) {
   return {
     enabled: source.enabled === true,
+    smartConnect: source.smartConnect === true || (!source.enabled && source.smartConnect == null && !source.publicEndpoint),
     host: typeof source.host === 'string' && source.host.trim() ? source.host.trim() : '0.0.0.0',
     port: Number.isInteger(Number(source.port)) ? Number(source.port) : 17860,
     publicEndpoint: typeof source.publicEndpoint === 'string' ? source.publicEndpoint.trim() : ''
@@ -136,8 +137,9 @@ async function saveAndConfigure(enabled = settings.value.enabled) {
     applyConfiguredSettings(status.value, { force: true })
     pairing.value = null
     await refresh()
-    ElMessage.success(next.enabled ? '手机远程服务已启动。' : '手机远程服务已关闭，所有手机连接已断开。')
+    ElMessage.success(next.enabled ? '连接设置已保存' : '手机远程已关闭')
   } catch (error) {
+    applyConfiguredSettings(status.value, { force: true })
     ElMessage.error(statusErrorText(error?.message) || `保存远程服务失败：${error.message || error}`)
   } finally {
     loading.value = false
@@ -258,9 +260,7 @@ defineExpose({ openDialog })
         </div>
         <div class="remote-service-actions">
 
-          <span class="port-label">端口</span>
-          <el-input-number v-model="settings.port" :min="1024" :max="65535" :step="1" :disabled="loading" controls-position="right" />
-          <el-button plain :disabled="loading" @click="saveAndConfigure(settings.enabled)">保存配置</el-button>
+          <el-switch v-model="settings.smartConnect" active-text="智能连接" :disabled="loading" @change="settingsDirty = true; isEnabled && saveAndConfigure(true)" />
           <el-button :type="isEnabled ? 'danger' : 'primary'" :icon="isEnabled ? VideoPause : VideoPlay" :loading="loading" @click="saveAndConfigure(!isEnabled)">
             {{ isEnabled ? '关闭服务' : '启用服务' }}
           </el-button>
@@ -271,11 +271,16 @@ defineExpose({ openDialog })
 
       <section class="advanced-section">
         <button class="section-toggle" type="button" @click="advancedOpen = !advancedOpen">
-          <span>高级：公网连接</span>
-          <span class="toggle-hint">{{ advancedOpen ? '收起' : '配置 Tunnel 或反向代理' }}</span>
+          <span>高级设置</span>
+          <span class="toggle-hint">{{ advancedOpen ? '收起' : '端口与自定义地址' }}</span>
         </button>
         <div v-show="advancedOpen" class="advanced-body">
-          <p>填写 Cloudflare Tunnel、外网穿透或反向代理提供的 HTTPS 地址。</p>
+          <div class="port-settings">
+            <span>本地端口</span>
+            <el-input-number v-model="settings.port" :min="1024" :max="65535" :disabled="loading" controls-position="right" @change="settingsDirty = true" />
+            <el-button plain :disabled="loading" @click="saveAndConfigure(settings.enabled)">保存</el-button>
+          </div>
+          <span>自定义 Tunnel</span>
           <el-input v-model="settings.publicEndpoint" placeholder="https://remote.example.com" :disabled="loading" @input="settingsDirty = true" @change="saveAndConfigure(settings.enabled)" />
         </div>
       </section>
@@ -285,7 +290,7 @@ defineExpose({ openDialog })
           <div class="section-heading pairing-heading">
             <div>
               <h3>连接新手机</h3>
-              <p>扫码成功，在手机端输入下面的 6 位验证码，有效期 2 分钟。</p>
+              <p>用 Anywhere Mobile 扫码，输入 6 位验证码。</p>
             </div>
             <div class="pairing-actions">
               <el-tooltip placement="bottom-end" :show-after="150">
@@ -313,10 +318,11 @@ defineExpose({ openDialog })
               <strong>{{ pairing.pairingCode }}</strong>
               <span class="pairing-expiry">{{ formatTime(pairing.expiresAt) }} 前有效</span>
               <div class="pairing-divider" />
-              <span class="pairing-note">二维码不包含验证码，请在手机端单独输入。</span>
+
               <el-button link :icon="CopyDocument" @click="copyText(pairing.qrPayload, '二维码内容已复制，可在手机中粘贴。')">复制二维码内容</el-button>
             </div>
           </div>
+          <div v-else-if="settings.smartConnect && !status.smartReady" class="pairing-empty">智能连接暂不可用，可在局域网内配对。</div>
           <div v-else class="pairing-empty">
             <span>生成二维码后，用 Anywhere Mobile 扫码即可开始配对。</span>
           </div>
@@ -402,6 +408,7 @@ defineExpose({ openDialog })
 .remote-v2-content > *, .remote-device-list > *, .controlled-session-list > * { min-width: 0; max-width: 100%; }
 .remote-v2-content :deep(.el-button + .el-button) { margin-left: 0; }
 .remote-service-card, .section-heading, .remote-device-item { flex-wrap: wrap; }
+.port-settings { display: flex; align-items: center; gap: 10px; padding-top: 12px; }
 .remote-service-actions { flex-wrap: wrap; max-width: 100%; margin-left: auto; }
 .section-toggle > span { min-width: 0; overflow-wrap: anywhere; }
 .section-toggle .toggle-hint { text-align: right; }

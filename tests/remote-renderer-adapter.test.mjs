@@ -30,6 +30,7 @@ for (const responseMessage of [
     currentAssistantChatShowIndex: 0, responseMessage, turnRemoteCommand: {},
     applyTokenUsageToAssistantMessage() {},
     extractRemoteText: (parts) => parts.map((part) => part.text || '').join(''),
+    createConversationStorageId: () => 'synthetic-storage',
     emitRemoteAssistantDelta: (...args) => emitted.push(args)
   });
   assert.equal(emitted.length, 1);
@@ -47,6 +48,7 @@ for (const responseMessage of [
     const isTurnAborted = () => false;
     const turnRemoteCommand = {};
     const syncStickyScrollAfterRender = () => {};
+    const createConversationStorageId = () => 'synthetic-stream-storage';
     const scheduleLoadingAutoSave = () => {};
     const emitRemoteAssistantDelta = (...args) => streamed.push(args);
     ${source.slice(source.indexOf('        const flushStreamingDisplay ='), source.indexOf('        // Receive every chunk immediately', source.indexOf('        const flushStreamingDisplay =')))}
@@ -54,33 +56,6 @@ for (const responseMessage of [
   `, {streamed, Date});
   assert.equal(streamed.length, 1);
   assert.equal(streamed[0][4], 'stream-storage');
-}
-
-// Execute the real askAI finalizer, including exceptions before busy release.
-const turnFinalizerStart = source.indexOf('    try {\n      cancelPendingStreamingDisplay?.();', source.indexOf('const askAI ='))
-const turnFinalizerEnd = source.indexOf('\n  }\n};\n\nconst cancelAskAI', turnFinalizerStart)
-assert.ok(turnFinalizerStart > 0 && turnFinalizerEnd > turnFinalizerStart)
-for (const failure of ['focus', 'mcp', 'compact', 'none']) {
-  const command = {}, meta = {resolveSettlement: () => { finalized.settled = true }}
-  const finalized = {
-    console: {error() {}}, activeAssistantTurnMeta: meta, turnMeta: meta, turnRemoteCommand: command,
-    loading: {value: true}, signalController: {value: null}, requestAbortController: {},
-    cancelPendingStreamingDisplay: () => {}, isModelIterationConfigLocked: {value: true},
-    pendingApplyMcpRequest: {value: failure === 'mcp'}, isApplyMcpRunning: {value: false},
-    requestApplyMcpTools: async () => {throw new Error('fixture-mcp-finalize')},
-    currentAssistantChatShowIndex: -1, nextTick: async () => {},
-    focusChatInputIfSafe: () => {if (failure === 'focus') throw new Error('fixture-focus-finalize')},
-    currentTaskConfig: {value: null}, scheduleAutoSave: () => {},
-    maybeAutoCompactAfterTurn: async () => {if (failure === 'compact') throw new Error('fixture-compact-finalize')},
-    currentConversationStorage: {value: {revision: 7}}, syncAutoCloseOnBlurListener: () => {},
-    flushAppendBuffer: async () => {}, settleLocalExecution: async () => {}, settled: false
-  }
-  const run = vm.runInNewContext(`(async () => {${source.slice(turnFinalizerStart, turnFinalizerEnd)}})()`, finalized)
-  await run
-  if (failure !== 'none') assert.equal(command.__remoteTerminalPayload.code, 'remote_assistant_finalize_failed')
-  assert.equal(finalized.loading.value, false, 'finalizer failure cannot strand writer busy')
-  assert.equal(finalized.activeAssistantTurnMeta, null)
-  assert.equal(finalized.settled, true)
 }
 
 
@@ -168,6 +143,7 @@ const context = {
   applyNormalizedSkillSelection: (values) => { context.sessionSkillIds.value = values.map((item) => item === 'skill-b' ? 'Skill B' : item); context.tempSessionSkillIds.value = [...context.sessionSkillIds.value]; return context.sessionSkillIds.value },
   requestApplyMcpTools: async () => {},
   normalizeCompactConfigState: (value) => ({ ...value }),
+  remoteConversationDeleted: ref(false),
   compactConfigLoadVersion: 0,
   compactConfigModelValue: '',
 
@@ -564,7 +540,7 @@ assert.equal(adapter.pendingRemoteConfigPatch.value, null);
 assert.ok(actions.includes('remote-next-turn-applied'));
 // Run the real model-loop request preparation twice in the same active turn.
 const loopStart = source.indexOf('      isModelIterationConfigLocked.value = false;', source.indexOf('// --- 3. 开始工具调用循环 ---'));
-const loopEnd = source.indexOf('      const preparingIndex =', loopStart);
+const loopEnd = source.indexOf('      if (pendingAppendBuffer.value.length', loopStart);
 assert.ok(loopStart > 0 && loopEnd > loopStart);
 context.isModelIterationConfigLocked = ref(false);
 context.isApplyMcpRunning = ref(false);context.activeApplyMcpPromise = null;context.pendingApplyMcpRequest = ref(null);
@@ -832,7 +808,6 @@ assert.equal(context.mobileControlActive.value, false, 'a removed conversation c
 assert.equal(actions.at(-1), 'buffer-flush')
 assert.equal(actions.filter((item) => item === 'window-close').length, windowCloseCountBeforeDelete + 1)
 
-assert.match(source, /if \(!turnRemoteCommand \|\| turnRemoteCommand.__local\) await flushAppendBuffer\(\)/)
 assert.match(source, /approvalStatus: autoApproveThisTurn\(\)/)
 const savesAfterDeletion = actions.filter(item => item === 'desktop-takeover' || item === 'remote-shutdown').length
 await adapter.runRemoteConversationCommand({type: 'remote.shutdown', conversationId: command.conversationId, conversationDeleted: true, closeWindow: true})

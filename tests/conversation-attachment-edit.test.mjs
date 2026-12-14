@@ -108,6 +108,8 @@ function makeFixture({
     collapsedMessages: ref(new Set()),
     focusedMessageIndex: ref(null),
     loading: ref(false),
+    activeAssistantTurnMeta: null, systemPromptRevision: 0,
+    controlTransferPending: ref(false), desktopTakeoverPending: ref(false),
     compacting: ref(false),
     isPreparingSend: ref(false),
     isClosingWindow: ref(false),

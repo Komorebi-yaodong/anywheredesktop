@@ -59,7 +59,7 @@ function parameters(input, allowedKeys) {
 const CONFIG_PATCH_KEYS = new Set(['model', 'reasoningEffort', 'voice', 'mcpServerIds', 'skillIds', 'systemPrompt', 'compact'])
 const COMPACT_PATCH_KEYS = new Set(['autoCompactEnabled', 'triggerRatio', 'contextLength', 'keepRecentRounds', 'hideCompactedMessages', 'compactPrompt'])
 
-function stringArray(value, field) {
+function stringArray(value) {
   if (!Array.isArray(value) || value.length > 128) throw remoteError('remote_session_config_invalid')
   const list = value.map((item) => typeof item === 'string' ? item.trim() : '').filter(Boolean)
   if (list.some((item) => item.length > 160)) throw remoteError('remote_session_config_invalid')
@@ -521,6 +521,7 @@ export function createRemoteSessionManager({
     if (TERMINAL_EVENTS.has(event)) {
       record.terminal = true
       record.terminalPayload = payload
+      if (record.liveEdit) configReads.delete(`${record.windowRef}:${record.requestId}`)
       if (record.readOnly) {
         clearTimeout(record.readTimer)
         configReads.delete(`${record.windowRef}:${record.requestId}`)
@@ -1232,14 +1233,24 @@ export function createRemoteSessionManager({
         check()
         ensureMobileControl(session, safeDeviceId)
         const item = windowItem(session.windowRef)
-        if (session.activeRequestId || item?.busy || item?.generating || item?.compacting) throw remoteError('remote_conversation_busy')
-        session.activeRequestId = safeRequestId
-        session.activeDeviceId = safeDeviceId
-        session.activeOperation = operation
+        const liveEdit = operation === 'conversation.message.edit' &&
+          (session.activeRequestId ? ['conversation.send', 'conversation.message.reask'].includes(session.activeOperation) : item?.generating)
+        if (item?.compacting || (!liveEdit && (session.activeRequestId || item?.busy || item?.generating))) throw remoteError('remote_conversation_busy')
+        const sideKey = `${session.windowRef}:${safeRequestId}`
+        if (session.activeRequestId === safeRequestId || configReads.has(sideKey)) throw remoteError('remote_request_id_conflict')
         record.windowRef = session.windowRef
+        if (liveEdit) {
+          // Route this receipt independently; cancellation still targets the generating turn.
+          record.liveEdit = true
+          configReads.set(sideKey, record)
+        } else {
+          session.activeRequestId = safeRequestId
+          session.activeDeviceId = safeDeviceId
+          session.activeOperation = operation
+        }
         const dispatched = await dispatchRemoteCommandToWindow(session.windowRef, {
           type: operation, requestId: safeRequestId, deviceId: safeDeviceId,
-          conversationId, uiMessageId, ...(operation === 'conversation.message.edit' ? { content } : {})
+          conversationId, uiMessageId, ...(liveEdit ? { liveEdit: true } : {}), ...(operation === 'conversation.message.edit' ? { content } : {})
         })
         if (!dispatched?.ok) throw remoteError('remote_renderer_dispatch_failed')
         const result = { ok: true, operation, conversationId, uiMessageId, windowId: session.windowRef, hidden: session.hidden, created: !hadSession }
@@ -1707,7 +1718,8 @@ export function createRemoteSessionManager({
     const readKey = `${windowRef}:${data.requestId}`
     const read = configReads.get(readKey)
     if (read && read.conversationId === data.conversationId && !read.terminal) {
-      if (!['conversation.config.result', 'conversation.operation.failed'].includes(data.event)) {
+      const completed = read.liveEdit ? 'conversation.operation.completed' : 'conversation.config.result'
+      if (![completed, 'conversation.operation.failed'].includes(data.event)) {
         return { ok: false, error: 'remote_renderer_event_invalid' }
       }
       publish(read, data.event, sanitizeEvent(data.event, data.payload))

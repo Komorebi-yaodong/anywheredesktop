@@ -680,6 +680,7 @@ const formatMessageFile = (content) => {
 };
 
 const isEditable = computed(() => {
+  if (props.message.role === 'assistant' && isStreamingThisMessage.value) return false;
   if (props.message.role === 'user') return props.message.origin !== 'view_image';
   const content = props.message.content;
   if (typeof content === 'string') return true;

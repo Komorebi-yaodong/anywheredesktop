@@ -2719,6 +2719,7 @@ const normalizeRemoteCommand = (input = {}) => {
     type,
     requestId,
     conversationId,
+    liveEdit: input.liveEdit === true && type === 'conversation.message.edit',
     controlEpoch: typeof input.controlEpoch === 'string' ? input.controlEpoch : '',
     expiresAt: Number(input.expiresAt) || 0,
     text: typeof input.text === 'string' ? input.text : '',
@@ -3311,6 +3312,18 @@ const runRemoteConversationCommand = async (input = {}) => {
       && chat_show.value.findLastIndex(message => message?.uiStorageId === command.uiMessageId) !== targetIndex;
     if ((!target || ambiguousTarget || ['system', 'tool', 'compaction'].includes(target.role)) && command.type !== 'conversation.message.fork') {
       emitRemoteRendererEvent('conversation.operation.failed', command, { code: 'remote_message_not_found' });
+      return;
+    }
+    if (command.liveEdit) {
+      let code = 'remote_conversation_busy';
+      try {
+        if (mobileControlActive.value && command.content.trim() && command.content.length <= 128 * 1024 &&
+            await handleEditMessage(targetIndex, command.content, command)) {
+          code = await persistRemoteTranscript('remote-live-edit') ? '' : 'remote_conversation_save_failed';
+        }
+      } catch { code = 'remote_conversation_save_failed'; }
+      emitRemoteRendererEvent(code ? 'conversation.operation.failed' : 'conversation.operation.completed', command,
+        code ? {code} : {operation: command.type, uiMessageId: command.uiMessageId, revision: currentConversationStorage.value?.revision || 0});
       return;
     }
     if (!ensureConversationWriteAccess(false) || isClosingWindow.value || loading.value || compacting.value || isPreparingSend.value || isMcpLoading.value || activeRemoteCommand.value) {
@@ -6147,18 +6160,17 @@ const handleDownloadImageFromViewer = async (url) => {
 
 const handleEditMessage = (index, newContent, remoteCommand = null, recovered = false) => {
   if (!(remoteCommand ? ensureConversationWriteAccess(false) : ensureLocalConversationWriteAccess(true))) return false;
-  if (isClosingWindow.value || isPreparingSend.value || (remoteCommand ? activeRemoteCommand.value !== remoteCommand : activeRemoteCommand.value)) return false;
-  if (loading.value || compacting.value) {
-    showDismissibleMessage.warning(compacting.value ? '压缩进行中，暂不可编辑历史' : '请等待当前回复完成后再操作');
-    return false;
-  }
-
+  if (isClosingWindow.value || isPreparingSend.value || compacting.value || controlTransferPending.value || desktopTakeoverPending.value) return false;
+  const active = activeRemoteCommand.value;
+  if (active && active !== remoteCommand && !['conversation.send', 'conversation.message.reask'].includes(active.type)) return false;
   const uiMessage = chat_show.value[index];
+  if (loading.value && uiMessage?.role === 'assistant' &&
+      (uiMessage.id === activeAssistantTurnMeta?.assistantMessageId || index === chat_show.value.length - 1)) return false;
   if (typeof newContent !== 'string') return false;
   if (!['user', 'assistant'].includes(uiMessage?.role)) return false;
   const fullIndex = resolveLiveConversationMutationTarget(index);
   if (fullIndex < 0) {
-    if (!recovered && currentConversationStorage.value?.conversationId) {
+    if (!loading.value && !remoteCommand?.liveEdit && !recovered && currentConversationStorage.value?.conversationId) {
       return conversationMutationRecovery.recover(uiMessage, remoteCommand, {type: 'edit', content: newContent});
     }
     return false;
@@ -6169,6 +6181,7 @@ const handleEditMessage = (index, newContent, remoteCommand = null, recovered = 
   const nextFull = replaceConversationEditableText(fullMessage.content, newContent);
   uiMessage.content = nextUi;
   fullMessage.content = nextFull;
+  systemPromptRevision += 1; // Invalidate only the reusable preflight snapshot.
   if (fullMessage.storageId) uiMessage.storageId = fullMessage.storageId;
   return true;
 };
@@ -6212,7 +6225,7 @@ const handleEditEnd = async ({ id, action, content }) => {
   scheduleAutoSave({ reason: 'message-edited', immediate: true });
   showDismissibleMessage.success('消息已更新');
 
-  if (target === chat_show.value.at(-1) && target.role === 'user') {
+  if (!loading.value && !activeAssistantTurnMeta && target === chat_show.value.at(-1) && target.role === 'user') {
     await nextTick();
     if (target === chat_show.value.at(-1)) await reaskAI();
   }

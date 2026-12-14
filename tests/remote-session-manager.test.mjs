@@ -470,6 +470,24 @@ async function run() {
   assert.equal(failedControl.manager.controlledSessions().sessions.length, 1);
 
 
+  const live = fixture({ existing: true })
+  await live.manager.takeover({deviceId: DEVICE, params: {conversationId: CID}})
+  await send(live.manager, 'request-live-parent')
+  const liveEdit = {deviceId: DEVICE, requestId: 'request-live-edit', params: {
+    conversationId: CID, uiMessageId: 'ui-message-fixture-0001', content: 'changed during generation'
+  }}
+  await live.manager.editMessage(liveEdit)
+  assert.equal(live.commands.at(-1).liveEdit, true)
+  live.manager.handleRendererEvent({windowRef:'window-existing', payload:{conversationId:CID,
+    requestId:liveEdit.requestId, event:'conversation.operation.completed', payload:{operation:'conversation.message.edit',revision:9}}})
+  const stateOf = requestId => live.manager.getRequest({deviceId:DEVICE,params:{requestId}})
+  assert.equal(stateOf(liveEdit.requestId).terminal, true)
+  assert.equal(stateOf('request-live-parent').terminal, false)
+  assert.equal((await live.manager.editMessage(liveEdit)).duplicate, true)
+  live.manager.handleRendererEvent({windowRef:'window-existing',payload:{conversationId:CID,
+    requestId:'request-live-parent',event:'assistant.completed',payload:{}}})
+  assert.equal(stateOf('request-live-parent').terminal, true)
+
   const mutations = fixture({ existing: true })
 
   await mutations.manager.takeover({ deviceId: DEVICE, params: { conversationId: CID } })

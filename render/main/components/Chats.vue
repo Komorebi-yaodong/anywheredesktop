@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, computed, watch, onUnmounted, nextTick, onActivated, onDeactivated, inject } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useIdleView } from '../utils/useIdleView.js'
 import { Refresh, Delete as DeleteIcon, ChatDotRound, InfoFilled, Edit, Upload, Download, Switch, QuestionFilled, Brush, FolderOpened, Share, ArrowRight, Folder, Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -193,6 +194,21 @@ const isCleaning = ref(false);
 const isDragActive = ref(false); // 视觉上的选框是否显示
 const selectionBox = ref({ top: 0, left: 0, width: 0, height: 0 });
 const chatListRef = ref(null);
+let savedScrollTop = 0;
+const rowsSuspended = useIdleView({
+    retire() {
+        if (isMouseDown || isDragActive.value || isProjectDragging.value || isSyncing.value ||
+            isDeletingFiles.value || isCleaning.value || Object.values(singleFileSyncing.value).some(Boolean) ||
+            renameDialog.value.visible || projectDeleteDialog.value.visible || showCleanDialog.value) return false;
+        savedScrollTop = getChatScrollWrap()?.scrollTop || 0;
+    },
+    restore() {
+        nextTick(() => {
+            const wrap = getChatScrollWrap();
+            if (wrap) wrap.scrollTop = savedScrollTop;
+        });
+    }
+});
 
 let startX = 0;
 let startY = 0;
@@ -767,24 +783,19 @@ async function selectLocalChatPath() {
 }
 
 
-onMounted(async () => {
-
-    await refreshRemoteControls();
-    removeRemoteSessionsListener = window.api.onRemoteSessionsChanged?.(refreshRemoteControls);
-    try {
-        const result = await window.api.getConfig();
-        if (result && result.config && result.config.webdav) {
-            localChatPath.value = result.config.webdav.localChatPath;
-            webdavConfig.value = result.config.webdav;
-            isWebdavConfigValid.value = !!(webdavConfig.value.url && webdavConfig.value.data_path);
-            if (localChatPath.value) fetchLocalFiles(true);
-        }
-    } catch (error) { 
-        ElMessage.error(t('chats.alerts.configError')); 
+onMounted(() => {
+    // The shell has already loaded the configuration before mounting this page.
+    const webdav = currentConfig.value?.webdav;
+    if (webdav) {
+        localChatPath.value = webdav.localChatPath || '';
+        webdavConfig.value = webdav;
+        isWebdavConfigValid.value = !!(webdav.url && webdav.data_path);
     }
 });
 
 onActivated(() => {
+    void refreshRemoteControls();
+    removeRemoteSessionsListener = window.api.onRemoteSessionsChanged?.(refreshRemoteControls);
     window.addEventListener('focus', handleWindowFocus);
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('mouseup', onGlobalMouseUp);
@@ -794,6 +805,8 @@ onActivated(() => {
 });
 
 onDeactivated(() => {
+    removeRemoteSessionsListener?.();
+    removeRemoteSessionsListener = null;
     window.removeEventListener('focus', handleWindowFocus);
     window.removeEventListener('keydown', handleKeyDown);
     window.removeEventListener('mouseup', onGlobalMouseUp);
@@ -2706,7 +2719,7 @@ const toggleSelectAll = () => {
                         </button>
                         <div class="chat-column chat-column-actions">{{ t('chats.table.actions') }}</div>
                     </div>
-                    <el-scrollbar view-class="chat-list-view">
+                    <el-scrollbar v-if="!rowsSuspended" view-class="chat-list-view">
                     <!-- 绑定 mousedown 启动框选；项目拖拽改用自定义指针拖拽（见 onTitleMouseDown） -->
                     <div class="chat-list" ref="chatListRef" @mousedown="onMouseDown">
                         <template v-for="row in displayRows" :key="row.kind === 'file' ? `file-${row.file.basename}` : (row.kind === 'project' ? `proj-${row.id}` : 'ungrouped-label')">

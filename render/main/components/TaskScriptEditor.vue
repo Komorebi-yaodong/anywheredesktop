@@ -1,5 +1,6 @@
 <script setup>
-import { computed, onBeforeUnmount, onActivated, onDeactivated, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
+import { useIdleView } from '../utils/useIdleView.js'
 import { ArrowDown, QuestionFilled, Tickets, WarningFilled, Check } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
 import { scriptDefaults } from '../../../shared/scriptTrigger.js'
@@ -48,24 +49,23 @@ let request = 0
 let saveFeedbackTimer
 let savingPromise
 let refreshTimer
-function startRefresh() {
-  if (refreshTimer) return
-  refreshTimer = setInterval(() => {
-    if (!document.hidden && !busy.value) void refresh()
-  }, 5000)
-  void refresh()
-}
-onMounted(startRefresh)
-onActivated(startRefresh)
+useIdleView({
+  resume() {
+    void refresh()
+    refreshTimer = setInterval(() => {
+      if (!busy.value) void refresh()
+    }, 5000)
+  },
+  pause() {
+    clearInterval(refreshTimer)
+  }
+})
 onDeactivated(() => {
   guideVisible.value = false
   logVisible.value = false
-  clearInterval(refreshTimer)
-  refreshTimer = null
 })
 onBeforeUnmount(() => {
   disposed = true
-  clearInterval(refreshTimer)
   clearTimeout(saveFeedbackTimer)
 })
 

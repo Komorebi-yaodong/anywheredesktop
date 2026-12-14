@@ -69,6 +69,7 @@ import * as skillApi from './core/skill.js'
 import * as screenshotApi from './core/screenshot.js'
 import * as updaterApi from './core/updater.js'
 import * as compactApi from './core/compact.js'
+import { reportMemory } from './core/memoryMetrics.js'
 import { createRemoteGateway } from './core/remote/index.js'
 import { createRemoteConversationReadService } from './core/remote/conversationRead.js'
 
@@ -89,7 +90,7 @@ import { getQuickAssistantWeight, recordQuickAssistantUsage } from './core/quick
 
 
 import { applyNetworkProxyConfig, installRequestHeaderBridge, fetchWithProxy, BRIDGE_UA_HEADER } from './core/net.js'
-import { startTaskScheduler, stopTaskScheduler } from './core/task_scheduler.js'
+import { startTaskScheduler, stopTaskScheduler, wakeTaskScheduler } from './core/task_scheduler.js'
 import { runTaskById } from './core/task_runner.js'
 import { createScriptTasks, setScriptTasks } from './core/scriptTasks.js'
 import createScriptWorker from './core/scriptTriggerWorker.js?nodeWorker'
@@ -511,20 +512,6 @@ async function cancelScreenshotPromptWorkflow(input = {}) {
     closeWindow
   })
 }
-
-async function preheatScreenshotWindow() {
-  try {
-    await openWindow('screenshot', {
-      preloadOnly: true,
-      source: 'app-start-preheat'
-    })
-  } catch (error) {
-    console.warn('[screenshot] preheat failed', error?.message || error)
-  }
-}
-
-
-
 
 function pushQuickPayloadToVisibleWindow(payload = null) {
   const quickWindow = getWindowByRef('quick')
@@ -1069,6 +1056,7 @@ app.whenReady().then(async () => {
   configurationBackups = createDatabaseBackupScheduler({ userDataPath: app.getPath('userData') })
   configurationBackups.start()
   powerMonitor.on('resume', () => {
+    wakeTaskScheduler()
     void configurationBackups.check().catch(error => console.warn('[config-backup] resume failed:', error?.code || 'backup_failed'))
   })
   scriptService = createScriptTasks({
@@ -1083,7 +1071,7 @@ app.whenReady().then(async () => {
         lastRunTime: at, lastRunSlotKey: `script:${at}`, scriptRevision: revision
       }]])
     },
-    getTask: async id => (await dataApi.getConfig()).config.tasks?.[id],
+    getTask: dataApi.getScriptTask,
     deliver: (taskId, scriptEvent) => runTaskById({ taskId, scriptEvent, dataApi, openWindow })
   })
   setScriptTasks(scriptService)
@@ -1099,9 +1087,13 @@ app.whenReady().then(async () => {
       message: `已从 ${recovered.backupDate} 的本地备份恢复配置。`,
       detail: '损坏原件已保留（如有）。备份之后的配置变更可能需要重新设置。', buttons: ['知道了'] })
   }
-  setTimeout(() => {
-    preheatScreenshotWindow()
-  }, 800)
+  // Diagnostics are local and opt-in, with no sampling timer during normal use.
+  if (process.env.ANYWHERE_MEMORY_METRICS === '1') {
+    const sample = () => reportMemory(app, BrowserWindow.getAllWindows(), getWindowRefByWebContentsId)
+    const timer = setInterval(sample, 30000)
+    timer.unref()
+    app.once('before-quit', () => clearInterval(timer))
+  }
 
   if (process.platform === 'darwin') app.on('activate', macWindowActivation.onReopen)
 

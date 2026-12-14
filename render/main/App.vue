@@ -1,13 +1,6 @@
 <script setup>
-import { ref, watch, onMounted, nextTick, provide, onBeforeUnmount, computed } from 'vue'
+import { ref, watch, onMounted, nextTick, provide, onBeforeUnmount, computed, defineAsyncComponent } from 'vue'
 import Chats from './components/Chats.vue'
-import UsageStatistics from './components/UsageStatistics.vue'
-import Tasks from './components/Tasks.vue'
-import Prompts from './components/Prompts.vue'
-import Mcp from './components/Mcp.vue'
-import Setting from './components/Setting.vue'
-import Providers from './components/Providers.vue'
-import Skills from './components/Skills.vue'
 import RemoteConnections from './components/RemoteConnections.vue'
 
 import { useI18n } from 'vue-i18n'
@@ -15,6 +8,14 @@ import { Collection, Bell, Connection, Document, DataAnalysis } from '@element-p
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { ElBadge, ElMessage, ElMessageBox } from 'element-plus'; // 确保引入 ElBadge
+
+const UsageStatistics = defineAsyncComponent(() => import('./components/UsageStatistics.vue'))
+const Tasks = defineAsyncComponent(() => import('./components/Tasks.vue'))
+const Prompts = defineAsyncComponent(() => import('./components/Prompts.vue'))
+const Mcp = defineAsyncComponent(() => import('./components/Mcp.vue'))
+const Setting = defineAsyncComponent(() => import('./components/Setting.vue'))
+const Providers = defineAsyncComponent(() => import('./components/Providers.vue'))
+const Skills = defineAsyncComponent(() => import('./components/Skills.vue'))
 
 const { t, locale } = useI18n()
 const tab = ref(0);
@@ -1135,7 +1136,7 @@ watch(locale, () => {
 
 
     <!-- 帮助文档弹窗 -->
-    <el-dialog v-model="showDocDialog" width="80%" :lock-scroll="false" class="doc-dialog">
+    <el-dialog v-model="showDocDialog" destroy-on-close @closed="currentDocContent = ''" width="80%" :lock-scroll="false" class="doc-dialog">
       <template #header>
         <div class="doc-dialog__header">
           <span class="doc-dialog__title">{{ t('doc.title') }}</span>

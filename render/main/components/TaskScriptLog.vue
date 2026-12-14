@@ -173,6 +173,7 @@ async function copyRun() {
     align-center
     append-to-body
     destroy-on-close
+    @closed="log = null"
   >
     <template #header="{ titleId, titleClass }">
       <div class="log-header">

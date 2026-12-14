@@ -37,8 +37,6 @@ export function useConversationViewport({
     )
   })
   let observer
-  let measurementFrame = null
-  const pending = new Map()
 
   function readScrollport(element = scrollport()) {
     if (!element) return
@@ -53,28 +51,23 @@ export function useConversationViewport({
     if (!element || typeof ResizeObserver === 'undefined') return
     observer ??= new ResizeObserver((records) => {
       const port = scrollport()
-      for (const record of records) {
-        if (record.target === port) readScrollport(port)
-        else {
-          const id = ids.get(record.target)
-          if (elements.get(id) === record.target) pending.set(id, record.target)
+      let changed = false
+      for (const { target } of records) {
+        if (target === port) {
+          readScrollport(port)
+          continue
+        }
+        const id = ids.get(target)
+        if (elements.get(id) !== target) continue
+        const height = Math.ceil(target.getBoundingClientRect().height)
+        if (height > 0 && heights.get(id) !== height) {
+          heights.set(id, height)
+          changed = true
         }
       }
-      if (!pending.size || measurementFrame !== null) return
-      measurementFrame = requestAnimationFrame(() => {
-        measurementFrame = null
-        let changed = false
-        for (const [id, target] of pending) {
-          if (elements.get(id) !== target) continue
-          const height = Math.ceil(target.getBoundingClientRect().height)
-          if (height > 0 && heights.get(id) !== height) {
-            heights.set(id, height)
-            changed = true
-          }
-        }
-        pending.clear()
-        if (changed) measuredVersion.value++
-      })
+      // Positions do not resize the measured rows. Publish one update per batch
+      // without depending on a second animation frame in a throttled window.
+      if (changed) measuredVersion.value++
     })
     observer.observe(element)
   }
@@ -103,14 +96,18 @@ export function useConversationViewport({
     { flush: 'post' }
   )
 
-  // Drop heights only for replaced/removed rows. Page prepends retain identities.
+  // A streamed update can replace the message object without changing its DOM box.
+  // ResizeObserver will not fire for that replacement; keep the measured height
+  // until the box actually resizes. Only rows removed from the list lose it.
   watch(
     entries,
     (current, previous) => {
-      const byId = new Map(current.map(({ message }) => [message.id, message]))
-      for (const { message } of previous)
-        if (byId.get(message.id) !== message) heights.delete(message.id)
-      measuredVersion.value++
+      const currentIds = new Set(current.map(({ message }) => message.id))
+      let removed = false
+      for (const { message } of previous) {
+        if (!currentIds.has(message.id) && heights.delete(message.id)) removed = true
+      }
+      if (removed) measuredVersion.value++
     },
     { flush: 'pre' }
   )
@@ -151,8 +148,6 @@ export function useConversationViewport({
 
   onBeforeUnmount(() => {
     observer?.disconnect()
-    if (measurementFrame !== null) cancelAnimationFrame(measurementFrame)
-    pending.clear()
     elements.clear()
   })
   return { layout, rows, setRow, readScrollport, reveal }

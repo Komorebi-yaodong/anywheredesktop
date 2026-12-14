@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { createExpiryTimer } from './expiryTimer.js'
 import {TRANSFER_MIN_CHUNK_BYTES, TRANSFER_MAX_CHUNK_BYTES} from './transferLimits.js'
 import {canonicalBuffer, normalizeIdentifier, remoteError} from './protocol.js'
 
@@ -17,10 +18,9 @@ export function createResultTransfers({now = Date.now, maxTotalBytes = MAX_TOTAL
   const remove = id => {
     const entry = entries.get(id)
     if (entry) {totalBytes -= entry.bytes.length; entries.delete(id)}
+    if (!entries.size) stop()
   }
-  const prune = () => {
-    for (const [id, entry] of entries) if (entry.expires <= now()) remove(id)
-  }
+  const { prune, stop } = createExpiryTimer(entries, remove, now)
   function put(owner, payload) {
     prune()
     let bytes
@@ -34,6 +34,7 @@ export function createResultTransfers({now = Date.now, maxTotalBytes = MAX_TOTAL
     const sha256 = crypto.createHash('sha256').update(bytes).digest('hex')
     entries.set(id, {owner, bytes, sha256, expires: now() + TTL_MS})
     totalBytes += bytes.length
+    prune()
     return {id, totalBytes: bytes.length, sha256, chunkBytes: owner.adaptiveTransfers ? TRANSFER_MIN_CHUNK_BYTES : RESULT_TRANSFER_CHUNK_BYTES,
       ...(owner.adaptiveTransfers ? {maxChunkBytes: TRANSFER_MAX_CHUNK_BYTES, adaptive: true} : {})}
   }
@@ -56,5 +57,5 @@ export function createResultTransfers({now = Date.now, maxTotalBytes = MAX_TOTAL
   }
   function release(owner, params) {const {id} = owned(owner, params, ['id']); remove(id); return {ok: true}}
   function clearOwner(owner) {for (const [id, entry] of entries) if (entry.owner === owner) remove(id)}
-  return {put, chunk, release, clearOwner, clear: () => {entries.clear(); totalBytes = 0}}
+  return {put, chunk, release, clearOwner, clear: () => {stop(); entries.clear(); totalBytes = 0}}
 }

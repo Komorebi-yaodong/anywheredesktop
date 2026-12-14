@@ -897,6 +897,29 @@ function createBrowserWindow(type, config, titleSuffix = '', windowRef = '', ini
   })
 
   if (type === 'quick') {
+    // Only this quick bar may retire itself, and only if it stayed hidden.
+    let idleTimer
+    let generation = 0
+    const resetIdle = () => {
+      generation++
+      clearTimeout(idleTimer)
+    }
+    win.on('show', resetIdle)
+    win.once('closed', resetIdle)
+    win.on('hide', () => {
+      resetIdle()
+      idleTimer = setTimeout(() => {
+        if (!win.isDestroyed() && !win.isVisible() && !win.webContents.isDestroyed()) {
+          win.webContents.send('quick:check-idle', generation)
+        }
+      }, 120000)
+      idleTimer.unref()
+    })
+    win.webContents.ipc.on('quick:idle', (event, token) => {
+      if (token !== generation || win.isDestroyed() || win.isVisible() || win.isMinimized()) return
+      if (event.senderFrame !== win.webContents.mainFrame || win.webContents.isDevToolsOpened()) return
+      win.destroy()
+    })
     win.on('blur', () => {
       if (!win.isDestroyed()) {
         setTimeout(() => {
@@ -968,6 +991,10 @@ function createBrowserWindow(type, config, titleSuffix = '', windowRef = '', ini
 
 win.webContents.once('did-finish-load', () => {
     win.__didFinishLoad = true
+    if (win.__pendingCapture) {
+      initMessage = win.__pendingCapture
+      delete win.__pendingCapture
+    }
     try {
       win.webContents.send(WINDOW_INIT_CHANNEL, {
         senderId: windowRef || null,
@@ -981,6 +1008,9 @@ win.webContents.once('did-finish-load', () => {
       })
     } catch {
       // ignore init signal send errors during teardown
+    } finally {
+      // Long-lived window listeners share this scope. Drop the one-off init payload.
+      initMessage = null
     }
   })
 
@@ -1122,12 +1152,17 @@ const dynamicBaseConfig =
         }
       }
 
-      if (!shouldPreloadOnly) {
+      if (!shouldPreloadOnly && (targetType !== 'screenshot' || existing.__didFinishLoad)) {
         activateWindow(existing)
       }
 
       if (targetType === 'screenshot' && openPayload) {
         const screenshotInitMessage = await buildScreenshotWindowInitMessage(openPayload)
+        // During cold start, deliver only the newest capture after the preload is ready.
+        if (!existing.__didFinishLoad) {
+          existing.__pendingCapture = screenshotInitMessage
+          return { ok: true, type: targetType, id: targetType, reused: true, payload: openPayload }
+        }
         try {
           existing.webContents.send(WINDOW_INIT_CHANNEL, {
             senderId: targetType,
@@ -1215,7 +1250,7 @@ const dynamicBaseConfig =
 
     win.on('closed', () => {
       unbindWindowRefByWebContentsId(webContentsId)
-      singletonStore.delete(targetType)
+      if (singletonStore.get(targetType) === win) singletonStore.delete(targetType)
     })
 
     if (targetType === 'fast' && openPayload) {

@@ -16,6 +16,7 @@
     "start": "electron-vite preview",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "test:idle-memory": "node tests/idle-memory.test.mjs",
     "test:script-trigger": "node tests/script-trigger.test.mjs",
     "test:memory": "node tests/memory.test.mjs && node tests/memory-mcp.test.mjs",
     "test:agent-conversation-description": "node tests/agent-conversation-description.test.mjs",

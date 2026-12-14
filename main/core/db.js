@@ -17,6 +17,26 @@ const DEFAULT_DATA = {
 }
 
 let dbPromise = null
+const documentListeners = new Set()
+
+// Notify only after the durable write. Bulk imports also go through put().
+export function onDocumentWrite(listener) {
+  documentListeners.add(listener)
+  return () => documentListeners.delete(listener)
+}
+
+function documentWritten(id) {
+  for (const listener of documentListeners) {
+    try { listener(id) } catch { /* A subscriber cannot invalidate an accepted write. */ }
+  }
+}
+
+export async function getDocumentItem(id, key) {
+  const db = await ensureDb()
+  const data = db.data.docs[ensureValidString(id, 'id')]?.data
+  if (!data || !Object.hasOwn(data, key)) return null
+  return toDocSnapshot(data[key])
+}
 
 function ensureValidString(value, fieldName) {
   if (typeof value !== 'string' || !value.trim()) {
@@ -196,6 +216,7 @@ export async function put(doc = {}) {
 
   db.data.docs[id] = nextDoc
   await db.write()
+  documentWritten(id)
 
   return {
     ok: true,
@@ -268,6 +289,7 @@ export async function remove(id, rev = '') {
 
   delete db.data.docs[targetId]
   await db.write()
+  documentWritten(targetId)
 
   return {
     ok: true,
@@ -382,6 +404,7 @@ export async function postAttachment(input = {}) {
   db.data.docs[docId] = nextDoc
 
   await db.write()
+  documentWritten(docId)
 
   return {
     ok: true,
@@ -528,6 +551,7 @@ export async function createDocIfMissing(id, defaultData = {}) {
 
   db.data.docs[targetId] = doc
   await db.write()
+  documentWritten(targetId)
 
   return {
     ok: true,

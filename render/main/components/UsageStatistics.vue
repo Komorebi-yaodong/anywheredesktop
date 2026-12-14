@@ -2,9 +2,6 @@
 import {
   computed,
   inject,
-  onActivated,
-  onBeforeUnmount,
-  onDeactivated,
   reactive,
   ref,
   watch
@@ -20,6 +17,7 @@ import {
   Connection
 } from '@element-plus/icons-vue'
 import UsageTrend from './UsageTrend.vue'
+import { useIdleView } from '../utils/useIdleView.js'
 import { compactNumber, createHeatmapScale, heatmapLevel } from '../utils/usageChart.js'
 
 const { t, locale } = useI18n()
@@ -171,24 +169,27 @@ async function load(silent = false) {
 watch(filters, () => {
   if (active) load()
 })
-onActivated(() => {
-  active = true
-  load()
-  timer = setInterval(() => load(true), 15_000)
+const suspended = useIdleView({
+  resume() {
+    active = true
+    void load()
+    timer = setInterval(() => load(true), 15_000)
+  },
+  pause() {
+    active = false
+    revision++
+    clearInterval(timer)
+    loading.value = false
+  },
+  retire() {
+    result.value = null
+    updatedAt.value = null
+  }
 })
-function stop() {
-  active = false
-  revision++
-  clearInterval(timer)
-  timer = null
-  loading.value = false
-}
-onDeactivated(stop)
-onBeforeUnmount(stop)
 </script>
 
 <template>
-  <section class="usage-page" :aria-label="t('usage.title')">
+  <section v-if="!suspended" class="usage-page" :aria-label="t('usage.title')">
     <div class="usage-panel filters-panel">
       <div class="usage-toolbar">
         <div class="filter-selects">

@@ -649,8 +649,10 @@ async function hideQuick() {
   }
 }
 
+let pendingActions = 0
 async function openPrompt(prompt) {
   if (!prompt) return
+  pendingActions++
   try {
     const payload = resolveQuickOpenPayload(prompt)
     const promptType = normalizePromptType(prompt.type)
@@ -684,6 +686,8 @@ async function openPrompt(prompt) {
     await hideQuick()
   } catch (error) {
     ElMessage.error(getErrorMessage(error))
+  } finally {
+    pendingActions--
   }
 }
 
@@ -816,7 +820,15 @@ async function handleClipboardPayload(result = {}, forceOverride = false) {
 }
 
 function applyRuntimeConfig(config = null) {
-  currentConfig.value = config && typeof config === 'object' ? config : {}
+  // A hidden quick bar needs only search/display metadata, not scripts, prompts or provider data.
+  const entries = Object.entries(config?.prompts || {}).filter(([, item]) => item && item.enable !== false)
+  currentConfig.value = {
+    isDarkMode: config?.isDarkMode,
+    desktop: { quickAssistantUsage: config?.desktop?.quickAssistantUsage },
+    prompts: Object.fromEntries(entries.map(([key, { type, matchRegex, icon, showMode }]) => [
+      key, { type, matchRegex, icon, showMode }
+    ]))
+  }
   document.documentElement.classList.toggle('dark', Boolean(currentConfig.value?.isDarkMode))
 
   const prompts = currentConfig.value?.prompts || {}
@@ -1032,6 +1044,8 @@ function handleGlobalKeydown(event) {
 onMounted(async () => {
   window.addEventListener('keydown', handleGlobalKeydown, true)
 
+  window.api?.onIdleCheck?.(() => !pendingActions && !queryText.value && !hasAttachment.value &&
+    !restoreCandidates.value.length && !autoUploadContextId.value)
   window.api?.onConfigUpdated?.((newConfig) => {
     applyRuntimeConfig(newConfig || {})
   })

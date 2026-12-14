@@ -97,6 +97,7 @@ export function createScriptTasks({
   const queued = new Set()
   const file = (id) => path.join(directory, `${hash(id)}.json`)
   let closed = false
+  let scheduleListener = null
 
   async function read(id) {
     try {
@@ -227,6 +228,7 @@ export function createScriptTasks({
       record.logs = []
       await save(id, record)
       due.delete(id)
+      scheduleListener?.()
       return localView(record, scriptRevision(task))
     })
   }
@@ -434,25 +436,20 @@ export function createScriptTasks({
         due.set(id, nextCheckAt)
         throw Object.assign(new Error(failureMessage), { checkId })
       }
-    }).finally(() => runningChecks.delete(id))
+    }).finally(() => {
+      runningChecks.delete(id)
+      if (force && !closed) scheduleListener?.()
+    })
   }
-  function tick(tasks) {
+  function tick(tasks, projected = false) {
     if (closed) return
     for (const [id, revision] of known) {
       const task = tasks[id]
-      if (
-        !task ||
-        task.triggerType !== 'script' ||
-        !task.enabled ||
-        scriptRevision(task) !== revision
-      ) {
-        if (
-          !task ||
-          task.triggerType !== 'script' ||
-          scriptRevision(task) !== revision ||
-          runningChecks.has(id)
-        )
-          active.get(id)?.abort()
+      const changed =
+        task?.triggerType !== 'script' ||
+        (projected ? task.scheduleRevision : scriptRevision(task)) !== revision
+      if (changed || !task.enabled) {
+        if (changed || runningChecks.has(id)) active.get(id)?.abort()
         queued.delete(id)
         due.delete(id)
         if (!active.has(id)) {
@@ -466,10 +463,16 @@ export function createScriptTasks({
         }
       }
     }
+    let earliest = Infinity
     for (const [id, task] of Object.entries(tasks)) {
       if (task?.triggerType !== 'script') continue
-      if (!active.has(id)) known.set(id, scriptRevision(task))
-      if (task.enabled && !active.has(id) && (due.get(id) ?? 0) <= now()) queued.add(id)
+      if (!active.has(id) && !known.has(id)) {
+        known.set(id, projected ? task.scheduleRevision : scriptRevision(task))
+      }
+      if (!task.enabled) continue
+      const deadline = due.get(id) ?? 0
+      if (deadline > now()) earliest = Math.min(earliest, deadline)
+      else if (!active.has(id)) queued.add(id)
     }
     for (const id of queued) {
       if (active.size >= 3) break
@@ -479,11 +482,18 @@ export function createScriptTasks({
         if (!due.has(id) || due.get(id) <= now()) due.set(id, now() + 30000)
       })
     }
+    // Re-evaluate promptly while an async check is establishing its next deadline.
+    if (active.size || queued.size) earliest = Math.min(earliest, now() + 1000)
+    return earliest
+  }
+  function setScheduleListener(listener) {
+    scheduleListener = listener
   }
   function stop() {
     closed = true
+    scheduleListener = null
     for (const controller of active.values()) controller.abort()
     queued.clear()
   }
-  return { tick, stop, status, summary, runLog, clearChecks, changeState, run }
+  return { tick, stop, status, summary, runLog, clearChecks, changeState, run, setScheduleListener }
 }

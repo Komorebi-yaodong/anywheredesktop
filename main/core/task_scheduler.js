@@ -5,7 +5,7 @@ import { reconcileTaskDeviceState, setCurrentTaskDeviceEnabled } from './task_de
 
 const CHECK_INTERVAL_MS = 1000
 const PROCESSED_SLOT_TTL_MS = 48 * 60 * 60 * 1000
-let schedulerTimer = null
+let scheduler = null
 let isChecking = false
 const processedRunSlots = new Map()
 
@@ -120,19 +120,21 @@ function getDueRunSlotKey(taskId, task, now, nowDate) {
   return null
 }
 
-async function checkTasks({ dataApi, openWindow, scripts } = {}) {
+async function checkTasks({ dataApi, openWindow, scripts, state } = {}) {
   if (isChecking) return
   isChecking = true
 
   try {
-    const configResult = await dataApi.getConfig()
-    const config = configResult?.config && typeof configResult.config === 'object' ? configResult.config : {}
-    const tasks = config?.tasks && typeof config.tasks === 'object' ? config.tasks : {}
-    scripts?.tick(tasks)
+    const tasks = state ? await state.snapshot() : (await dataApi.getConfig()).config?.tasks || {}
+    if (state?.stopped || state?.invalidated) return
+    const started = Date.now()
+    const nextMinute = started - (started % 60000) + 60000
+    let nextWake = scripts?.tick(tasks, state?.cacheable) ?? Infinity
     let needsUpdate = false
     const receiptUpdates = new Map()
 
     for (const taskId of Object.keys(tasks)) {
+      if (state?.stopped || state?.invalidated) break
       const now = Date.now()
       const nowDate = new Date(now)
       const task = tasks[taskId]
@@ -142,7 +144,16 @@ async function checkTasks({ dataApi, openWindow, scripts } = {}) {
       if (!deviceState.enabled) continue
       needsUpdate = needsUpdate || deviceState.changed
       const slotKey = getDueRunSlotKey(taskId, task, now, nowDate)
-      if (!slotKey) continue
+      // Calendar slots and range boundaries change on the minute. An unanchored
+      // interval may come due between two boundaries (e.g. 12:03:28).
+      nextWake = Math.min(nextWake, nextMinute)
+      if (!slotKey) {
+        if (task.triggerType === 'interval' && !task.intervalStartTime) {
+          const deadline = Number(task.lastRunTime || 0) + Math.max(Number(task.intervalMinutes || 1), 1) * 60000
+          if (deadline > now) nextWake = Math.min(nextWake, deadline)
+        }
+        continue
+      }
 
       try {
         const runResult = await runTaskById({ taskId, dataApi, openWindow })
@@ -156,6 +167,7 @@ async function checkTasks({ dataApi, openWindow, scripts } = {}) {
             receiptUpdates.set(taskId, {lastRunTime: task.lastRunTime, lastRunSlotKey: slotKey, single: task.triggerType === 'single', singleDate: task.singleDate, singleTime: task.singleTime})
             needsUpdate = true
           }
+          if (runResult?.reason !== 'task_receipt_timeout') nextWake = Math.min(nextWake, now + 1000)
           console.warn(`[Task Scheduler] task ${taskId} due but window did not open:`, runResult)
           continue
         }
@@ -170,6 +182,7 @@ async function checkTasks({ dataApi, openWindow, scripts } = {}) {
         processedRunSlots.set(slotKey, completedAt)
         needsUpdate = true
       } catch (error) {
+        nextWake = Math.min(nextWake, now + 1000)
         console.error(`[Task Scheduler] failed to run task ${taskId}:`, error)
       }
     }
@@ -177,6 +190,7 @@ async function checkTasks({ dataApi, openWindow, scripts } = {}) {
     if (needsUpdate) {
       await dataApi.recordTaskSchedulerRuns([...receiptUpdates])
     }
+    return nextWake
   } catch (error) {
     console.error('[Task Scheduler] check failed:', error)
   } finally {
@@ -186,7 +200,7 @@ async function checkTasks({ dataApi, openWindow, scripts } = {}) {
 }
 
 export function startTaskScheduler({ dataApi, openWindow, scripts } = {}) {
-  if (schedulerTimer) {
+  if (scheduler) {
     return {
       ok: true,
       started: false,
@@ -210,12 +224,49 @@ export function startTaskScheduler({ dataApi, openWindow, scripts } = {}) {
     }
   }
 
-  schedulerTimer = setInterval(() => {
-    void checkTasks({ dataApi, openWindow, scripts })
-  }, CHECK_INTERVAL_MS)
-  schedulerTimer.unref?.()
-
-  void checkTasks({ dataApi, openWindow, scripts })
+  const cacheable = typeof dataApi.getSchedulerTasks === 'function' && typeof dataApi.onTasksChanged === 'function'
+  const state = {
+    cacheable,
+    stopped: false,
+    invalidated: true,
+    tasks: null,
+    async snapshot() {
+      if (!cacheable) return (await dataApi.getConfig()).config?.tasks || {}
+      if (!state.tasks) state.tasks = await dataApi.getSchedulerTasks()
+      return state.tasks
+    },
+    wake() {
+      if (state.stopped) return
+      state.invalidated = true
+      if (!state.busy) arm(0)
+    }
+  }
+  scheduler = state
+  function arm(delay) {
+    clearTimeout(state.timer)
+    state.timer = setTimeout(check, delay)
+    state.timer.unref?.()
+  }
+  async function check() {
+    if (state.stopped || state.busy) return
+    state.busy = true
+    if (state.invalidated) state.tasks = null
+    state.invalidated = false
+    const next = await checkTasks({ dataApi, openWindow, scripts, state })
+    state.busy = false
+    if (state.stopped) return
+    if (state.invalidated) arm(0)
+    else if (!cacheable || next === undefined) {
+      state.tasks = null
+      arm(CHECK_INTERVAL_MS)
+    } else if (Number.isFinite(next)) arm(Math.max(0, Math.min(60000, next - Date.now())))
+    // No runnable tasks: wait for a document write or system resume, without polling.
+    else state.tasks = null
+  }
+  if (cacheable) state.unsubscribe = dataApi.onTasksChanged(state.wake)
+  scripts?.setScheduleListener?.(state.wake)
+  state.scripts = scripts
+  void check()
 
   console.info('[Task Scheduler] started')
   return {
@@ -224,12 +275,18 @@ export function startTaskScheduler({ dataApi, openWindow, scripts } = {}) {
   }
 }
 
+export function wakeTaskScheduler() {
+  scheduler?.wake()
+}
+
 export function stopTaskScheduler() {
-  if (schedulerTimer) {
-    clearInterval(schedulerTimer)
-    schedulerTimer = null
+  if (scheduler) {
+    scheduler.stopped = true
+    clearTimeout(scheduler.timer)
+    scheduler.unsubscribe?.()
+    scheduler.scripts?.setScheduleListener?.(null)
+    scheduler = null
   }
-  isChecking = false
   processedRunSlots.clear()
 }
 

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { createExpiryTimer } from './expiryTimer.js'
 import {remoteError} from './protocol.js'
 import {structuredPage} from './contentBlocks.js'
 
@@ -9,7 +10,7 @@ const TTL_MS = 5 * 60 * 1000
 const bytes = value => Buffer.byteLength(JSON.stringify(value), 'utf8')
 export function createHistoryPager() {
   const refs = new Map()
-  function prune() {for (const [key, entry] of refs) if (entry.expires <= Date.now()) refs.delete(key)}
+  const { prune } = createExpiryTimer(refs, key => refs.delete(key))
   function deferred(message, deviceId, conversationId) {
     const text = JSON.stringify(message.payload)
     const sha256 = crypto.createHash('sha256').update(text).digest('hex')
@@ -20,6 +21,7 @@ export function createHistoryPager() {
       refs.set(key, {deviceId, conversationId, text, sha256, bytes: Buffer.byteLength(text), expires: Date.now() + TTL_MS})
     }
     refs.get(key).expires = Date.now() + TTL_MS
+    prune()
     return {...message, payload: {content: '[正在完整加载长消息…]', reasoningContent: '', summary: '', summaryPrefix: '', timestamp: message.payload.timestamp || '', completedTimestamp: message.payload.completedTimestamp || '', aiName: message.payload.aiName || '', voiceName: '', status: message.payload.status || '', toolCalls: [],
       fullPayload: {id: key, totalChars: text.length, sha256}}}
   }

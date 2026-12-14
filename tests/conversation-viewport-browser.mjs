@@ -24,6 +24,14 @@ createApp({setup(){
     sticky.value=false; v.reveal(170); await tick();
     const row=v.layout.value.positions.get(170); port.value.scrollTop=row.top+4; v.readScrollport();
     const before=port.value.scrollTop-v.layout.value.positions.get(170).top;
+    await tick(); await tick();
+    const measured=v.layout.value.positions.get(170).height;
+    entries.value=entries.value.map(entry=>({ ...entry, message:{ ...entry.message } }));
+    await tick();
+    if(v.layout.value.positions.get(170).height!==measured)throw Error('same-size replacement lost measured height');
+    await tick(); await tick();
+    const mounted=[...document.querySelectorAll('[data-bench-id]')].map(el=>el.getBoundingClientRect()).sort((a,b)=>a.top-b.top);
+    if(mounted.some((box,i)=>i>0 && mounted[i-1].bottom>box.top+1))throw Error('message boxes overlap: '+JSON.stringify([...document.querySelectorAll('[data-bench-id]')].slice(0,8).map(el=>[el.dataset.benchId,el.style.top,el.offsetHeight,v.layout.value.positions.get(Number(el.dataset.benchId)).height])));
     entries.value=[...Array.from({length:200},(_,j)=>({index:-200+j,message:message(-200+j)})),...entries.value];
     await tick(); const after=port.value.scrollTop-v.layout.value.positions.get(170).top;
     if(Math.abs(before-after)>3)throw Error('prepend lost visible row: '+before+' / '+after);

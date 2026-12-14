@@ -1,4 +1,4 @@
-import { encode } from 'gpt-tokenizer'
+import { getTokenizer } from './tokenizer.js'
 
 const COMPACT_CACHE_DOC_ID = 'conversation_compact_cache'
 const DEFAULT_CONTEXT_LENGTH = 256 * 1024
@@ -422,7 +422,7 @@ export function estimateMessagesTokens(messages = [], { modelInput = '' } = {}) 
     const text = messageToPlainText(message)
     if (text) {
       try {
-        total += encode(text).length
+        total += getTokenizer().encode(text).length
       } catch {
         total += Math.ceil(text.length / 4)
       }
@@ -438,7 +438,7 @@ export function estimateTextTokens(text = '') {
   const value = String(text || '')
   if (!value) return 0
   try {
-    return encode(value).length
+    return getTokenizer().encode(value).length
   } catch {
     return Math.ceil(value.length / 4)
   }

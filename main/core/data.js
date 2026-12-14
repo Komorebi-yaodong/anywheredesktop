@@ -17,6 +17,7 @@ import { getBuiltinServers as getBuiltinMcpServers } from './mcp_builtin.js'
 
 import {
   getCurrentTaskDevice,
+  reconcileTaskDeviceState,
   reconcileTaskDeviceStates,
   removeTaskAppliedDevice as removeTaskAppliedDeviceEntry,
   serializeTasksForSharedStorage,
@@ -24,6 +25,8 @@ import {
 } from './task_devices.js'
 import {
   get as dbGet,
+  getDocumentItem,
+  onDocumentWrite,
   put as dbPut,
   remove as dbRemove,
   allDocs as dbAllDocs,
@@ -1674,6 +1677,43 @@ export async function removeTaskAppliedDevice(taskId = '', device = {}) {
   return updateConfigWithoutFeatures({ config })
 }
 
+
+export function onTasksChanged(listener) {
+  return onDocumentWrite(id => {
+    if (id === TASKS_DOC_ID) listener()
+  })
+}
+
+// dbGet already returns an isolated snapshot. Keep history out of the scheduler cache.
+export async function getSchedulerTasks() {
+  const result = await dbGet(TASKS_DOC_ID)
+  if (result.error === 'not_found') return {}
+  if (!result.ok || !result.doc?.data) throw new Error('task_snapshot_unavailable')
+  const tasks = result.doc.data
+  for (const [id, task] of Object.entries(tasks)) {
+    if (!task || typeof task !== 'object' || Array.isArray(task)) {
+      delete tasks[id]
+      continue
+    }
+    delete task.history
+    if (task.triggerType === 'script') {
+      reconcileTaskDeviceState(task)
+      // Keep just the fingerprint; the runner checks a fresh single-task snapshot.
+      tasks[id] = { triggerType: 'script', enabled: task.enabled, scheduleRevision: scriptRevision(task) }
+    } else {
+      delete task.script
+      delete task.description
+    }
+  }
+  return tasks
+}
+
+export async function getScriptTask(id) {
+  const task = await getDocumentItem(TASKS_DOC_ID, id)
+  if (!task || typeof task !== 'object') return null
+  reconcileTaskDeviceState(task)
+  return task
+}
 
 export async function isTaskDeleted(id) {
   const result = await dbGet(TASKS_DOC_ID)

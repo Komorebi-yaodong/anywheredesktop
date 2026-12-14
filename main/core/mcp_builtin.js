@@ -17,8 +17,7 @@ import { setCurrentTaskDeviceEnabled } from './task_devices.js'
 import { fetchWithProxy } from './net.js'
 import { app } from 'electron'
 import { fetchWebResource } from './webFetch.js'
-import * as MarkitdownModule from 'markitdown-js'
-import { encode as encodeTokens, decode as decodeTokens } from 'gpt-tokenizer'
+import { getTokenizer } from './tokenizer.js'
 import { normalizeSummonTarget } from './conversationReferences.js'
 import { agentConversationFields, canReadSummonReceipt, rememberSummonCaller, waitForSummonValue } from './summonConversationReceipt.js'
 import { openSavedConversationWindow, openWindow, getWindowByRef, getAgentChatMetadata, getSavedSummonConversationId, listWindows } from '../windowManager.js'
@@ -357,6 +356,7 @@ function toSubAgentSnapshot(task, { includeOutput = true } = {}) {
 function truncateSubAgentStatusOutput(value, maxTokens = MAX_SUBAGENT_STATUS_TOKENS) {
     const text = normalizeSubAgentText(value);
     try {
+        const { encode: encodeTokens, decode: decodeTokens } = getTokenizer();
         const tokens = encodeTokens(text);
         if (tokens.length <= maxTokens) return text;
         const marker = `\n\n--- [SYSTEM NOTE: SUBAGENT STATUS OUTPUT TRUNCATED] ---\nOriginal token count: ${tokens.length}. Returned content is limited to ${maxTokens} tokens including this notice.\n\n`;
@@ -757,7 +757,7 @@ function convertHtmlToMarkdown(html, baseUrl = '') {
 }
 
 
-function resolveMarkitdownConstructor() {
+function resolveMarkitdownConstructor(MarkitdownModule) {
     const candidates = [
         MarkitdownModule,
         MarkitdownModule?.default,
@@ -859,7 +859,7 @@ async function convertHtmlWithMarkitdownJs(html, baseUrl = '') {
         const sanitizedHtml = sanitizeHtmlForMarkitdownJs(html, baseUrl);
         await fs.promises.writeFile(tempFile, sanitizedHtml, 'utf8');
 
-        const MarkitdownConstructor = resolveMarkitdownConstructor();
+        const MarkitdownConstructor = resolveMarkitdownConstructor(await import('markitdown-js'));
         const converter = new MarkitdownConstructor();
         const conversionPromise = converter.convert(tempFile, { fileExtension: '.html' });
         const timeoutPromise = new Promise((_, reject) => {
@@ -3083,7 +3083,11 @@ if (Get-Variable -Name PSStyle -ErrorAction SilentlyContinue) { $PSStyle.OutputR
                     child.stderr.on('data', (data) => appendBgLog(shellId, data.toString()));
                     child.on('close', (code) => {
                         const proc = backgroundShells.get(shellId);
-                        if (proc) proc.active = false;
+                        if (proc) {
+                            proc.active = false;
+                            // Keep the readable transcript, not the child and its stream listeners.
+                            proc.process = null;
+                        }
                         cleanupTempFile();
                     });
                     resolve(`Background process started successfully.\nID: ${shellId}\nUse 'read_background_shell_output' to view logs.`);

@@ -6,6 +6,7 @@ const defaultWindowType = 'quick'
 let windowType = defaultWindowType
 let windowSenderId = 'quick'
 let latestInitMessage = null
+let initSubscribed = false
 
 function invokeOrThrow(channel, ...args) {
   return electronAPI.ipcRenderer.invoke(channel, ...args).then((result) => {
@@ -21,7 +22,7 @@ function invokeOrThrow(channel, ...args) {
 }
 
 electronAPI.ipcRenderer.on('window:init', (_event, data = {}) => {
-  latestInitMessage = data
+  if (!initSubscribed) latestInitMessage = data
 
   if (typeof data.windowType === 'string' && data.windowType) {
     windowType = data.windowType
@@ -79,8 +80,16 @@ const api = {
   },
   onWindowInit: (callback) => {
     if (typeof callback !== 'function') return
-    if (latestInitMessage) callback(latestInitMessage)
+    initSubscribed = true
+    const initial = latestInitMessage
+    latestInitMessage = null
     electronAPI.ipcRenderer.on('window:init', (_event, data) => callback(data))
+    if (initial) callback(initial)
+  },
+  onIdleCheck: (canRetire) => {
+    electronAPI.ipcRenderer.on('quick:check-idle', (_event, token) => {
+      if (canRetire()) electronAPI.ipcRenderer.send('quick:idle', token)
+    })
   },
   onConfigUpdated: (callback) => {
     if (typeof callback !== 'function') return

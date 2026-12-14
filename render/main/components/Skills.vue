@@ -928,7 +928,7 @@ async function openWebdavSyncDialog() {
     return;
   }
   localSkillsForSync.value = Array.isArray(skillsList.value) ? skillsList.value : [];
-  skillsToSync.value = localSkillsForSync.value.map(item => item.id);
+  skillsToSync.value = []
   showWebdavSyncDialog.value = true;
 }
 

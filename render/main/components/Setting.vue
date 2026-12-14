@@ -1757,7 +1757,7 @@ async function openSkillWebdavSyncDialog() {
     return
   }
   const skills = await loadLocalSkillCandidates()
-  skillWebdavSyncSelection.value = skills.map(item => item.id)
+  skillWebdavSyncSelection.value = []
   currentConfig.value.__localSkillCandidates = skills
   skillWebdavDialogVisible.value = true
 }

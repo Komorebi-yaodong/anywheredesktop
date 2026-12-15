@@ -18,12 +18,14 @@ const dir = await mkdtemp(path.join(tmpdir(), 'connect-fixture-'))
 const records = new Map()
 let route
 let lan = '127.0.0.2'
+const diagnostics = []
 const gateway = createRemoteGateway({
   app: {getPath: () => dir, getName: () => 'Fixture'},
   safeStorage: {isEncryptionAvailable: () => true, encryptString: value => Buffer.from(value), decryptString: value => value.toString()},
   dbStorageGetItem: async (key, fallback) => ({value: records.get(key) ?? fallback}),
   dbStorageSetItem: async (key, value) => records.set(key, structuredClone(value)),
   getLanAddresses: () => [lan],
+  connectDiagnostics: (event, fields) => diagnostics.push({ event, fields }),
   openConnect: async options => {
     route = await startConnect({...options, directory: live ? meetingInfo : null, bindAddr: '0.0.0.0:0'})
     return route
@@ -117,6 +119,14 @@ try {
   const paired = completeDevicePairing({...common, desktopProof: start.desktopProof, serverEphemeralPublicKey: start.serverEphemeralPublicKey,
     devicePrivateKey: device.privateKey, devicePublicKey: device.publicKey})
   await post('confirm', {v: 2, deviceId, pairingId: qr.i, pairingAttemptId: start.pairingAttemptId, deviceProof: paired.deviceProof})
+  await new Promise(resolve => setTimeout(resolve, 100))
+  if (live) {
+    assert.ok(diagnostics.some(item => item.event === 'MEETING_READY'))
+    assert.ok(diagnostics.some(item => item.event === 'OFFER_RECEIVED'))
+  }
+  assert.ok(diagnostics.some(item => item.event === 'DIRECT_OPENED'))
+  assert.ok(diagnostics.some(item => item.event === 'DIRECT_PROOF_OK'))
+  assert.ok(diagnostics.some(item => item.event === 'GATEWAY_CONNECTED'))
   console.log('PASS pinned TLS pairing')
   connection.close(0n, [])
   await gateway.stop()

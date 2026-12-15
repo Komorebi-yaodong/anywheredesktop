@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { decodeAddresses } from './connect-addresses.mjs'
 import { createRequire } from 'node:module'
 import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -8,7 +9,7 @@ import net from 'node:net'
 import https from 'node:https'
 import { WebSocket } from 'ws'
 import { createRemoteGateway } from '../main/core/remote/index.js'
-import { accessProof, alpn, startConnect, registerNode, relay } from '../main/core/remote/connect.js'
+import { accessProof, alpn, startConnect, meetingAlpn, meetingInfo, meetingProof } from '../main/core/remote/connect.js'
 import { createP256KeyPair, createPairingStartEnvelope, completeDevicePairing, createSessionHello, completeSessionHello } from '../main/core/remote/cryptoSession.js'
 
 const iroh = createRequire(import.meta.url)('@number0/iroh')
@@ -24,7 +25,7 @@ const gateway = createRemoteGateway({
   dbStorageSetItem: async (key, value) => records.set(key, structuredClone(value)),
   getLanAddresses: () => [lan],
   openConnect: async options => {
-    route = await startConnect({...options, local: !live})
+    route = await startConnect({...options, directory: live ? meetingInfo : null})
     return route
   }
 })
@@ -43,8 +44,7 @@ const key = iroh.SecretKey.generate()
 const builder = iroh.Endpoint.builder()
 builder.applyMinimal()
 builder.secretKey(key.toBytes())
-if (live) await registerNode(key)
-builder.relayMode(live ? iroh.RelayMode.customFromUrls([relay]) : iroh.RelayMode.disabled())
+builder.relayMode(iroh.RelayMode.disabled())
 const client = await builder.bind()
 let connection
 let proof
@@ -73,8 +73,20 @@ const loopback = net.createServer(socket => {
 })
 const port = await listen(loopback)
 async function dial(secret) {
-  if (live) await route.endpoint.online()
-  const address = live ? new iroh.EndpointAddr(route.endpoint.id(), relay, []) : route.endpoint.addr()
+  let address = route.endpoint.addr()
+  if (live) {
+    await route.ready
+    const info = await meetingInfo(AbortSignal.timeout(5000))
+    const directory = new iroh.EndpointAddr(iroh.EndpointId.fromString(info.id), null, [info.address])
+    const control = await client.connect(directory, meetingAlpn)
+    const {send, recv} = await control.openBi()
+    const auth = meetingProof(Buffer.from(secret, 'base64url'), route.id, key.public().toString())
+    await send.writeAll([2, ...route.endpoint.id().toBytes(), ...auth])
+    const data = Buffer.from(await recv.readExact(86))
+    control.close(0n, [])
+    const addresses = decodeAddresses(data, Buffer.from(secret, 'base64url'), route.id, key.public().toString())
+    address = new iroh.EndpointAddr(route.endpoint.id(), null, addresses)
+  }
   connection = await client.connect(address, alpn)
   proof = accessProof(Buffer.from(secret, 'base64url'), route.id, key.public().toString())
 }

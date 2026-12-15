@@ -1,28 +1,61 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHmac, timingSafeEqual, createCipheriv, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { createConnection } from 'node:net'
+import { createConnection, isIPv4 } from 'node:net'
+import { networkInterfaces } from 'node:os'
 import { createRequire } from 'node:module'
 
-export const relay = 'https://pp.141277.xyz/'
+export const meetingAlpn = [...Buffer.from('anywhere/meet/2')]
+const knockAlpn = [...Buffer.from('anywhere/knock/2')]
 export const alpn = [...Buffer.from('anywhere/remote/2')]
 const nativeRequire = createRequire(typeof __filename === 'string' ? __filename : import.meta.url)
 
-export async function registerNode(key, url = relay, signal) {
-  const timestamp = Date.now()
-  const id = key.public().toString()
-  const message = Buffer.from(`Anywhere Connect v1\npp.141277.xyz\n${id}\n${timestamp}`)
-  const signature = Buffer.from(key.sign([...message]).toBytes()).toString('hex')
-  const response = await fetch(new URL('/v1/register', url), {
-    method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error',
-    body: JSON.stringify({ id, timestamp, signature }), signal: signal || AbortSignal.timeout(8000)
-  })
-  if (!response.ok || await response.text() !== 'true') throw new Error('connect_registration_failed')
+export async function meetingInfo(signal) {
+  const response = await fetch('https://pp.141277.xyz/v2/info', { redirect: 'error', signal })
+  if (!response.ok) throw new Error('meeting_unavailable')
+  const { id, address } = await response.json()
+  if (!/^[a-f0-9]{64}$/.test(id) || !/^([0-9]{1,3}\.){3}[0-9]{1,3}:7842$/.test(address)) throw new Error('meeting_invalid')
+  return { id, address }
+}
+
+export function candidateKey(secret, desktop, peer) {
+  const capability = createHmac('sha256', secret).update('Anywhere Connect capability v1').digest()
+  return createHmac('sha256', capability).update(`Anywhere Connect addresses v2\n${desktop}\n${peer}`).digest()
+}
+
+export function meetingProof(secret, desktop, peer) {
+  const capability = createHmac('sha256', secret).update('Anywhere Connect capability v1').digest()
+  return createHmac('sha256', capability).update(`Anywhere Connect meet v2\n${desktop}\n${peer}`).digest()
 }
 
 // The first 32 bytes select a live QR or a paired device, bound to the authenticated QUIC peer.
 export function accessProof(secret, desktop, peer) {
   const capability = createHmac('sha256', secret).update('Anywhere Connect capability v1').digest()
   return createHmac('sha256', capability).update(`Anywhere Connect tunnel v1\n${desktop}\n${peer}`).digest()
+}
+
+function sealedCandidates(endpoint, key) {
+  const plain = Buffer.alloc(52)
+  const local = Object.values(networkInterfaces()).flat().filter(item => !item.internal)
+  const addresses = endpoint.addr().directAddresses()
+  const v4 = addresses.filter(value => isIPv4(value.split(':')[0]))
+  const v6 = addresses.filter(value => /^\[[23][0-9a-f]{3}:/i.test(value))
+  for (const [index, value] of v4.slice(0, 2).entries()) {
+    const [ip, port] = value.split(':')
+    if (!local.some(item => item.address === ip)) continue
+    plain.set(ip.split('.').map(Number), index * 6)
+    plain.writeUInt16BE(Number(port), index * 6 + 4)
+  }
+  for (const [index, value] of v6.slice(0, 2).entries()) {
+    const [ip, port] = value.slice(1).split(']:')
+    const [left, right] = ip.split('::').map(side => side ? side.split(':') : [])
+    const groups = right ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left
+    const offset = 12 + index * 18
+    groups.forEach((group, n) => plain.writeUInt16BE(parseInt(group, 16), offset + 2 * n))
+    plain.writeUInt16BE(Number(port), offset + 16)
+  }
+  const nonce = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', key, nonce)
+  return Buffer.concat([nonce, cipher.update(plain), cipher.final(), cipher.getAuthTag()])
 }
 
 async function pipeTls(stream, socket) {
@@ -52,49 +85,73 @@ async function pipeTls(stream, socket) {
   }
 }
 
-export async function startConnect({ seed, server, authorize, register = registerNode, local = false }) {
+export async function startConnect({ seed, server, authorize, directory = meetingInfo }) {
   const iroh = nativeRequire('@number0/iroh')
   const key = iroh.SecretKey.fromBytes([...seed])
   const builder = iroh.Endpoint.builder()
   builder.applyMinimal()
   builder.secretKey(key.toBytes())
   builder.alpns([alpn])
-  const map = iroh.RelayMap.empty()
-  map.insert({ url: relay, quicPort: 7842 })
-  builder.relayMode(local ? iroh.RelayMode.disabled() : iroh.RelayMode.custom(map))
+  // No relay transport exists on this endpoint, even during path migration.
+  builder.relayMode(iroh.RelayMode.disabled())
   const endpoint = await builder.bind()
   const id = endpoint.id().toString()
   const controller = new AbortController()
   const sessions = new Set()
   const sockets = new Set()
   let timer
+  let control
   let failures = 0
-  let refreshing = false
-  async function refresh() {
-    if (controller.signal.aborted || refreshing) return
-    refreshing = true
-    clearTimeout(timer)
+  let resolveReady
+  const ready = new Promise(resolve => { resolveReady = resolve })
+
+  async function announce() {
+    let heartbeat
     try {
-      await register(key, relay, AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]))
+      const info = await directory(AbortSignal.any([controller.signal, AbortSignal.timeout(7000)]))
       if (controller.signal.aborted) return
+      const address = new iroh.EndpointAddr(iroh.EndpointId.fromString(info.id), null, [info.address])
+      control = await endpoint.connect(address, meetingAlpn)
+      const {send, recv} = await control.openBi()
+      await send.writeAll([1])
+      if ((await recv.readExact(1))[0] !== 1) return
       failures = 0
-    } catch { failures++ } finally { refreshing = false }
-    if (!controller.signal.aborted) {
-      timer = setTimeout(refresh, failures ? Math.min(60000, 2000 * 2 ** failures) : 3600000)
-      timer.unref()
+      resolveReady()
+      heartbeat = setInterval(() => {
+        send.writeAll([0]).catch(() => control?.close(0n, []))
+      }, 20000)
+      heartbeat.unref()
+      while (!controller.signal.aborted) {
+        const offer = Buffer.from(await recv.readExact(70))
+        const peer = offer.subarray(0, 32).toString('hex')
+        const proof = offer.subarray(32, 64)
+        let addressKey
+        const allowed = await authorize(secret => {
+          if (!timingSafeEqual(proof, meetingProof(secret, id, peer))) return false
+          addressKey = candidateKey(secret, id, peer)
+          return true
+        })
+        if (!allowed) continue
+        const remote = `${[...offer.subarray(64, 68)].join('.')}:${offer.readUInt16BE(68)}`
+        const target = new iroh.EndpointAddr(iroh.EndpointId.fromString(peer), null, [remote])
+        // An outgoing probe opens the NAT mapping on the same UDP socket as the listener.
+        void endpoint.connect(target, knockAlpn).then(c => c.close(0n, [])).catch(() => {})
+        await send.writeAll([1, ...offer.subarray(0, 32), ...sealedCandidates(endpoint, addressKey)])
+      }
+    } catch {
+      // A changed network invalidates the observed address. Re-announce the same identity.
+      failures++
+    } finally {
+      clearInterval(heartbeat)
+      control?.close(0n, [])
+      control = null
+      if (!controller.signal.aborted) {
+        timer = setTimeout(announce, Math.min(30000, 1000 * 2 ** Math.min(failures, 5)))
+        timer.unref()
+      }
     }
   }
-  // Re-register after loss of the relay, including a relay restart that discarded leases.
-  // N-API 1.2.0 emits (error, urls), though its declaration lists just urls.
-  const home = local ? null : endpoint.watchHomeRelay((first, second) => {
-    const urls = Array.isArray(first) ? first : second
-    if (Array.isArray(urls) && !urls.length && !controller.signal.aborted && !refreshing) {
-      clearTimeout(timer)
-      timer = setTimeout(refresh, 5000)
-      timer.unref()
-    }
-  })
-  if (!local) void refresh()
+  if (directory) void announce()
 
   async function serve(stream, connection) {
     const { recv, send } = stream
@@ -136,10 +193,10 @@ export async function startConnect({ seed, server, authorize, register = registe
   }
   void listen().catch(() => {})
   return {
-    id, endpoint,
+    id, endpoint, ready,
     async close() {
       controller.abort()
-      await home?.stop().catch(() => {})
+      control?.close(0n, [])
       clearTimeout(timer)
       for (const socket of sockets) socket.destroy()
       for (const connection of sessions) connection.close(0n, [])

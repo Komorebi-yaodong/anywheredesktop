@@ -91,12 +91,12 @@ function applyConfiguredSettings(source = {}, { force = false } = {}) {
 function statusErrorText(code = '') {
   const map = {
     remote_port_in_use: '端口已被占用，请更换端口后重试。',
-    remote_secure_storage_unavailable: '系统安全存储不可用，无法安全保存远程身份密钥。',
+    remote_secure_storage_unavailable: '请先解锁系统钥匙串。',
     remote_start_failed: '远程服务启动失败。',
-    remote_endpoint_invalid: '公开连接地址必须是完整 HTTPS 地址。',
-    remote_certificate_lan_address_changed: '网络地址已变化；已保留现有设备的证书信任，仅显示证书覆盖地址。请使用可用地址或 Tunnel；若需换证，请先明确撤销全部设备后重新生成二维码。'
+    remote_endpoint_invalid: '请输入完整的 HTTPS 地址。',
+    remote_certificate_lan_address_changed: '网络已切换，请开启智能连接。'
   }
-  return map[code] || (code ? `服务异常：${code}` : '')
+  return map[code] || (code ? '请检查连接设置后重试' : '')
 }
 
 async function refresh() {
@@ -180,7 +180,7 @@ async function renameDevice(device) {
     const { value } = await ElMessageBox.prompt('请输入设备名称', '重命名已配对设备', {
       inputValue: device.displayName,
       inputPattern: /\S+/,
-      inputErrorMessage: '设备名称不能为空。'
+      inputErrorMessage: '请输入设备名称。'
     })
     await window.api.renameRemoteDevice(device.deviceId, value)
     await refresh()
@@ -290,7 +290,7 @@ defineExpose({ openDialog })
           <div class="section-heading pairing-heading">
             <div>
               <h3>连接新手机</h3>
-              <p>用 Anywhere Mobile 扫码，输入 6 位验证码。</p>
+              <p>用 Anywhere Mobile 扫码连接</p>
             </div>
             <div class="pairing-actions">
               <el-tooltip placement="bottom-end" :show-after="150">
@@ -298,12 +298,12 @@ defineExpose({ openDialog })
                   <div class="endpoint-tooltip">
                     <strong>可用连接地址</strong>
                     <code v-for="endpoint in status.endpoints" :key="endpoint">{{ endpoint }}</code>
-                    <span v-if="!status.endpoints?.length">未检测到可用地址</span>
+                    <span v-if="status.smartReady">智能直连</span>
                   </div>
                 </template>
                 <el-button circle aria-label="查看连接地址">?</el-button>
               </el-tooltip>
-              <el-button type="primary" size="large" :icon="Refresh" :loading="pairingLoading" @click="createPairing">生成配对二维码</el-button>
+              <el-button type="primary" size="large" :icon="Refresh" :loading="pairingLoading" @click="createPairing">{{ pairing ? '刷新二维码' : '生成二维码' }}</el-button>
             </div>
           </div>
 
@@ -314,18 +314,16 @@ defineExpose({ openDialog })
               <span>点击放大二维码</span>
             </button>
             <div class="pairing-details">
-              <span class="pairing-kicker">配对验证码</span>
+              <span class="pairing-kicker">在手机上输入</span>
               <strong>{{ pairing.pairingCode }}</strong>
               <span class="pairing-expiry">{{ formatTime(pairing.expiresAt) }} 前有效</span>
               <div class="pairing-divider" />
 
-              <el-button link :icon="CopyDocument" @click="copyText(pairing.qrPayload, '二维码内容已复制，可在手机中粘贴。')">复制二维码内容</el-button>
+              <el-button link :icon="CopyDocument" @click="copyText(pairing.qrPayload, '已复制配对信息')">复制配对信息</el-button>
             </div>
           </div>
-          <div v-else-if="settings.smartConnect && !status.smartReady" class="pairing-empty">智能连接暂不可用，可在局域网内配对。</div>
-          <div v-else class="pairing-empty">
-            <span>生成二维码后，用 Anywhere Mobile 扫码即可开始配对。</span>
-          </div>
+          <div v-else-if="settings.smartConnect && !status.smartReady" class="pairing-empty">连接同一 Wi-Fi 后扫码配对</div>
+
         </section>
 
         <section class="remote-section">
@@ -388,7 +386,7 @@ defineExpose({ openDialog })
 
       <el-dialog v-model="qrZoomVisible" title="扫描配对二维码" width="min(88vw, 760px)" append-to-body>
         <img v-if="pairing" class="qr-fullsize" :src="pairing.qrDataUrl" alt="放大的手机配对二维码">
-        <p class="qr-dialog-note">请点击放大后的二维码进行扫描；验证码请从原配对面板单独读取。</p>
+
       </el-dialog>
     </div>
   </el-dialog>

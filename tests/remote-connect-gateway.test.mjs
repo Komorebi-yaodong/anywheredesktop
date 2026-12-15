@@ -25,7 +25,7 @@ const gateway = createRemoteGateway({
   dbStorageSetItem: async (key, value) => records.set(key, structuredClone(value)),
   getLanAddresses: () => [lan],
   openConnect: async options => {
-    route = await startConnect({...options, directory: live ? meetingInfo : null})
+    route = await startConnect({...options, directory: live ? meetingInfo : null, bindAddr: '0.0.0.0:0'})
     return route
   }
 })
@@ -82,7 +82,8 @@ async function dial(secret) {
     const {send, recv} = await control.openBi()
     const auth = meetingProof(Buffer.from(secret, 'base64url'), route.id, key.public().toString())
     await send.writeAll([2, ...route.endpoint.id().toBytes(), ...auth])
-    const data = Buffer.from(await recv.readExact(86))
+    assert.equal((await recv.readExact(1))[0], 1)
+    const data = Buffer.from(await recv.readExact(98))
     control.close(0n, [])
     const addresses = decodeAddresses(data, Buffer.from(secret, 'base64url'), route.id, key.public().toString())
     address = new iroh.EndpointAddr(route.endpoint.id(), null, addresses)
@@ -91,8 +92,9 @@ async function dial(secret) {
   proof = accessProof(Buffer.from(secret, 'base64url'), route.id, key.public().toString())
 }
 try {
-  const status = await gateway.configure(config)
-  assert.equal(status.smartReady, true)
+  await gateway.configure(config)
+  await route.waitReady()
+  assert.equal(gateway.getStatus().smartReady, true)
   const pair = await gateway.createPairing()
   const qr = JSON.parse(pair.qrPayload)
   assert.equal(qr.p, route.id)

@@ -15,19 +15,27 @@ const directory = live ? meetingInfo : async () => registry.info
 const server = net.createServer(socket => socket.pipe(socket)).listen(0, '127.0.0.1')
 await once(server, 'listening')
 const token = randomBytes(32)
-const route = await startConnect({ seed: randomBytes(32), server, directory, authorize: check => check(token) })
+const route = await startConnect({ seed: randomBytes(32), server, directory, authorize: check => check(token), bindAddr: '0.0.0.0:0' })
 const builder = iroh.Endpoint.builder()
 builder.applyMinimal()
+builder.bindAddr('0.0.0.0:0')
 builder.relayMode(iroh.RelayMode.disabled())
 const client = await builder.bind()
 const peer = client.id().toString()
 try {
   await route.ready
+  assert.equal(route.state, 'ready')
   console.log('Desktop registered')
   const info = await directory(AbortSignal.timeout(5000))
   const host = new iroh.EndpointAddr(iroh.EndpointId.fromString(info.id), null, [info.address])
-  // A proof valid for an application tunnel must not authorize address disclosure.
+  // A query for an unregistered host receives an explicit WAIT status.
   if (!live) {
+    const waiting = await client.connect(host, meetingAlpn)
+    const waitStream = await waiting.openBi()
+    await waitStream.send.writeAll([2, ...randomBytes(32), ...randomBytes(32)])
+    assert.equal((await waitStream.recv.readExact(1))[0], 0)
+    waiting.close(0n, [])
+    // A proof valid for an application tunnel must not authorize address disclosure.
     const rejected = await client.connect(host, meetingAlpn)
     const stream = await rejected.openBi()
     await stream.send.writeAll([2, ...route.endpoint.id().toBytes(), ...accessProof(token, route.id, peer)])
@@ -37,7 +45,8 @@ try {
   const control = await client.connect(host, meetingAlpn)
   const { send: announce, recv: response } = await control.openBi()
   await announce.writeAll([2, ...route.endpoint.id().toBytes(), ...meetingProof(token, route.id, peer)])
-  const remote = Buffer.from(await response.readExact(86))
+  assert.equal((await response.readExact(1))[0], 1)
+  const remote = Buffer.from(await response.readExact(98))
   const addresses = decodeAddresses(remote, token, route.id, peer)
   assert.throws(() => decodeAddresses(remote, randomBytes(32), route.id, peer))
   console.log('address received')

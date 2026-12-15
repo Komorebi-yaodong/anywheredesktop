@@ -94,7 +94,8 @@ function statusErrorText(code = '') {
     remote_secure_storage_unavailable: '请先解锁系统钥匙串。',
     remote_start_failed: '远程服务启动失败。',
     remote_endpoint_invalid: '请输入完整的 HTTPS 地址。',
-    remote_certificate_lan_address_changed: '网络已切换，请开启智能连接。'
+    remote_certificate_lan_address_changed: '网络已切换，请开启智能连接。',
+    remote_connect_preparing: '正在准备连接，请稍后重试。'
   }
   return map[code] || (code ? '请检查连接设置后重试' : '')
 }
@@ -322,7 +323,7 @@ defineExpose({ openDialog })
               <el-button link :icon="CopyDocument" @click="copyText(pairing.qrPayload, '已复制配对信息')">复制配对信息</el-button>
             </div>
           </div>
-          <div v-else-if="settings.smartConnect && !status.smartReady" class="pairing-empty">连接同一 Wi-Fi 后扫码配对</div>
+          <div v-else-if="settings.smartConnect && !status.smartReady" class="pairing-empty">正在准备连接…</div>
 
         </section>
 

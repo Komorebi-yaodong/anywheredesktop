@@ -527,7 +527,7 @@ export function createRemoteGateway({
       const stored = await storageGet(key, null)
       const seed = stored ? Buffer.from(decryptLocalSecret(stored), 'base64url') : crypto.randomBytes(32)
       if (!stored) await storageSet(key, encryptLocalSecret(seed.toString('base64url')))
-      smartRoute = await openConnect({ seed, server, authorize: authorizeStream })
+      smartRoute = await openConnect({ seed, server, authorize: authorizeStream, onStateChange: () => { try { notifyStatus() } catch { /* status listener */ } } })
     } catch {
       log('warn', 'smart connection unavailable', { code: 'remote_connect_unavailable' })
     }
@@ -859,7 +859,7 @@ export function createRemoteGateway({
       running: runtime.running,
       enabled: configuredSettings.enabled,
       devicesOnline,
-      smartReady: Boolean(smartRoute),
+      smartReady: smartRoute?.state === 'ready',
       // UI-facing, read-only diagnostics: these never affect the QR endpoint
       // selection nor the persisted Remote configuration.
       lanAddresses,
@@ -872,15 +872,22 @@ export function createRemoteGateway({
   async function createPairing() {
     if (!runtime.running) throw remoteError(runtime.lastError || 'remote_gateway_not_running')
     cleanupExpiredPairings()
+    if (configuredSettings.smartConnect) {
+      if (!smartRoute) await configureConnect(true)
+      if (smartRoute) {
+        try { await smartRoute.waitReady(12000) } catch { /* use available LAN/Tunnel route */ }
+      }
+    }
     await refreshPairingTransport()
+    const smartReady = Boolean(configuredSettings.smartConnect && smartRoute?.state === 'ready')
     const identity = await getIdentity()
     const desktopName = await desktopDisplayName()
     const pairingId = randomBase64Url(24)
     const pairingCode = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0')
     const pairingChallenge = randomBase64Url(32)
     const expiresAtMs = Date.now() + REMOTE_PAIRING_TTL_MS
-    const endpoint = runtime.endpoints[0] || (smartRoute && `https://connect.invalid/${smartRoute.id}`)
-    if (!endpoint) throw remoteError('remote_endpoint_unavailable')
+    const endpoint = runtime.endpoints[0] || (smartReady && `https://connect.invalid/${smartRoute.id}`)
+    if (!endpoint) throw remoteError('remote_connect_preparing')
 
     const pairingPayload = {
       v: REMOTE_PROTOCOL_VERSION,
@@ -901,7 +908,7 @@ export function createRemoteGateway({
       d: pairingPayload.desktopId,
       n: pairingPayload.desktopName,
       e: pairingPayload.endpoint,
-      ...(smartRoute && { p: smartRoute.id }),
+      ...(smartReady && { p: smartRoute.id }),
       // Fallbacks are emitted only from runtime.endpoints: LAN addresses are
       // certificate-covered and public Tunnel addresses keep system TLS.
       endpoints: pairingPayload.endpoints,

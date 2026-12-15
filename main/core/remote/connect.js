@@ -17,6 +17,15 @@ export async function meetingInfo(signal) {
   return { id, address }
 }
 
+export function parseObserved(bytes) {
+  const value = Buffer.from(bytes)
+  const port = value.readUInt16BE(16)
+  const mapped = value.subarray(0, 10).every(byte => byte === 0) && value[10] === 255 && value[11] === 255
+  if (mapped) return `${[...value.subarray(12, 16)].join('.')}:${port}`
+  const groups = Array.from({length: 8}, (_, index) => value.readUInt16BE(index * 2).toString(16))
+  return `[${groups.join(':')}]:${port}`
+}
+
 export function candidateKey(secret, desktop, peer) {
   const capability = createHmac('sha256', secret).update('Anywhere Connect capability v1').digest()
   return createHmac('sha256', capability).update(`Anywhere Connect addresses v2\n${desktop}\n${peer}`).digest()
@@ -85,7 +94,7 @@ async function pipeTls(stream, socket) {
   }
 }
 
-export async function startConnect({ seed, server, authorize, directory = meetingInfo }) {
+export async function startConnect({ seed, server, authorize, directory = meetingInfo, onStateChange = () => {}, bindAddr = '' }) {
   const iroh = nativeRequire('@number0/iroh')
   const key = iroh.SecretKey.fromBytes([...seed])
   const builder = iroh.Endpoint.builder()
@@ -94,6 +103,7 @@ export async function startConnect({ seed, server, authorize, directory = meetin
   builder.alpns([alpn])
   // No relay transport exists on this endpoint, even during path migration.
   builder.relayMode(iroh.RelayMode.disabled())
+  if (bindAddr) builder.bindAddr(bindAddr)
   const endpoint = await builder.bind()
   const id = endpoint.id().toString()
   const controller = new AbortController()
@@ -102,19 +112,57 @@ export async function startConnect({ seed, server, authorize, directory = meetin
   let timer
   let control
   let failures = 0
-  let resolveReady
-  const ready = new Promise(resolve => { resolveReady = resolve })
+  let state = 'preparing'
+  let readyResolve
+  let waiters = new Set()
+  const ready = new Promise(resolve => { readyResolve = resolve })
+  const notifyState = () => {
+    try { onStateChange(state) } catch { /* status listeners cannot break transport */ }
+  }
+  const setState = (next) => {
+    if (state === next) return
+    state = next
+    notifyState()
+  }
+  const resolveReady = () => {
+    setState('ready')
+    readyResolve?.()
+    readyResolve = null
+    for (const waiter of waiters) {
+      clearTimeout(waiter.timer)
+      waiter.resolve()
+    }
+    waiters.clear()
+  }
+  const waitReady = (timeoutMs = 8000) => {
+    if (state === 'ready') return Promise.resolve()
+    if (state === 'closed') return Promise.reject(Object.assign(new Error('connect_closed'), { code: 'remote_connect_closed' }))
+    return new Promise((resolve, reject) => {
+      const waiter = {
+        resolve,
+        reject,
+        timer: setTimeout(() => {
+          waiters.delete(waiter)
+          reject(Object.assign(new Error('connect_preparing'), { code: 'remote_connect_preparing' }))
+        }, timeoutMs)
+      }
+      waiters.add(waiter)
+    })
+  }
 
   async function announce() {
     let heartbeat
+    let current
+    setState('preparing')
     try {
       const info = await directory(AbortSignal.any([controller.signal, AbortSignal.timeout(7000)]))
       if (controller.signal.aborted) return
       const address = new iroh.EndpointAddr(iroh.EndpointId.fromString(info.id), null, [info.address])
-      control = await endpoint.connect(address, meetingAlpn)
-      const {send, recv} = await control.openBi()
+      current = await endpoint.connect(address, meetingAlpn)
+      control = current
+      const {send, recv} = await current.openBi()
       await send.writeAll([1])
-      if ((await recv.readExact(1))[0] !== 1) return
+      if ((await recv.readExact(1))[0] !== 1) throw new Error('meeting_not_ready')
       failures = 0
       resolveReady()
       heartbeat = setInterval(() => {
@@ -122,7 +170,7 @@ export async function startConnect({ seed, server, authorize, directory = meetin
       }, 20000)
       heartbeat.unref()
       while (!controller.signal.aborted) {
-        const offer = Buffer.from(await recv.readExact(70))
+        const offer = Buffer.from(await recv.readExact(82))
         const peer = offer.subarray(0, 32).toString('hex')
         const proof = offer.subarray(32, 64)
         let addressKey
@@ -132,7 +180,7 @@ export async function startConnect({ seed, server, authorize, directory = meetin
           return true
         })
         if (!allowed) continue
-        const remote = `${[...offer.subarray(64, 68)].join('.')}:${offer.readUInt16BE(68)}`
+        const remote = parseObserved(offer.subarray(64, 82))
         const target = new iroh.EndpointAddr(iroh.EndpointId.fromString(peer), null, [remote])
         // An outgoing probe opens the NAT mapping on the same UDP socket as the listener.
         void endpoint.connect(target, knockAlpn).then(c => c.close(0n, [])).catch(() => {})
@@ -143,15 +191,23 @@ export async function startConnect({ seed, server, authorize, directory = meetin
       failures++
     } finally {
       clearInterval(heartbeat)
-      control?.close(0n, [])
-      control = null
+      if (control === current) {
+        current?.close(0n, [])
+        control = null
+      }
       if (!controller.signal.aborted) {
+        setState('preparing')
         timer = setTimeout(announce, Math.min(30000, 1000 * 2 ** Math.min(failures, 5)))
         timer.unref()
       }
     }
   }
   if (directory) void announce()
+  else {
+    setState('ready')
+    readyResolve?.()
+    readyResolve = null
+  }
 
   async function serve(stream, connection) {
     const { recv, send } = stream
@@ -193,11 +249,19 @@ export async function startConnect({ seed, server, authorize, directory = meetin
   }
   void listen().catch(() => {})
   return {
-    id, endpoint, ready,
+    id, endpoint, ready, waitReady,
+    get state() { return state },
+    isReady: () => state === 'ready',
     async close() {
       controller.abort()
       control?.close(0n, [])
       clearTimeout(timer)
+      setState('closed')
+      for (const waiter of waiters) {
+        clearTimeout(waiter.timer)
+        waiter.reject(Object.assign(new Error('connect_closed'), { code: 'remote_connect_closed' }))
+      }
+      waiters.clear()
       for (const socket of sockets) socket.destroy()
       for (const connection of sessions) connection.close(0n, [])
       await endpoint.close()

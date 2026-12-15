@@ -22,6 +22,14 @@ const settings = ref({ enabled: false, host: '0.0.0.0', port: 17860, publicEndpo
 const settingsDirty = ref(false)
 const pairing = ref(null)
 const qrZoomVisible = ref(false)
+let pairingGeneration = 0
+
+function clearPairing() {
+  pairingGeneration++
+  qrZoomVisible.value = false
+  pairing.value = null
+  pairingLoading.value = false
+}
 
 const advancedOpen = ref(false)
 const auditOpen = ref(false)
@@ -136,7 +144,7 @@ async function saveAndConfigure(enabled = settings.value.enabled) {
     }
     status.value = result.status || status.value
     applyConfiguredSettings(status.value, { force: true })
-    pairing.value = null
+    clearPairing()
     await refresh()
     ElMessage.success(next.enabled ? '连接设置已保存' : '手机远程已关闭')
   } catch (error) {
@@ -152,15 +160,18 @@ async function createPairing() {
     ElMessage.warning('请先启用手机远程服务。')
     return
   }
+  const generation = ++pairingGeneration
   pairingLoading.value = true
   pairing.value = null
-  qrZoomVisible.value = false
   try {
-    pairing.value = await window.api.createRemotePairing()
+    const result = await window.api.createRemotePairing()
+    if (generation !== pairingGeneration || !visible.value || !status.value.running) return
+    pairing.value = result
+    qrZoomVisible.value = true
   } catch (error) {
-    ElMessage.error(statusErrorText(error?.message) || '生成配对二维码失败，请重新打开远程设置。')
+    if (generation === pairingGeneration) ElMessage.error(statusErrorText(error?.message) || '请重新生成二维码')
   } finally {
-    pairingLoading.value = false
+    if (generation === pairingGeneration) pairingLoading.value = false
   }
 }
 
@@ -224,7 +235,7 @@ async function openDialog() {
     if (visible.value) refreshControlledSessions().catch(() => {})
   })
   visible.value = true
-  pairing.value = null
+  clearPairing()
   await refresh()
   if (!removeStatusListener && window.api?.onRemoteStatusChanged) {
     removeStatusListener = window.api.onRemoteStatusChanged((nextStatus) => {
@@ -249,7 +260,7 @@ defineExpose({ openDialog })
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="手机远程" width="min(760px, calc(100vw - 32px))" :close-on-click-modal="false" class="remote-v2-dialog">
+  <el-dialog v-model="visible" title="手机远程" width="min(760px, calc(100vw - 32px))" :close-on-click-modal="false" class="remote-v2-dialog" @close="clearPairing">
     <div v-loading="loading" class="remote-v2-content">
       <section class="remote-service-card">
         <div class="service-state">
@@ -276,13 +287,13 @@ defineExpose({ openDialog })
           <span class="toggle-hint">{{ advancedOpen ? '收起' : '端口与自定义地址' }}</span>
         </button>
         <div v-show="advancedOpen" class="advanced-body">
-          <div class="port-settings">
-            <span>本地端口</span>
-            <el-input-number v-model="settings.port" :min="1024" :max="65535" :disabled="loading" controls-position="right" @change="settingsDirty = true" />
+          <div class="connection-settings">
+            <label for="remote-port">本地端口</label>
+            <el-input-number id="remote-port" v-model="settings.port" :min="1024" :max="65535" :disabled="loading" controls-position="right" @change="settingsDirty = true" />
             <el-button plain :disabled="loading" @click="saveAndConfigure(settings.enabled)">保存</el-button>
+            <label for="remote-tunnel">自定义 Tunnel</label>
+            <el-input id="remote-tunnel" v-model="settings.publicEndpoint" placeholder="https://remote.example.com" :disabled="loading" @input="settingsDirty = true" @change="saveAndConfigure(settings.enabled)" />
           </div>
-          <span>自定义 Tunnel</span>
-          <el-input v-model="settings.publicEndpoint" placeholder="https://remote.example.com" :disabled="loading" @input="settingsDirty = true" @change="saveAndConfigure(settings.enabled)" />
         </div>
       </section>
 
@@ -312,7 +323,6 @@ defineExpose({ openDialog })
           <div v-if="pairing" class="pairing-card">
             <button class="qr-preview" type="button" aria-label="放大配对二维码" @click="qrZoomVisible = true">
               <img :src="pairing.qrDataUrl" alt="手机远程配对二维码">
-              <span>点击放大二维码</span>
             </button>
             <div class="pairing-details">
               <span class="pairing-kicker">在手机上输入</span>
@@ -385,9 +395,19 @@ defineExpose({ openDialog })
       </el-dialog>
 
 
-      <el-dialog v-model="qrZoomVisible" title="扫描配对二维码" width="min(88vw, 760px)" append-to-body>
-        <img v-if="pairing" class="qr-fullsize" :src="pairing.qrDataUrl" alt="放大的手机配对二维码">
-
+      <el-dialog
+        v-model="qrZoomVisible"
+        title="扫描配对二维码"
+        width="min(92vw, 680px, calc(100dvh - 132px))"
+        align-center
+        append-to-body
+        destroy-on-close
+        :close-on-click-modal="false"
+      >
+        <button v-if="pairing" type="button" class="qr-zoom" aria-label="缩小配对二维码" @click="qrZoomVisible = false">
+          <img class="qr-fullsize" :src="pairing.qrDataUrl" alt="放大的手机配对二维码">
+          <strong>{{ pairing.pairingCode }}</strong>
+        </button>
       </el-dialog>
     </div>
   </el-dialog>
@@ -407,7 +427,21 @@ defineExpose({ openDialog })
 .remote-v2-content > *, .remote-device-list > *, .controlled-session-list > * { min-width: 0; max-width: 100%; }
 .remote-v2-content :deep(.el-button + .el-button) { margin-left: 0; }
 .remote-service-card, .section-heading, .remote-device-item { flex-wrap: wrap; }
-.port-settings { display: flex; align-items: center; gap: 10px; padding-top: 12px; }
+.connection-settings {
+  display: grid;
+  grid-template-columns: auto 116px auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
+}
+.connection-settings label { white-space: nowrap; font-size: 13px; }
+.connection-settings label:last-of-type { margin-left: 8px; }
+.connection-settings :deep(.el-input-number) { width: 100%; }
+.connection-settings :deep(.el-input) { min-width: 0; }
+@container (max-width: 540px) {
+  .connection-settings { grid-template-columns: 104px auto minmax(0, 1fr); gap: 6px; }
+  .connection-settings label { position: absolute; clip-path: inset(50%); }
+}
 .remote-service-actions { flex-wrap: wrap; max-width: 100%; margin-left: auto; }
 .section-toggle > span { min-width: 0; overflow-wrap: anywhere; }
 .section-toggle .toggle-hint { text-align: right; }
@@ -427,17 +461,44 @@ h3, p { margin: 0; } h3 { font-size: 15px; font-weight: 680; color: var(--el-tex
 .remote-service-actions { gap: 7px; flex-shrink: 1; }.remote-service-actions :deep(.el-input-number) { width: 105px; }.port-label { color: var(--el-text-color-secondary); font-size: 12px; }
 .remote-section { display: grid; gap: 10px; }.section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }.pairing-heading { align-items: center; }.pairing-actions { gap: 8px; flex-shrink: 0; }.pairing-actions :deep(.el-button--large) { box-shadow: 0 7px 14px color-mix(in srgb, var(--el-color-primary) 22%, transparent); font-weight: 650; }
 .advanced-section { border: 1px solid var(--el-border-color-lighter); border-radius: 11px; overflow: hidden; background: var(--el-fill-color-lighter); }.section-toggle { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 13px; color: var(--el-text-color-primary); font: inherit; font-size: 13px; font-weight: 650; border: 0; background: transparent; cursor: pointer; text-align: left; }.section-toggle:hover { background: var(--el-fill-color); }.section-toggle em { margin-left: 6px; color: var(--el-text-color-secondary); font-style: normal; font-weight: 500; }.advanced-body { display: grid; gap: 8px; padding: 0 13px 13px; border-top: 1px solid var(--el-border-color-lighter); }.advanced-body p { padding-top: 8px; }
-.pairing-card { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); align-items: center; gap: 22px; padding: 16px; border: 1px solid var(--el-border-color-lighter); border-radius: 15px; background: var(--el-fill-color-lighter); }.qr-preview { display: grid; justify-items: center; gap: 7px; padding: 9px; border: 1px solid var(--el-border-color-lighter); border-radius: 12px; background: #fff; cursor: zoom-in; color: var(--el-color-primary); font-size: 12px; font-weight: 600; }.qr-preview img { display: block; width: 220px; height: 220px; image-rendering: pixelated; }.pairing-details { display: grid; align-content: center; justify-items: start; gap: 8px; min-width: 0; }.pairing-kicker { color: var(--el-text-color-secondary); font-size: 12px; }.pairing-details strong { color: var(--el-text-color-primary); font-size: 31px; letter-spacing: 6px; line-height: 1; }.pairing-expiry { color: var(--el-text-color-secondary); font-size: 12px; }.pairing-divider { width: 100%; height: 1px; background: var(--el-border-color-lighter); margin: 3px 0; }.pairing-note { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.55; }.pairing-empty { display: grid; place-items: center; min-height: 105px; border: 1px dashed var(--el-border-color); border-radius: 12px; color: var(--el-text-color-secondary); font-size: 13px; }
+.pairing-card { display: grid; grid-template-columns: minmax(0, 240px) minmax(0, 1fr); align-items: center; gap: 22px; padding: 16px; border: 1px solid var(--el-border-color-lighter); border-radius: 15px; background: var(--el-fill-color-lighter); }
+.qr-preview, .qr-zoom {
+  display: block;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.qr-preview { width: min(100%, 240px); }
+.qr-preview img, .qr-fullsize {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 12px;
+  background: #fff;
+  image-rendering: pixelated;
+}
+.qr-zoom { width: 100%; cursor: zoom-out; }
+.qr-zoom strong {
+  display: block;
+  margin-top: 16px;
+  color: var(--el-text-color-primary);
+  font: 600 clamp(28px, 5vw, 40px)/1.2 var(--el-font-family, sans-serif);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .14em;
+  text-align: center;
+}
+.pairing-details { display: grid; align-content: center; justify-items: start; gap: 8px; min-width: 0; }.pairing-kicker { color: var(--el-text-color-secondary); font-size: 12px; }.pairing-details strong { color: var(--el-text-color-primary); font-size: 31px; letter-spacing: 6px; line-height: 1; }.pairing-expiry { color: var(--el-text-color-secondary); font-size: 12px; }.pairing-divider { width: 100%; height: 1px; background: var(--el-border-color-lighter); margin: 3px 0; }.pairing-note { color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.55; }.pairing-empty { display: grid; place-items: center; min-height: 105px; border: 1px dashed var(--el-border-color); border-radius: 12px; color: var(--el-text-color-secondary); font-size: 13px; }
 .endpoint-tooltip { display: grid; gap: 7px; max-width: 360px; }.endpoint-tooltip strong { font-size: 12px; }.endpoint-tooltip code { overflow-wrap: anywhere; font-size: 11px; opacity: .9; }
 
 .remote-device-list { display: grid; gap: 7px; }.remote-device-item { display: flex; align-items: center; gap: 10px; min-height: 50px; padding: 9px 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 11px; background: var(--el-fill-color-lighter); }.device-icon-wrap { display: grid; place-items: center; width: 30px; height: 30px; flex: 0 0 auto; border-radius: 9px; background: color-mix(in srgb, var(--el-color-primary) 10%, transparent); }.device-icon { font-size: 16px; color: var(--el-color-primary); }.device-meta { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; }.device-meta strong { white-space: nowrap; font-size: 13px; }.device-meta > span:not(.device-status) { overflow: hidden; color: var(--el-text-color-secondary); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }.device-status { padding: 2px 6px; border-radius: 99px; background: var(--el-fill-color); color: var(--el-text-color-secondary); font-size: 10px; white-space: nowrap; }.device-status.is-online { background: color-mix(in srgb, var(--el-color-success) 13%, transparent); color: var(--el-color-success); }.device-actions { gap: 3px; flex: 0 0 auto; }
-.audit-section { background: transparent; }.audit-body { display: grid; gap: 7px; padding: 0 13px; max-height: 122px; overflow: hidden; }.audit-body.expanded { padding-bottom: 10px; overflow-y: auto; }.audit-list { display: grid; gap: 0; }.audit-row { display: grid; grid-template-columns: 17px auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 34px; padding: 5px 0; border-bottom: 1px solid var(--el-border-color-lighter); }.audit-row:last-child { border-bottom: 0; }.audit-row strong, .audit-row span, .audit-row time { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }.audit-row strong { font-weight: 600; }.audit-row span, .audit-row time { color: var(--el-text-color-secondary); }.audit-row time { font-size: 11px; }.qr-fullsize { display: block; width: min(100%, 680px); height: auto; margin: auto; image-rendering: pixelated; background: #fff; }.qr-dialog-note { margin-top: 10px; text-align: center; }
+.audit-section { background: transparent; }.audit-body { display: grid; gap: 7px; padding: 0 13px; max-height: 122px; overflow: hidden; }.audit-body.expanded { padding-bottom: 10px; overflow-y: auto; }.audit-list { display: grid; gap: 0; }.audit-row { display: grid; grid-template-columns: 17px auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 34px; padding: 5px 0; border-bottom: 1px solid var(--el-border-color-lighter); }.audit-row:last-child { border-bottom: 0; }.audit-row strong, .audit-row span, .audit-row time { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }.audit-row strong { font-weight: 600; }.audit-row span, .audit-row time { color: var(--el-text-color-secondary); }.audit-row time { font-size: 11px; }
 @media (max-width: 640px) { .remote-service-card, .remote-service-actions { align-items: stretch; flex-direction: column; }.remote-service-actions :deep(.el-input-number) { width: 100%; }.pairing-card { grid-template-columns: 1fr; gap: 14px; }.qr-preview { justify-self: center; }.pairing-details { justify-items: center; text-align: center; }.device-meta { flex-wrap: wrap; }.device-actions { flex-direction: column; align-items: flex-end; }.audit-row { grid-template-columns: 17px minmax(0, 1fr) auto; }.audit-row strong { grid-column: 2; }.audit-row span { grid-column: 2; }.audit-row time { grid-column: 3; grid-row: 1 / span 2; }.pairing-actions :deep(.el-button--large) { font-size: 12px; } }
 @container (max-width: 580px) {
   .remote-service-actions { margin-left: 0; }
   .pairing-card { grid-template-columns: minmax(0, 1fr); }
   .qr-preview { justify-self: center; max-width: 100%; }
-  .qr-preview img { max-width: 100%; height: auto; }
   .device-actions { width: 100%; justify-content: flex-end; }
 }
 

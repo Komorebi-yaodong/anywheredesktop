@@ -10,7 +10,6 @@ const server = net.createServer(socket => socket.pipe(socket)).listen(0, '127.0.
 await once(server, 'listening')
 let releaseDirectory
 const directoryGate = new Promise(resolve => { releaseDirectory = resolve })
-const diagnostics = []
 const route = await startConnect({
   seed: randomBytes(32),
   server,
@@ -19,7 +18,6 @@ const route = await startConnect({
     return registry.info
   },
   authorize: () => true,
-  onDiagnostic: (event, fields) => diagnostics.push({event, fields}),
   bindAddr: '0.0.0.0:0'
 })
 try {
@@ -32,8 +30,6 @@ try {
   await waiting
   assert.equal(route.state, 'ready')
   assert.equal(route.isReady(), true)
-  assert.ok(diagnostics.some(item => item.event === 'MEETING_READY'))
-  assert.ok(diagnostics.some(item => item.event === 'MEETING_CONNECTING'))
   console.log('PASS rendezvous readiness waits for the host ACK')
 } finally {
   await route.close()

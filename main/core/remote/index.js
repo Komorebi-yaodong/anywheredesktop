@@ -254,7 +254,6 @@ export function createRemoteGateway({
   onPairingCreated = null,
   getLanAddresses = getLanIpv4Addresses,
   openConnect = startConnect,
-  connectDiagnostics = null,
   logger = console
 } = {}) {
   if (!app || typeof app.getPath !== 'function') throw new Error('remote_app_required')
@@ -528,7 +527,7 @@ export function createRemoteGateway({
       const stored = await storageGet(key, null)
       const seed = stored ? Buffer.from(decryptLocalSecret(stored), 'base64url') : crypto.randomBytes(32)
       if (!stored) await storageSet(key, encryptLocalSecret(seed.toString('base64url')))
-      smartRoute = await openConnect({ seed, server, authorize: authorizeStream, onDiagnostic: connectDiagnostics, onStateChange: () => { try { notifyStatus() } catch { /* status listener */ } } })
+      smartRoute = await openConnect({ seed, server, authorize: authorizeStream, onStateChange: () => { try { notifyStatus() } catch { /* status listener */ } } })
     } catch {
       log('warn', 'smart connection unavailable', { code: 'remote_connect_unavailable' })
     }

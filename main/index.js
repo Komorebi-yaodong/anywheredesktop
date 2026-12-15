@@ -71,7 +71,6 @@ import * as updaterApi from './core/updater.js'
 import * as compactApi from './core/compact.js'
 import { reportMemory } from './core/memoryMetrics.js'
 import { createRemoteGateway } from './core/remote/index.js'
-import { createRemoteConnectDiagnostics } from './core/remote/connectDiagnostics.js'
 import { createRemoteConversationReadService } from './core/remote/conversationRead.js'
 
 import createCatalogWorker from './core/remote/catalogWorker.js?nodeWorker'
@@ -198,7 +197,6 @@ const remoteConversationReadService = createRemoteConversationReadService({
 
 
 
-const remoteConnectDiagnostics = createRemoteConnectDiagnostics({ filePath: path.join(app.getPath('userData'), 'remote-connect.log') })
 const remoteGateway = createRemoteGateway({
   app,
   safeStorage,
@@ -206,7 +204,6 @@ const remoteGateway = createRemoteGateway({
   dbStorageSetItem: dbApi.dbStorageSetItem,
   getAppVersion: () => app.getVersion(),
   getDesktopDisplayName: remoteDesktopDisplayName,
-  connectDiagnostics: remoteConnectDiagnostics,
   conversationReadService: remoteConversationReadService,
   getConversationMedia: (input) => remoteConversationMediaService.get(input),
   uploadManager: remoteUploadManager,

@@ -9,7 +9,7 @@ import net from 'node:net'
 import https from 'node:https'
 import { WebSocket } from 'ws'
 import { createRemoteGateway } from '../main/core/remote/index.js'
-import { accessProof, alpn, startConnect, meetingAlpn, meetingInfo, meetingProof } from '../main/core/remote/connect.js'
+import { accessProof, alpn, candidateKey, startConnect, meetingAlpn, meetingInfo, meetingProof, sealedCandidates } from '../main/core/remote/connect.js'
 import { createP256KeyPair, createPairingStartEnvelope, completeDevicePairing, createSessionHello, completeSessionHello } from '../main/core/remote/cryptoSession.js'
 
 const iroh = createRequire(import.meta.url)('@number0/iroh')
@@ -83,7 +83,7 @@ async function dial(secret) {
     const control = await client.connect(directory, meetingAlpn)
     const {send, recv} = await control.openBi()
     const auth = meetingProof(Buffer.from(secret, 'base64url'), route.id, key.public().toString())
-    await send.writeAll([2, ...route.endpoint.id().toBytes(), ...auth])
+    await send.writeAll([2, ...route.endpoint.id().toBytes(), ...auth, ...sealedCandidates(client, candidateKey(Buffer.from(secret, 'base64url'), route.id, key.public().toString()))])
     assert.equal((await recv.readExact(1))[0], 1)
     const data = Buffer.from(await recv.readExact(98))
     control.close(0n, [])

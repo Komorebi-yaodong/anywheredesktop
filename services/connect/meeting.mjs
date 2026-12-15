@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 
 const iroh = createRequire(import.meta.url)('@number0/iroh')
-export const meetingAlpn = [...Buffer.from('anywhere/meet/2')]
+export const meetingAlpn = [...Buffer.from('anywhere/meet/3')]
 
 function createLogger(diagnostics) {
   return (event, fields = {}) => {
@@ -136,6 +136,8 @@ export async function meeting({ seed, ip, port = 7842, diagnostics = process.env
     log('MOBILE_QUERY', { ref: session.ref, hostRef: host.ref, hostActive: host.count, pending: pending.size })
     session.stage = 'mobile_proof'
     const proof = await recv.readExact(32)
+    session.stage = 'mobile_candidates'
+    const candidates = await recv.readExact(80)
     session.stage = 'mobile_address'
     const address = observed(conn, initial)
     const entry = { host, ref: session.ref }
@@ -146,7 +148,7 @@ export async function meeting({ seed, ip, port = 7842, diagnostics = process.env
     try {
       session.stage = 'host_offer_send'
       // Only an authenticated Desktop can release its own observed address.
-      await host.send.writeAll([...conn.remoteId().toBytes(), ...proof, ...address])
+      await host.send.writeAll([...conn.remoteId().toBytes(), ...proof, ...address, ...candidates])
       log('HOST_OFFER_SENT', { ref: host.ref, peerRef: session.ref })
       session.stage = 'host_answer'
       const remote = await answer

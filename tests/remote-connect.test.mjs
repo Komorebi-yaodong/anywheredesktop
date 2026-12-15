@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import net from 'node:net'
 import { createRequire } from 'node:module'
-import { accessProof, alpn, startConnect, meetingInfo, meetingAlpn, meetingProof } from '../main/core/remote/connect.js'
+import { accessProof, alpn, candidateKey, startConnect, meetingInfo, meetingAlpn, meetingProof, sealedCandidates } from '../main/core/remote/connect.js'
 import { meeting } from '../services/connect/meeting.mjs'
 
 const iroh = createRequire(import.meta.url)('@number0/iroh')
@@ -38,13 +38,13 @@ try {
     // A proof valid for an application tunnel must not authorize address disclosure.
     const rejected = await client.connect(host, meetingAlpn)
     const stream = await rejected.openBi()
-    await stream.send.writeAll([2, ...route.endpoint.id().toBytes(), ...accessProof(token, route.id, peer)])
+    await stream.send.writeAll([2, ...route.endpoint.id().toBytes(), ...accessProof(token, route.id, peer), ...Buffer.alloc(80)])
     await assert.rejects(stream.recv.readExact(6))
     rejected.close(0n, [])
   }
   const control = await client.connect(host, meetingAlpn)
   const { send: announce, recv: response } = await control.openBi()
-  await announce.writeAll([2, ...route.endpoint.id().toBytes(), ...meetingProof(token, route.id, peer)])
+  await announce.writeAll([2, ...route.endpoint.id().toBytes(), ...meetingProof(token, route.id, peer), ...sealedCandidates(client, candidateKey(token, route.id, peer))])
   assert.equal((await response.readExact(1))[0], 1)
   const remote = Buffer.from(await response.readExact(98))
   const addresses = decodeAddresses(remote, token, route.id, peer)

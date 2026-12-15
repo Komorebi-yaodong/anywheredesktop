@@ -1,13 +1,18 @@
-import { createHmac, timingSafeEqual, createCipheriv, randomBytes } from 'node:crypto'
+import { createHmac, timingSafeEqual, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createConnection, isIPv4 } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { createRequire } from 'node:module'
 
-export const meetingAlpn = [...Buffer.from('anywhere/meet/2')]
+export const meetingAlpn = [...Buffer.from('anywhere/meet/3')]
 const knockAlpn = [...Buffer.from('anywhere/knock/2')]
 export const alpn = [...Buffer.from('anywhere/remote/2')]
 const nativeRequire = createRequire(typeof __filename === 'string' ? __filename : import.meta.url)
+
+function networkSnapshot() {
+  return Object.values(networkInterfaces()).flat().filter(Boolean)
+    .map(item => `${item.family}:${item.address}`).sort().join('|')
+}
 
 function failureKind(error) {
   const text = `${error?.name || ''} ${error?.message || ''}`.toLowerCase()
@@ -53,7 +58,7 @@ export function accessProof(secret, desktop, peer) {
   return createHmac('sha256', capability).update(`Anywhere Connect tunnel v1\n${desktop}\n${peer}`).digest()
 }
 
-function sealedCandidates(endpoint, key) {
+export function sealedCandidates(endpoint, key) {
   const plain = Buffer.alloc(52)
   const local = Object.values(networkInterfaces()).flat().filter(item => !item.internal)
   const addresses = endpoint.addr().directAddresses()
@@ -76,6 +81,28 @@ function sealedCandidates(endpoint, key) {
   const nonce = randomBytes(12)
   const cipher = createCipheriv('aes-256-gcm', key, nonce)
   return Buffer.concat([nonce, cipher.update(plain), cipher.final(), cipher.getAuthTag()])
+}
+
+/** Decrypt a peer's sealed candidate block. Invalid blocks are ignored, never trusted as identity. */
+export function openCandidates(bytes, key) {
+  const block = Buffer.from(bytes)
+  if (block.length !== 80) throw new Error('candidate_block_invalid')
+  const decipher = createDecipheriv('aes-256-gcm', key, block.subarray(0, 12))
+  decipher.setAuthTag(block.subarray(64, 80))
+  const plain = Buffer.concat([decipher.update(block.subarray(12, 64)), decipher.final()])
+  const addresses = []
+  const portAt = offset => plain.readUInt16BE(offset)
+  for (const offset of [0, 6]) {
+    const port = portAt(offset + 4)
+    if (port) addresses.push(`${[...plain.subarray(offset, offset + 4)].join('.')}:${port}`)
+  }
+  for (const offset of [12, 30]) {
+    const port = portAt(offset + 16)
+    if (!port) continue
+    const groups = Array.from({ length: 8 }, (_, index) => plain.readUInt16BE(offset + index * 2).toString(16))
+    addresses.push(`[${groups.join(':')}]:${port}`)
+  }
+  return addresses
 }
 
 async function pipeTls(stream, socket) {
@@ -124,6 +151,7 @@ export async function startConnect({ seed, server, authorize, directory = meetin
   let timer
   let control
   let failures = 0
+  let networkTimer
   let state = 'preparing'
   let readyResolve
   let waiters = new Set()
@@ -188,7 +216,7 @@ export async function startConnect({ seed, server, authorize, directory = meetin
       heartbeat.unref()
       while (!controller.signal.aborted) {
         stage = 'offer_wait'
-        const offer = Buffer.from(await recv.readExact(82))
+        const offer = Buffer.from(await recv.readExact(162))
         diagnose('OFFER_RECEIVED')
         const peer = offer.subarray(0, 32).toString('hex')
         const proof = offer.subarray(32, 64)
@@ -203,9 +231,12 @@ export async function startConnect({ seed, server, authorize, directory = meetin
         diagnose('OFFER_AUTHORIZED')
         stage = 'offer_respond'
         const remote = parseObserved(offer.subarray(64, 82))
-        const target = new iroh.EndpointAddr(iroh.EndpointId.fromString(peer), null, [remote])
-        // An outgoing probe opens the NAT mapping on the same UDP socket as the listener.
-        diagnose('KNOCK_SENT')
+        let peerCandidates = []
+        try { peerCandidates = openCandidates(offer.subarray(82, 162), addressKey) } catch { diagnose('OFFER_CANDIDATES_INVALID') }
+        const targets = [...new Set([remote, ...peerCandidates])]
+        const target = new iroh.EndpointAddr(iroh.EndpointId.fromString(peer), null, targets)
+        // Probe every authenticated candidate; the selected path may be IPv4 or IPv6.
+        diagnose('KNOCK_SENT', { v4: targets.filter(value => !value.startsWith('[')).length, v6: targets.filter(value => value.startsWith('[')).length })
         void endpoint.connect(target, knockAlpn).then(c => { diagnose('KNOCK_CONNECTED'); c.close(0n, []) }).catch(() => diagnose('KNOCK_FAILED'))
         await send.writeAll([1, ...offer.subarray(0, 32), ...sealedCandidates(endpoint, addressKey)])
         diagnose('CANDIDATES_SENT')
@@ -227,8 +258,20 @@ export async function startConnect({ seed, server, authorize, directory = meetin
       }
     }
   }
-  if (directory) void announce()
-  else {
+  if (directory) {
+    let snapshot = networkSnapshot()
+    networkTimer = setInterval(() => {
+      const next = networkSnapshot()
+      if (next === snapshot) return
+      snapshot = next
+      diagnose('NETWORK_CHANGED')
+      failures = 0
+      control?.close(0n, [])
+      for (const connection of sessions) connection.close(0n, [])
+    }, 5000)
+    networkTimer.unref?.()
+    void announce()
+  } else {
     setState('ready')
     readyResolve?.()
     readyResolve = null
@@ -296,6 +339,7 @@ export async function startConnect({ seed, server, authorize, directory = meetin
     isReady: () => state === 'ready',
     async close() {
       controller.abort()
+      clearInterval(networkTimer)
       control?.close(0n, [])
       clearTimeout(timer)
       setState('closed')

@@ -598,7 +598,6 @@
     "typeLabel": "Type",
     "activeLabel": "Active",
     "cacheLifetime": "Tool cache lifetime (minutes)",
-    "cacheHint": "Default: 1440 minutes (24 hours). Refreshes in the background or manually.",
     "timeoutLabel": "Tool Timeout (seconds)",
     "timeoutTooltip": "Timeout passed to LangChain MCP tool calls. Defaults to 120 seconds.",
     "timeoutPlaceholder": "Default 120",

@@ -873,7 +873,8 @@ async function loadTools(server, preferCache) {
                             </div>
                         </el-col>
                     </el-row>
-                                            <el-col :span="12">
+                    <el-row :gutter="20">
+                        <el-col :span="12">
                             <el-form-item>
                                 <template #label>
                                     <span>{{ t('mcp.timeoutLabel') }}</span>
@@ -887,11 +888,13 @@ async function loadTools(server, preferCache) {
                                     style="width: 100%;" :placeholder="t('mcp.timeoutPlaceholder')" />
                             </el-form-item>
                         </el-col>
-
-                    <el-form-item :label="t('mcp.cacheLifetime')">
-                        <el-input-number v-model="editingServer.cacheMinutes" :min="1" :max="10080" :precision="0" :step="60" />
-                        <span class="cache-hint">{{ t('mcp.cacheHint') }}</span>
-                    </el-form-item>
+                        <el-col :span="12">
+                            <el-form-item :label="t('mcp.cacheLifetime')">
+                                <el-input-number v-model="editingServer.cacheMinutes" :min="1" :max="10080" :precision="0" :step="60"
+                                    style="width: 100%;" />
+                            </el-form-item>
+                        </el-col>
+                    </el-row>
                     <el-form-item :label="t('mcp.descriptionLabel')">
                         <el-scrollbar max-height="100px" class="item-scrollbar">
                             <el-input v-model="editingServer.description" type="textarea" :autosize="{ minRows: 2 }"
@@ -1593,7 +1596,6 @@ html.dark .bottom-actions-container {
     color: var(--el-color-primary);
 }
 
-.cache-hint { margin-left: 10px; font-size: 12px; color: var(--el-text-color-secondary); }
 
 .oauth-actions {
     display: flex;

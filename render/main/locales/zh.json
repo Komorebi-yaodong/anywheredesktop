@@ -1102,6 +1102,27 @@
       "saveFailedPrefix": "保存设置失败: "
     }
   },
+  "request": {
+    "cancel": "取消请求",
+    "cancelTest": "取消测试",
+    "cancelLogin": "取消登录",
+    "cancelRefresh": "取消刷新",
+    "retry": "重试",
+    "timeout": "请求超时，请检查网络或服务地址后重试。",
+    "network": "无法连接，请检查网络、代理和服务地址。",
+    "invalidUrl": "服务地址无效，请检查后重试。",
+    "commandNotFound": "找不到启动命令，请检查 MCP 配置。",
+    "authRequired": "需要授权，请先在 MCP 配置中登录。",
+    "invalidModels": "返回的不是有效的模型列表，请检查 API 地址。",
+    "httpError": "请求失败（HTTP {status}）",
+    "cancelled": "已取消",
+    "pending": "待测试",
+    "batchFailed": "批量测试失败，请检查服务商配置。",
+    "batchDone": "测试完成：{count}/{total} 个 Key 可用",
+    "empty": "未收到有效回复",
+    "toolFailed": "工具执行失败，请检查参数或服务状态。",
+    "toolStopped": "已停止等待，工具可能已在服务端执行。"
+  },
   "common": {
     "cancel": "取消",
     "confirm": "确认",

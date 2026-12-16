@@ -1503,6 +1503,7 @@ export async function saveMcpToolCache(serverId, tools = [], options = {}) {
 
   for (let attempt = 0; attempt < maxRetries; attempt += 1) {
     const existing = await dbGet('mcp_tools_cache')
+    options.signal?.throwIfAborted()
     const latestData = existing?.ok && existing.doc?.data && typeof existing.doc.data === 'object'
       ? deepClone(existing.doc.data)
       : {}

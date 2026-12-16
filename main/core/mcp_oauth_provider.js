@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import * as sdkAuthModule from '@modelcontextprotocol/sdk/client/auth.js'
 import * as store from './mcp_oauth_store.js'
 import * as cb from './mcp_oauth_cb.js'
+import { fetchWithProxy } from './net.js'
 
 if (typeof URL === 'function' && typeof URL.canParse !== 'function') {
   URL.canParse = function canParse(url, base) {
@@ -17,7 +18,19 @@ if (typeof URL === 'function' && typeof URL.canParse !== 'function') {
 const sdkAuth = sdkAuthModule || null
 const DEFAULT_REDIRECT_PORT = 0
 
+export function authFetch(signal) {
+  if (!signal) return undefined
+  return (input, init = {}) => {
+    const combined = init.signal ? AbortSignal.any([signal, init.signal]) : signal
+    combined.throwIfAborted()
+    return fetchWithProxy(input, { ...init, signal: combined })
+  }
+}
+
 export function buildOAuthClientProvider(serverId, serverConfig = {}, options = {}) {
+  const { signal } = options
+  // A cancelled login must not erase or replace the next attempt's PKCE verifier.
+  let verifierForLogin
   const oauth = (serverConfig.auth && serverConfig.auth.oauth) || {}
   const redirectPort = (oauth.redirectPath && Number(oauth.redirectPath)) || DEFAULT_REDIRECT_PORT
   const redirectUri = options.redirectUri ? String(options.redirectUri) : cb.determineRedirectUri(redirectPort)
@@ -52,15 +65,21 @@ export function buildOAuthClientProvider(serverId, serverConfig = {}, options = 
       return await store.loadClientInfo(serverId)
     },
     async saveClientInformation(info) {
-      await store.saveClientInfo(serverId, info)
+      signal?.throwIfAborted()
+      await store.saveClientInfo(serverId, info, signal)
     },
     async tokens() {
       return await store.loadTokens(serverId)
     },
     async saveTokens(tokens) {
-      await store.saveTokens(serverId, tokens)
+      signal?.throwIfAborted()
+      await store.saveTokens(serverId, tokens, signal)
     },
     async redirectToAuthorization(url) {
+      signal?.throwIfAborted()
+      if (options.interactive === false) {
+        throw Object.assign(new Error('OAuth login required'), { needsReauth: true })
+      }
       try {
         const parsed = new URL(String(url))
         pendingState = parsed.searchParams.get('state') || pendingState
@@ -70,18 +89,27 @@ export function buildOAuthClientProvider(serverId, serverConfig = {}, options = 
       await cb.openAuthorizationInExternal(url)
     },
     async codeVerifier() {
+      if (signal) return verifierForLogin
       const slot = await store.loadCodeVerifier(serverId)
       return slot ? slot.value : undefined
     },
     async saveCodeVerifier(verifier) {
-      await store.saveCodeVerifier(serverId, verifier)
+      signal?.throwIfAborted()
+      if (signal) verifierForLogin = verifier
+      else await store.saveCodeVerifier(serverId, verifier)
     },
     async state() {
       if (!pendingState) pendingState = randomBytes(16).toString('hex')
       return pendingState
     },
     async invalidateCredentials(scope) {
-      await store.invalidateCredentials(serverId, scope || 'all')
+      signal?.throwIfAborted()
+      const target = scope || 'all'
+      if (signal && (target === 'verifier' || target === 'all')) {
+        verifierForLogin = undefined
+        if (target === 'verifier') return
+      }
+      await store.invalidateCredentials(serverId, target, signal)
     },
     _serverId: serverId,
     _getPendingState() {
@@ -108,7 +136,7 @@ export function getProvider(serverId, serverConfig) {
   return buildOAuthClientProvider(serverId, serverConfig)
 }
 
-export async function finishAuthFlow({ serverId, provider, serverConfig, transport, callbackParams, serverUrl }) {
+export async function finishAuthFlow({ signal, provider, serverConfig, transport, callbackParams, serverUrl }) {
   const { code } = callbackParams || {}
   if (!code) throw new Error('finishAuthFlow: missing authorization code')
 
@@ -125,6 +153,7 @@ export async function finishAuthFlow({ serverId, provider, serverConfig, transpo
   const result = await auth(provider, {
     serverUrl: url,
     authorizationCode: code,
+    fetchFn: authFetch(signal),
     scope: serverConfig?.auth?.oauth?.scopes?.join(' ')
   })
 
@@ -136,8 +165,9 @@ export async function finishAuthFlow({ serverId, provider, serverConfig, transpo
   return { tokens }
 }
 
-export async function refreshOAuthTokens(serverId, serverConfig = {}) {
-  const provider = buildOAuthClientProvider(serverId, serverConfig)
+export async function refreshOAuthTokens(serverId, serverConfig = {}, signal) {
+  const provider = buildOAuthClientProvider(serverId, serverConfig, { signal })
+  const fetchFn = authFetch(signal)
   const tokens = await provider.tokens()
   if (!tokens || !tokens.refresh_token) throw new Error('No OAuth refresh token available')
 
@@ -150,7 +180,7 @@ export async function refreshOAuthTokens(serverId, serverConfig = {}) {
   }
 
   const { discoverOAuthServerInfo, refreshAuthorization, selectResourceURL } = loadSdkAuth()
-  const serverInfo = await discoverOAuthServerInfo(serverUrl)
+  const serverInfo = await discoverOAuthServerInfo(serverUrl, { fetchFn })
   const resource = typeof selectResourceURL === 'function'
     ? await selectResourceURL(serverUrl, provider, serverInfo.resourceMetadata)
     : undefined
@@ -159,6 +189,7 @@ export async function refreshOAuthTokens(serverId, serverConfig = {}) {
     metadata: serverInfo.authorizationServerMetadata,
     clientInformation,
     refreshToken: tokens.refresh_token,
+    fetchFn,
     resource,
     addClientAuthentication: provider.addClientAuthentication
   })

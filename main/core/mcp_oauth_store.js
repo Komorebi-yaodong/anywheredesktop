@@ -99,9 +99,10 @@ export async function loadTokens(serverId) {
   }
 }
 
-export async function saveTokens(serverId, tokens) {
+export async function saveTokens(serverId, tokens, signal) {
   const id = shardKey('mcpOAuthTokens')
   const shard = (await loadShard(id)) || {}
+  signal?.throwIfAborted()
   const slot = ensureMap(shard, serverId)
   slot.access_token = encrypt(tokens?.access_token)
   slot.refresh_token = tokens?.refresh_token ? encrypt(tokens.refresh_token) : null
@@ -113,9 +114,10 @@ export async function saveTokens(serverId, tokens) {
   await saveShard(id, shard)
 }
 
-export async function clearTokens(serverId) {
+export async function clearTokens(serverId, signal) {
   const id = shardKey('mcpOAuthTokens')
   const shard = (await loadShard(id)) || {}
+  signal?.throwIfAborted()
   if (shard[serverId]) {
     delete shard[serverId]
     await saveShard(id, shard)
@@ -142,9 +144,10 @@ export async function loadClientInfo(serverId) {
   }
 }
 
-export async function saveClientInfo(serverId, info) {
+export async function saveClientInfo(serverId, info, signal) {
   const id = shardKey('mcpOAuthClients')
   const shard = (await loadShard(id)) || {}
+  signal?.throwIfAborted()
   const slot = ensureMap(shard, serverId)
   slot.client_id = encrypt(info?.client_id)
   slot.client_secret = info?.client_secret ? encrypt(info.client_secret) : null
@@ -155,9 +158,10 @@ export async function saveClientInfo(serverId, info) {
   await saveShard(id, shard)
 }
 
-export async function clearClientInfo(serverId) {
+export async function clearClientInfo(serverId, signal) {
   const id = shardKey('mcpOAuthClients')
   const shard = (await loadShard(id)) || {}
+  signal?.throwIfAborted()
   if (shard[serverId]) {
     delete shard[serverId]
     await saveShard(id, shard)
@@ -200,21 +204,21 @@ export async function discoveryState(serverId) {
   return shard ? shard[serverId] : undefined
 }
 
-export async function invalidateCredentials(serverId, scope = 'all') {
+export async function invalidateCredentials(serverId, scope = 'all', signal) {
   switch (scope) {
     case 'all':
-      await clearTokens(serverId)
-      await clearClientInfo(serverId)
-      await clearCodeVerifier(serverId)
+      await clearTokens(serverId, signal)
+      await clearClientInfo(serverId, signal)
+      if (!signal) await clearCodeVerifier(serverId)
       break
     case 'tokens':
-      await clearTokens(serverId)
+      await clearTokens(serverId, signal)
       break
     case 'client':
-      await clearClientInfo(serverId)
+      await clearClientInfo(serverId, signal)
       break
     case 'verifier':
-      await clearCodeVerifier(serverId)
+      if (!signal) await clearCodeVerifier(serverId)
       break
     default:
       break

@@ -4,6 +4,7 @@ import { Plus, Delete, Edit, ArrowUp, ArrowDown, Refresh, CirclePlus, Remove, Se
 import { useI18n } from 'vue-i18n';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import draggable from 'vuedraggable';
+import { useSettingsRequest, requestErrorText } from '../utils/useSettingsRequest.js';
 
 const { t } = useI18n();
 
@@ -393,7 +394,9 @@ function add_model_function() {
 }
 
 const getModel_page = ref(false);
-const getModel_form = reactive({ modelList: [], isLoading: false, error: null });
+const getModel_form = reactive({ modelList: [], error: '' });
+const modelRequest = useSettingsRequest(getModel_page);
+const modelLoading = modelRequest.busy;
 const modelSearchQuery = ref('');
 
 const filteredModels = computed(() => {
@@ -414,39 +417,22 @@ async function activate_get_model_function() {
     return;
   }
   getModel_page.value = true;
-  getModel_form.isLoading = true;
-  getModel_form.error = null;
+  getModel_form.error = '';
   getModel_form.modelList = [];
   modelSearchQuery.value = '';
 
-  try {
-    const result = await window.api.listProviderModels({
+  await modelRequest.run(
+    token => window.api.listProviderModels({
       baseUrl: selectedProvider.value.url,
       apiKey: selectedProvider.value.api_key,
       apiType: selectedProvider.value.apiType,
       headers: JSON.parse(JSON.stringify(selectedProvider.value.headers || {}))
-    });
-
-    if (!result) {
-      throw new Error(t('providers.alerts.fetchModelsFailedDefault'));
+    }, token),
+    result => { getModel_form.modelList = Array.isArray(result.models) ? result.models : []; },
+    error => {
+      getModel_form.error = requestErrorText(t, error?.code, t('providers.alerts.fetchModelsFailedDefault'));
     }
-
-    if (result.ok === false) {
-      throw new Error(result?.error?.message || result?.error || t('providers.alerts.fetchModelsFailedDefault'));
-    }
-
-    if (result.success === false) {
-      throw new Error(result?.message || result?.error || t('providers.alerts.fetchModelsFailedDefault'));
-    }
-
-    getModel_form.modelList = Array.isArray(result.models) ? result.models : [];
-  } catch (error) {
-    console.error(error);
-    getModel_form.error = error.message;
-    ElMessage.error(error.message);
-  } finally {
-    getModel_form.isLoading = false;
-  }
+  );
 }
 
 function get_model_function(add, modelId) {
@@ -546,7 +532,7 @@ async function saveSingleProviderSetting(key, value) {
   const keyPath = `providers.${provider_key.value}.${key}`;
   try {
     await window.api.saveSetting(keyPath, value);
-  } catch (e) {
+  } catch {
     ElMessage.error(t('providers.alerts.saveFailed'));
   }
 }
@@ -613,7 +599,12 @@ function normalizeApiKeys(apiKeyText = '') {
 }
 
 const batchTestDialogVisible = ref(false);
-const batchTestLoading = ref(false);
+const batchRequest = useSettingsRequest(batchTestDialogVisible);
+const batchTestLoading = batchRequest.busy;
+watch(provider_key, () => {
+  getModel_page.value = false;
+  batchTestDialogVisible.value = false;
+}, { flush: 'sync' });
 const batchTestCodeFilter = ref('ALL');
 const batchTestSelection = ref([]);
 const batchTestForm = reactive({ model: '' });
@@ -658,6 +649,10 @@ function openBatchTestDialog() {
   batchTestForm.model = batchTestModelOptions.value.includes(batchTestForm.model)
     ? batchTestForm.model
     : batchTestModelOptions.value[0];
+  resetBatchRows(keys);
+}
+
+function resetBatchRows(keys) {
   batchTestResults.value = keys.map((key, index) => ({
     key,
     maskedKey: key.length <= 8 ? key : `${key.slice(0, 6)}...${key.slice(-3)}`,
@@ -665,24 +660,38 @@ function openBatchTestDialog() {
     ok: false,
     status: 0,
     code: 'PENDING',
-    message: 'pending'
+    message: t('request.pending')
   }));
   batchTestSelection.value = [];
   batchTestCodeFilter.value = 'ALL';
 }
 
+function applyBatchResult({ index, code, ok, status }) {
+  const row = batchTestResults.value[index];
+  if (!row) return;
+  const message = ok ? t('providers.batchTestSuccess') : code === 'EMPTY'
+    ? t('request.empty') : requestErrorText(t, code, t('providers.batchTestFailed'));
+  Object.assign(row, { ok, status, code, message });
+}
+
+function cancelBatchTest() {
+  batchRequest.cancel();
+  batchTestCodeFilter.value = 'ALL';
+  for (const row of batchTestResults.value) {
+    if (row.code === 'PENDING') Object.assign(row, { code: 'CANCELLED', message: t('request.cancelled') });
+  }
+}
+
 async function runBatchProviderTest() {
-  if (!selectedProvider.value) return;
+  if (!selectedProvider.value || batchTestLoading.value) return;
   if (!batchTestForm.model) {
     ElMessage.warning(t('providers.batchTestModelPlaceholder'));
     return;
   }
 
-  batchTestLoading.value = true;
-  batchTestSelection.value = [];
-  batchTestCodeFilter.value = 'ALL';
-  try {
-    const result = await window.api.batchTestProviderKeys({
+  resetBatchRows(normalizeApiKeys(selectedProvider.value.api_key));
+  await batchRequest.run(
+    token => window.api.batchTestProviderKeys({
       usageContext: { providerId: String(provider_key.value), providerName: selectedProvider.value.name, agentName: '__DEFAULT__', source: 'provider-test' },
       baseUrl: selectedProvider.value.url,
       apiKeys: selectedProvider.value.api_key,
@@ -690,21 +699,15 @@ async function runBatchProviderTest() {
       apiType: selectedProvider.value.apiType,
       headers: JSON.parse(JSON.stringify(selectedProvider.value.headers || {})),
       retryCount: Number.isInteger(selectedProvider.value.retryCount) ? selectedProvider.value.retryCount : 3
-    });
-
-    batchTestResults.value = Array.isArray(result?.results) ? result.results : [];
-    if (!batchTestResults.value.length) {
-      ElMessage.warning(t('common.noFileSelected'));
-      return;
-    }
-    const successCount = batchTestResults.value.filter(item => item.ok).length;
-    ElMessage.success(`测试完成：${successCount}/${batchTestResults.value.length} 个 Key 可用`);
-  } catch (error) {
-    console.error(error);
-    ElMessage.error(`批量测试失败：${error.message}`);
-  } finally {
-    batchTestLoading.value = false;
-  }
+    }, token),
+    result => {
+      for (const row of result.results) applyBatchResult(row);
+      const count = result.results.filter(item => item.ok).length;
+      ElMessage.success(t('request.batchDone', { count, total: result.results.length }));
+    },
+    error => ElMessage.error(requestErrorText(t, error?.code, t('request.batchFailed'))),
+    applyBatchResult
+  );
 }
 
 function handleBatchTestSelectionChange(rows) {
@@ -992,14 +995,14 @@ async function deleteSelectedBatchTestKeys() {
     </el-dialog>
 
     <el-dialog v-model="getModel_page" :title="t('providers.availableModelsDialogTitle')" width="700px" top="10vh"
-      :close-on-click-modal="false" class="available-models-dialog">
+      :close-on-click-modal="false" class="available-models-dialog" @close="modelRequest.cancel">
       <el-input v-model="modelSearchQuery" :placeholder="t('providers.searchModelsPlaceholder')" clearable
         :prefix-icon="Search" class="dialog-search-input" />
 
       <el-alert v-if="getModel_form.error" :title="getModel_form.error" type="error" show-icon :closable="false"
         class="dialog-error-alert" />
 
-      <el-table :data="filteredModels" v-loading="getModel_form.isLoading" style="width: 100%" max-height="50vh"
+      <el-table v-else :data="filteredModels" v-loading="modelLoading" style="width: 100%" max-height="50vh"
         :empty-text="modelSearchQuery ? t('providers.noModelsMatchSearch') : t('providers.noModelsFoundError')" stripe
         border>
         <el-table-column prop="id" :label="t('providers.table.modelId')" sortable />
@@ -1021,20 +1024,23 @@ async function deleteSelectedBatchTestKeys() {
 
       <template #footer>
         <div class="dialog-footer">
-          <el-button @click="getModel_page = false">{{ t('common.close') }}</el-button>
+          <el-button v-if="modelLoading" @click="getModel_page = false">{{ t('request.cancel') }}</el-button>
+          <el-button v-if="getModel_form.error" type="primary" @click="activate_get_model_function">{{ t('request.retry') }}</el-button>
+          <el-button v-if="!modelLoading" @click="getModel_page = false">{{ t('common.close') }}</el-button>
         </div>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="batchTestDialogVisible" :title="t('providers.batchTestTitle')" width="760px" top="6vh" :close-on-click-modal="false" class="batch-test-dialog">
+    <el-dialog v-model="batchTestDialogVisible" :title="t('providers.batchTestTitle')" width="760px" top="6vh" :close-on-click-modal="false" class="batch-test-dialog" @close="batchRequest.cancel">
       <div class="batch-test-toolbar">
-        <el-select v-model="batchTestForm.model" :placeholder="t('providers.batchTestModelPlaceholder')" style="width: 260px;">
+        <el-select v-model="batchTestForm.model" :disabled="batchTestLoading" :placeholder="t('providers.batchTestModelPlaceholder')" style="width: 260px;">
           <el-option v-for="item in batchTestModelOptions" :key="item" :label="item" :value="item" />
         </el-select>
         <el-select v-model="batchTestCodeFilter" style="width: 160px;">
           <el-option v-for="code in batchTestCodeOptions" :key="code" :label="code" :value="code" />
         </el-select>
-        <el-button type="primary" :loading="batchTestLoading" @click="runBatchProviderTest">{{ t('providers.batchTestRun') }}</el-button>
+        <el-button v-if="batchTestLoading" type="warning" plain @click="cancelBatchTest">{{ t('request.cancelTest') }}</el-button>
+        <el-button v-else type="primary" @click="runBatchProviderTest">{{ t('providers.batchTestRun') }}</el-button>
       </div>
 
       <el-table :data="filteredBatchTestResults" stripe border max-height="320" @selection-change="handleBatchTestSelectionChange">
@@ -1043,7 +1049,8 @@ async function deleteSelectedBatchTestKeys() {
         <el-table-column prop="code" :label="t('providers.batchTestStatusCode')" width="100" />
         <el-table-column :label="t('providers.batchTestResult')" width="90">
           <template #default="scope">
-            <el-tag :type="scope.row.code === 'PENDING' ? 'info' : (scope.row.ok ? 'success' : 'danger')">{{ scope.row.code === 'PENDING' ? '待测试' : (scope.row.ok ? t('providers.batchTestSuccess') : t('providers.batchTestFailed')) }}</el-tag>
+            <el-tag v-if="scope.row.code === 'PENDING' || scope.row.code === 'CANCELLED'" type="info">{{ scope.row.message }}</el-tag>
+            <el-tag v-else :type="scope.row.ok ? 'success' : 'danger'">{{ scope.row.ok ? t('providers.batchTestSuccess') : t('providers.batchTestFailed') }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column prop="message" :label="t('providers.batchTestMessage')" min-width="180" show-overflow-tooltip />
@@ -1051,8 +1058,8 @@ async function deleteSelectedBatchTestKeys() {
 
       <template #footer>
         <div class="batch-test-footer">
-          <el-button type="danger" plain @click="deleteSelectedBatchTestKeys" :disabled="batchTestSelection.length === 0">{{ t('providers.batchTestDeleteSelected') }}</el-button>
-          <el-button @click="batchTestDialogVisible = false">{{ t('common.cancel') }}</el-button>
+          <el-button type="danger" plain @click="deleteSelectedBatchTestKeys" :disabled="batchTestLoading || batchTestSelection.length === 0">{{ t('providers.batchTestDeleteSelected') }}</el-button>
+          <el-button @click="batchTestDialogVisible = false">{{ t('common.close') }}</el-button>
         </div>
       </template>
     </el-dialog>
@@ -1475,7 +1482,10 @@ html.dark .model-tag :deep(.el-tag__close:hover) {
   margin-bottom: 0 !important;
 }
 
-:deep(.available-models-dialog .dialog-error-alert) {
+.dialog-error-alert {
+  max-height: min(18vh, 110px);
+  overflow: auto;
+  overflow-wrap: anywhere;
   margin-bottom: 15px !important;
 }
 

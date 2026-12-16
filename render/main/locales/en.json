@@ -1102,6 +1102,27 @@
       "saveFailedPrefix": "Failed to save setting: "
     }
   },
+  "request": {
+    "cancel": "Cancel request",
+    "cancelTest": "Cancel test",
+    "cancelLogin": "Cancel login",
+    "cancelRefresh": "Cancel refresh",
+    "retry": "Retry",
+    "timeout": "Request timed out. Check the network or server URL and retry.",
+    "network": "Cannot connect. Check the network, proxy and server URL.",
+    "invalidUrl": "Invalid server URL. Check the address and retry.",
+    "commandNotFound": "Start command not found. Check the MCP configuration.",
+    "authRequired": "Authorization required. Log in from the MCP settings first.",
+    "invalidModels": "Invalid model list. Check the API URL.",
+    "httpError": "Request failed (HTTP {status})",
+    "cancelled": "Cancelled",
+    "pending": "Pending",
+    "batchFailed": "Batch test failed. Check the provider configuration.",
+    "batchDone": "Test complete: {count}/{total} keys available",
+    "empty": "No valid response",
+    "toolFailed": "Tool failed. Check the arguments or the server status.",
+    "toolStopped": "Stopped waiting. The tool may have already run on the server."
+  },
   "common": {
     "cancel": "Cancel",
     "confirm": "Confirm",

@@ -13,6 +13,7 @@ import { createUsageStore } from './core/usageStore.js'
 import { createRemoteUsageService } from './core/remote/usage.js'
 
 import { setUsageRecordSink } from './core/usageRecorder.js'
+import { runWithSignal, settingsRequestError } from './core/settingsRequest.js'
 
 const GITHUB_PACKAGE_JSON_URL = 'https://raw.githubusercontent.com/Komorebi-yaodong/anywheredesktop/main/package.json'
 const GITEE_PACKAGE_JSON_URL = 'https://gitee.com/Komorebi-yaodong/anywheredesktop/raw/main/package.json'
@@ -115,14 +116,6 @@ const MAIN_ONLY_WINDOW_EVENTS = new Set([
 
 function handleInvoke(channel, handler, options = {}) {
   ipcMain.handle(channel, async (event, ...args) => {
-    const senderRef = (() => {
-      try {
-        return BrowserWindow.fromWebContents(event.sender)?.id || event.sender?.id || null
-      } catch {
-        return event.sender?.id || null
-      }
-    })()
-
     try {
       const result = await handler(event, ...args)
       const serialized = await serializeIpcPayload(result, options)
@@ -135,6 +128,33 @@ function handleInvoke(channel, handler, options = {}) {
       }
     }
   })
+}
+
+// Use the existing sender-scoped abort channel. Never accept a renderer-supplied
+// AbortSignal or forward the IPC token to a model service or MCP server.
+async function settingsRequest(event, token, timeoutMs, work) {
+  const key = typeof token === 'string' && token ? getLiveSignalKey(event.sender.id, token) : ''
+  if (key && liveSignalControllers.has(key)) return { ok: false, error: { code: 'REQUEST_BUSY' } }
+  const controller = new AbortController()
+  const { signal } = controller
+  const cancel = () => controller.abort()
+  const timer = timeoutMs && setTimeout(() => {
+    controller.abort(new DOMException('Request timeout', 'TimeoutError'))
+  }, timeoutMs)
+  if (key) liveSignalControllers.set(key, controller)
+  event.sender.once?.('destroyed', cancel)
+  event.sender.once?.('render-process-gone', cancel)
+  try {
+    return await runWithSignal(signal, () => work(signal))
+  } catch (error) {
+    if (signal.aborted && signal.reason?.name === 'AbortError') return { ok: false, cancelled: true }
+    return { ok: false, error: settingsRequestError(signal.aborted ? signal.reason : error) }
+  } finally {
+    clearTimeout(timer)
+    if (key && liveSignalControllers.get(key) === controller) liveSignalControllers.delete(key)
+    event.sender.removeListener?.('destroyed', cancel)
+    event.sender.removeListener?.('render-process-gone', cancel)
+  }
 }
 
 export function registerIpcHandlers({
@@ -888,14 +908,23 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
   })
 
 
-  handleInvoke('chat:listProviderModels', async (_event, input = {}) => {
-    return chatApi.listProviderModels(input)
-  })
+  handleInvoke('chat:listProviderModels', (event, input = {}, token) =>
+    settingsRequest(event, token, 30_000, signal => chatApi.listProviderModels({ ...input, signal }))
+  )
 
-  handleInvoke('chat:batchTestProviderKeys', async (_event, input = {}) => {
-    return chatApi.batchTestProviderKeys(input)
-  })
-
+  handleInvoke('chat:batchTestProviderKeys', (event, input = {}, token) =>
+    settingsRequest(event, token, null, signal => chatApi.batchTestProviderKeys({
+      ...input,
+      signal,
+      onResult: ({ index, ok, code, status }) => {
+        if (!token || signal.aborted || event.sender.isDestroyed()) return
+        // Only publish status and row number. API keys never go on the event bus.
+        try {
+          event.sender.send('window:callback', { token, payload: { index, ok, code, status } })
+        } catch { /* a closing renderer must not turn progress into a failed batch */ }
+      }
+    }))
+  )
 
   handleInvoke('chat:createCompletion', async (_event, params = {}) => {
     return chatApi.createChatCompletion(params)
@@ -940,83 +969,91 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
   })
 
 
-  handleInvoke('mcp:testConnection', async (_event, serverConfig = {}) => {
-    const normalizedConfig = {
-      transport: serverConfig.type,
-      command: serverConfig.command,
-      args: serverConfig.args,
-      url: serverConfig.baseUrl,
-      env: serverConfig.env,
-      headers: serverConfig.headers,
-      auth: serverConfig.auth,
-      type: serverConfig.type,
-      isPersistent: Boolean(serverConfig.isPersistent),
-      timeoutSeconds: serverConfig.timeoutSeconds
-    }
+  handleInvoke('mcp:testConnection', (event, serverConfig = {}, token) =>
+    settingsRequest(event, token, 15_000, async signal => {
+      const normalizedConfig = {
+        transport: serverConfig.type,
+        command: serverConfig.command,
+        args: serverConfig.args,
+        url: serverConfig.baseUrl,
+        env: serverConfig.env,
+        headers: serverConfig.headers,
+        auth: serverConfig.auth,
+        type: serverConfig.type,
+        isPersistent: Boolean(serverConfig.isPersistent),
+        timeoutSeconds: serverConfig.timeoutSeconds
+      }
 
-    const rawTools = await mcpApi.connectAndFetchTools(serverConfig.id, normalizedConfig)
-    const sanitizeToolAlias = (name, fallback = 'tool') => {
-      const source = typeof name === 'string' ? name.trim() : ''
-      const baseName = source || fallback
-      const sanitized = baseName
-        .replace(/[^a-zA-Z0-9_-]+/g, '_')
-        .replace(/_+/g, '_')
-        .replace(/^_+|_+$/g, '')
-      return sanitized || fallback
-    }
+      // The chat window also uses this channel without a settings request token.
+      const rawTools = await mcpApi.connectAndFetchTools(serverConfig.id, normalizedConfig, token ? signal : undefined)
+      signal.throwIfAborted()
+      const sanitizeToolAlias = (name, fallback = 'tool') => {
+        const source = typeof name === 'string' ? name.trim() : ''
+        const baseName = source || fallback
+        const sanitized = baseName
+          .replace(/[^a-zA-Z0-9_-]+/g, '_')
+          .replace(/_+/g, '_')
+          .replace(/^_+|_+$/g, '')
+        return sanitized || fallback
+      }
 
-    let oldTools = []
-    try {
-      const oldCacheMap = await dataApi.getMcpToolCache()
-      oldTools = oldCacheMap ? (oldCacheMap[serverConfig.id] || []) : []
-    } catch (error) {
-      console.error('[IPC] Failed to read MCP cache before testConnection:', error)
-    }
+      let oldTools = []
+      try {
+        const oldCacheMap = await dataApi.getMcpToolCache()
+        oldTools = oldCacheMap ? (oldCacheMap[serverConfig.id] || []) : []
+      } catch (error) {
+        console.error('[IPC] Failed to read MCP cache before testConnection:', error)
+      }
 
-    const sanitizedTools = (Array.isArray(rawTools) ? rawTools : []).map((tool) => {
-      const name = tool?.name || ''
-      const alias = sanitizeToolAlias(name, serverConfig.id || 'tool')
-      const oldTool = oldTools.find((item) => item?.name === name || item?.alias === alias || item?.rawName === name || item?.originalName === name)
+      const sanitizedTools = (Array.isArray(rawTools) ? rawTools : []).map((tool) => {
+        const name = tool?.name || ''
+        const alias = sanitizeToolAlias(name, serverConfig.id || 'tool')
+        const oldTool = oldTools.find((item) => item?.name === name || item?.alias === alias || item?.rawName === name || item?.originalName === name)
+
+        return {
+          name,
+          alias,
+          rawName: name,
+          originalName: name,
+          displayName: name,
+          description: tool?.description || '',
+          inputSchema: tool?.inputSchema || tool?.schema || {},
+          enabled: oldTool ? (oldTool.enabled ?? true) : tool?.enabled !== false
+        }
+      })
+
+      signal.throwIfAborted()
+      await dataApi.saveMcpToolCache(serverConfig.id, sanitizedTools, { signal })
 
       return {
-        name,
-        alias,
-        rawName: name,
-        originalName: name,
-        displayName: name,
-        description: tool?.description || '',
-        inputSchema: tool?.inputSchema || tool?.schema || {},
-        enabled: oldTool ? (oldTool.enabled ?? true) : tool?.enabled !== false
+        success: true,
+        tools: sanitizedTools
       }
     })
+  )
 
-    await dataApi.saveMcpToolCache(serverConfig.id, sanitizedTools)
+  handleInvoke('mcp:testInvokeTool', (event, serverConfig = {}, toolName = '', args = {}, token) =>
+    settingsRequest(event, token, null, async signal => {
+      const normalizedConfig = {
+        transport: serverConfig.type,
+        command: serverConfig.command,
+        args: serverConfig.args,
+        url: serverConfig.baseUrl,
+        env: serverConfig.env,
+        headers: serverConfig.headers,
+        auth: serverConfig.auth,
+        type: serverConfig.type,
+        timeoutSeconds: serverConfig.timeoutSeconds
+      }
 
-    return {
-      success: true,
-      tools: sanitizedTools
-    }
-  })
-
-  handleInvoke('mcp:testInvokeTool', async (_event, serverConfig = {}, toolName = '', args = {}) => {
-    const normalizedConfig = {
-      transport: serverConfig.type,
-      command: serverConfig.command,
-      args: serverConfig.args,
-      url: serverConfig.baseUrl,
-      env: serverConfig.env,
-      headers: serverConfig.headers,
-      auth: serverConfig.auth,
-      type: serverConfig.type,
-      timeoutSeconds: serverConfig.timeoutSeconds
-    }
-
-    const result = await mcpApi.connectAndInvokeTool(serverConfig.id, normalizedConfig, toolName, args)
-    return {
-      success: true,
-      result: JSON.parse(JSON.stringify(result))
-    }
-  })
+      const result = await mcpApi.connectAndInvokeTool(serverConfig.id, normalizedConfig, toolName, args, null, signal)
+      signal.throwIfAborted()
+      return {
+        success: true,
+        result: JSON.parse(JSON.stringify(result))
+      }
+    })
+  )
 
   handleInvoke('mcp:invokeTool', async (event, toolName = '', toolArgs = {}, context = null) => {
     return mcpApi.invokeMcpTool(toolName, toolArgs, null, bindSubAgentImageCodec(event, context, getWindowRefByWebContentsId))
@@ -1077,20 +1114,25 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
     return { success: true, status }
   })
 
-  handleInvoke('mcp:oauth:startAuthFlow', async (_event, input = {}) => {
-    const serverConfig = input?.serverConfig || {}
-    const serverId = serverConfig.id || input?.serverId || ''
-    const authenticated = await mcpApi.ensureMcpAuthenticated(serverId, serverConfig)
-    const status = await mcpApi.getMcpAuthStatus(serverId, serverConfig)
-    return { success: true, authenticated, status }
-  })
+  handleInvoke('mcp:oauth:startAuthFlow', (event, input = {}, token) =>
+    settingsRequest(event, token, 300_000, async signal => {
+      const serverConfig = input?.serverConfig || {}
+      const serverId = serverConfig.id || input?.serverId || ''
+      const authenticated = await mcpApi.ensureMcpAuthenticated(serverId, serverConfig, signal)
+      signal.throwIfAborted()
+      const status = await mcpApi.getMcpAuthStatus(serverId, serverConfig)
+      return { success: true, authenticated, status }
+    })
+  )
 
-  handleInvoke('mcp:oauth:refresh', async (_event, input = {}) => {
-    const serverId = input?.serverId || input?.serverConfig?.id || ''
-    const serverConfig = input?.serverConfig || {}
-    const status = await mcpApi.refreshMcpOAuth(serverId, serverConfig)
-    return { success: true, refreshed: true, status }
-  })
+  handleInvoke('mcp:oauth:refresh', (event, input = {}, token) =>
+    settingsRequest(event, token, 30_000, async signal => {
+      const serverId = input?.serverId || input?.serverConfig?.id || ''
+      const serverConfig = input?.serverConfig || {}
+      const status = await mcpApi.refreshMcpOAuth(serverId, serverConfig, signal)
+      return { success: true, refreshed: true, status }
+    })
+  )
 
   handleInvoke('mcp:oauth:logout', async (_event, input = {}) => {
     const serverId = input?.serverId || ''

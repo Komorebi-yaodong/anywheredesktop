@@ -3,6 +3,7 @@ import { fetchWithProxy, BRIDGE_UA_HEADER } from './net.js'
 import { createAnthropicCompletion } from './anthropic.js'
 import { normalizeToolCallHistory } from './message_normalize.js'
 import { observeCompletion } from './usageRecorder.js'
+import { runWithSignal, settingsRequestError } from './settingsRequest.js'
 
 const CHAT_REQUEST_TIMEOUT_MS = 120_000
 
@@ -133,32 +134,31 @@ export async function listProviderModels(params = {}) {
 
   const response = await fetchWithProxy(endpoint, {
     method: 'GET',
-    headers
+    headers,
+    signal: params.signal
   })
-
-  const rawText = await response.text()
-  let payload = {}
-
-  if (rawText) {
-    try {
-      payload = JSON.parse(rawText)
-    } catch {
-      payload = { message: rawText }
-    }
-  }
-
   if (!response.ok) {
-    throw new Error(payload?.message || response.statusText || 'fetch_models_failed')
+    // A proxy error can be a whole HTML page. Do not read it into an Error.
+    response.body?.cancel().catch(() => {})
+    throw Object.assign(new Error(`HTTP ${response.status}`), { status: response.status })
+  }
+  let payload
+  try {
+    payload = await response.json()
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    throw Object.assign(new Error('Invalid model list'), { code: 'INVALID_MODELS' })
+  }
+  if (!Array.isArray(payload?.data)) {
+    throw Object.assign(new Error('Invalid model list'), { code: 'INVALID_MODELS' })
   }
 
-  const models = Array.isArray(payload?.data)
-    ? payload.data
-        .map((item) => ({
-          id: typeof item?.id === 'string' ? item.id : '',
-          owned_by: typeof item?.owned_by === 'string' ? item.owned_by : ''
-        }))
-        .filter((item) => item.id)
-    : []
+  const models = payload.data
+    .map(item => ({
+      id: typeof item?.id === 'string' ? item.id : '',
+      owned_by: typeof item?.owned_by === 'string' ? item.owned_by : ''
+    }))
+    .filter(item => item.id)
 
   return {
     success: true,
@@ -186,18 +186,6 @@ function normalizeProviderRetryCount(value) {
   return Number.isInteger(numericValue)
     ? Math.min(Math.max(numericValue, 0), 10)
     : 3
-}
-
-function normalizeBatchTestError(error, fallbackStatus = 0) {
-  const message = String(error?.message || error || 'request_failed')
-  const statusMatch = message.match(/\b(\d{3})\b/)
-  const status = statusMatch ? Number(statusMatch[1]) : fallbackStatus
-  return {
-    ok: false,
-    status,
-    code: status ? String(status) : 'REQUEST_ERROR',
-    message
-  }
 }
 
 function extractBatchTestText(response = {}, apiType = 'chat_completions') {
@@ -255,13 +243,18 @@ export async function batchTestProviderKeys(params = {}) {
 
   const worker = async () => {
     while (currentIndex < rawKeys.length) {
+      params.signal?.throwIfAborted()
       const index = currentIndex
       currentIndex += 1
       const key = rawKeys[index]
       const maskedKey = key.length <= 8 ? key : `${key.slice(0, 6)}...${key.slice(-3)}`
 
+      // Limit each test including SDK retries and response-body reads, not normal chats.
+      const timeout = AbortSignal.timeout(60_000)
+      const signal = params.signal ? AbortSignal.any([params.signal, timeout]) : timeout
       try {
-        const response = await createChatCompletion({
+        const response = await runWithSignal(signal, () => createChatCompletion({
+          signal,
           usageContext: params.usageContext,
           baseUrl,
           apiKey: key,
@@ -273,7 +266,7 @@ export async function batchTestProviderKeys(params = {}) {
           stream: false,
           max_tokens: 32,
           temperature: 0
-        })
+        }))
 
         const text = extractBatchTestText(response, apiType)
         const isEmpty = !text || !text.trim()
@@ -288,13 +281,12 @@ export async function batchTestProviderKeys(params = {}) {
           responseText: text
         }
       } catch (error) {
-        results[index] = {
-          key,
-          maskedKey,
-          index,
-          ...normalizeBatchTestError(error)
-        }
+        params.signal?.throwIfAborted()
+        const failure = settingsRequestError(signal.aborted ? signal.reason : error)
+        results[index] = { key, maskedKey, index, ok: false, status: 0, message: failure.code, ...failure }
       }
+      params.signal?.throwIfAborted()
+      params.onResult?.(results[index])
     }
   }
 
@@ -370,9 +362,7 @@ function normalizeMessagesForChatCompletions(messages = [], reasoningEffort) {
     const nextMsg = { ...msg, content: stripLocalTokenEstimateFromContent(msg.content) }
     if (nextMsg.role === 'assistant') {
       const hasReasoningContent = typeof nextMsg.reasoning_content === 'string'
-      if (hasReasoningContent) {
-        nextMsg.reasoning_content = nextMsg.reasoning_content
-      } else if (shouldBackfillReasoningContent) {
+      if (!hasReasoningContent && shouldBackfillReasoningContent) {
         nextMsg.reasoning_content = ''
       }
     }
@@ -619,7 +609,7 @@ async function executeChatCompletion(params = {}) {
       { signal }
     )
   } catch (error) {
-    console.error('[Chat] Request failed:', error)
+    if (!signal?.aborted) console.error('[Chat] Request failed:', error)
     throw error
   }
 }

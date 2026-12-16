@@ -1,8 +1,9 @@
 <script setup>
-import { ref, reactive, computed, inject } from 'vue';
+import { ref, reactive, computed, inject, watch } from 'vue';
+import { useSettingsRequest, requestErrorText } from '../utils/useSettingsRequest.js';
 import { useI18n } from 'vue-i18n';
 import { ElMessage, ElMessageBox, ElScrollbar, ElAlert } from 'element-plus';
-import { Plus, Delete, Edit, CopyDocument, Tools, Search, Refresh, QuestionFilled, Link, CaretRight, CaretBottom } from '@element-plus/icons-vue';
+import { Plus, Delete, Edit, CopyDocument, Tools, Search, Refresh, QuestionFilled, Link } from '@element-plus/icons-vue';
 const { t } = useI18n();
 const currentConfig = inject('config');
 
@@ -18,20 +19,18 @@ const activeTestTab = ref('list');
 const showTestResultDialog = ref(false);
 
 
-function getMcpErrorMessage(error, fallback = 'unknown_error') {
-    if (!error) return fallback;
-    if (typeof error === 'string') return error;
-    if (typeof error?.message === 'string' && error.message) return error.message;
-    if (typeof error?.error === 'string' && error.error) return error.error;
-    if (error?.error && typeof error.error === 'object') {
-        return getMcpErrorMessage(error.error, fallback);
-    }
-    return fallback;
+const connectionRequest = useSettingsRequest(showTestResultDialog);
+const connectionLoading = connectionRequest.busy;
+const toolRequest = useSettingsRequest(showTestResultDialog);
+const testRunning = toolRequest.busy;
+
+function cancelTests() {
+    connectionRequest.cancel();
+    toolRequest.cancel();
 }
 
 const currentTestingServer = ref(null); // 保存当前正在查看/测试的服务器引用
 const testResult = reactive({
-    loading: false,
     success: false,
     message: '',
     tools: [],
@@ -39,15 +38,19 @@ const testResult = reactive({
     serverDescription: '',
     isCached: false
 });
-const isTestAreaExpanded = ref(false);
 const currentTestToolName = ref('');
 const testFormData = ref({});
-const testRunning = ref(false);
 const testOutput = ref('');
 
 // 计算当前选中工具的 Schema
 const oauthStatus = ref(null);
-const oauthBusy = ref(false);
+const loginRequest = useSettingsRequest(showEditDialog);
+const refreshRequest = useSettingsRequest(showEditDialog);
+const loggingIn = loginRequest.busy;
+const refreshing = refreshRequest.busy;
+const loggingOut = ref(false);
+const oauthBusy = computed(() => loggingIn.value || refreshing.value || loggingOut.value);
+let statusRevision = 0;
 const DEFAULT_OAUTH_ENV_MAPPING = ['OAUTH_TOKEN', 'MCP_OAUTH_TOKEN'];
 
 function createDefaultOAuthConfig() {
@@ -79,6 +82,7 @@ const currentTestToolSchema = computed(() => {
 
 // 切换测试工具时，重置表单
 const handleTestToolChange = (val) => {
+    toolRequest.cancel();
     testFormData.value = {};
     testOutput.value = '';
     if (!val) return;
@@ -216,7 +220,7 @@ const normalizedEditingServerType = computed({
 const mcpServersList = computed(() => {
     if (!currentConfig.value || !currentConfig.value.mcpServers) return [];
     return Object.entries(currentConfig.value.mcpServers)
-        .filter(([id, value]) => value && typeof value === 'object' && typeof value.name === 'string')
+        .filter(([, value]) => value && typeof value === 'object' && typeof value.name === 'string')
         .map(([id, value]) => ({ id, ...value }))
         .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
 });
@@ -320,7 +324,19 @@ function buildServerConfigForAuth() {
     };
 }
 
+function cancelOAuth() {
+    statusRevision++;
+    loginRequest.cancel();
+    refreshRequest.cancel();
+}
+
+watch(() => [editingServer.id, editingServer.auth?.type, editingServer.type, editingServer.baseUrl], () => {
+    cancelOAuth();
+    oauthStatus.value = null;
+}, { flush: 'sync' });
+
 async function refreshOAuthStatus() {
+    const revision = ++statusRevision;
     if (!editingServer.auth || editingServer.auth.type !== 'oauth') {
         oauthStatus.value = null;
         return;
@@ -334,9 +350,9 @@ async function refreshOAuthStatus() {
             serverId: editingServer.id,
             serverConfig: buildServerConfigForAuth()
         });
-        oauthStatus.value = result?.success ? result.status : null;
+        if (revision === statusRevision) oauthStatus.value = result?.success ? result.status : null;
     } catch {
-        oauthStatus.value = null;
+        if (revision === statusRevision) oauthStatus.value = null;
     }
 }
 
@@ -349,42 +365,33 @@ async function startOAuthLogin() {
         ElMessage.warning(t('mcp.auth.needUrl'));
         return;
     }
-    oauthBusy.value = true;
-    try {
-        const result = await window.api.mcpOAuth_startAuthFlow({ serverConfig: buildServerConfigForAuth() });
-        if (result?.success) {
+    if (oauthBusy.value) return;
+    statusRevision++;
+    await loginRequest.run(
+        token => window.api.mcpOAuth_startAuthFlow({ serverConfig: buildServerConfigForAuth() }, token),
+        result => {
             oauthStatus.value = result.status;
             ElMessage.success(t('mcp.auth.loginSuccess'));
-        } else {
-            ElMessage.error(`${t('mcp.auth.loginFailed')}${result?.error ? `: ${result.error}` : ''}`);
-        }
-    } catch (error) {
-        ElMessage.error(`${t('mcp.auth.loginFailed')}: ${error.message || error}`);
-    } finally {
-        oauthBusy.value = false;
-    }
+        },
+        error => ElMessage.error(requestErrorText(t, error?.code, t('mcp.auth.loginFailed')))
+    );
 }
 
 async function refreshOAuth() {
-    if (!editingServer.id) return;
-    oauthBusy.value = true;
-    try {
-        const result = await window.api.mcpOAuth_refresh({
+    if (!editingServer.id || oauthBusy.value) return;
+    statusRevision++;
+    await refreshRequest.run(
+        token => window.api.mcpOAuth_refresh({
             serverId: editingServer.id,
             serverConfig: buildServerConfigForAuth()
-        });
-        if (result?.success) {
+        }, token),
+        result => {
             oauthStatus.value = result.status || null;
-            if (!oauthStatus.value) await refreshOAuthStatus();
+            if (!oauthStatus.value) refreshOAuthStatus();
             ElMessage.success(t('mcp.auth.refreshed'));
-        } else {
-            ElMessage.error(result?.error || t('mcp.auth.refreshFailed'));
-        }
-    } catch (error) {
-        ElMessage.error(String(error.message || error));
-    } finally {
-        oauthBusy.value = false;
-    }
+        },
+        error => ElMessage.error(requestErrorText(t, error?.code, t('mcp.auth.refreshFailed')))
+    );
 }
 
 async function logoutOAuth() {
@@ -394,15 +401,18 @@ async function logoutOAuth() {
     } catch {
         return;
     }
-    oauthBusy.value = true;
+    const revision = ++statusRevision;
+    loggingOut.value = true;
     try {
-        await window.api.mcpOAuth_logout({ serverId: editingServer.id });
+        const result = await window.api.mcpOAuth_logout({ serverId: editingServer.id });
+        if (statusRevision !== revision) return;
+        if (!result?.success) throw new Error();
         oauthStatus.value = null;
         ElMessage.success(t('mcp.auth.loggedOut'));
-    } catch (error) {
-        ElMessage.error(String(error.message || error));
+    } catch {
+        if (revision === statusRevision) ElMessage.error(t('mcp.alerts.saveFailed'));
     } finally {
-        oauthBusy.value = false;
+        loggingOut.value = false;
     }
 }
 
@@ -414,16 +424,17 @@ async function saveManualClient() {
         return;
     }
     try {
-        await window.api.mcpOAuth_saveManualClient({
+        const result = await window.api.mcpOAuth_saveManualClient({
             serverId: editingServer.id,
             clientId: oauth.clientId,
             clientSecret: oauth.clientSecret
         });
+        if (!result?.success) throw new Error();
         oauth.clientSecret = '';
         ElMessage.success(t('mcp.auth.clientSaved'));
         await refreshOAuthStatus();
-    } catch (error) {
-        ElMessage.error(String(error.message || error));
+    } catch {
+        ElMessage.error(t('mcp.alerts.saveFailed'));
     }
 }
 
@@ -439,7 +450,7 @@ function oauthStatusText() {
 
 function prepareAddServer() {
     isNewServer.value = true;
-    Object.assign(editingServer, createEditingServerState());
+    Object.assign(editingServer, createEditingServerState(), { id: generateUniqueId() });
     advancedCollapse.value = [];
     oauthStatus.value = null;
     showEditDialog.value = true;
@@ -504,7 +515,7 @@ async function saveServer() {
 
     await atomicSave(config => {
         if (!config.mcpServers) config.mcpServers = {};
-        const serverId = isNewServer.value ? generateUniqueId() : editingServer.id;
+        const serverId = editingServer.id;
         config.mcpServers[serverId] = serverData;
     });
 
@@ -528,7 +539,6 @@ function deleteServer(serverId, serverName) {
             if (config.prompts) {
                 Object.values(config.prompts).forEach(prompt => {
                     if (Array.isArray(prompt.defaultMcpServers)) {
-                        const originalLength = prompt.defaultMcpServers.length;
                         prompt.defaultMcpServers = prompt.defaultMcpServers.filter(id => id !== serverId);
                     }
                 });
@@ -548,7 +558,8 @@ async function handleSwitchChange(serverId, key, value) {
 
 async function copyServerJson(server) {
     try {
-        const { id, ...serverConfig } = server;
+        const serverConfig = { ...server };
+        delete serverConfig.id;
         const jsonString = JSON.stringify(serverConfig, null, 2);
         const copyResult = await window.api.copyText(jsonString);
 
@@ -572,7 +583,7 @@ function prepareEditJson() {
 async function saveJson() {
     try {
         const parsedJson = JSON.parse(jsonEditorContent.value);
-        if (typeof parsedJson !== 'object' || parsedJson === null || !parsedJson.hasOwnProperty('mcpServers')) {
+        if (typeof parsedJson !== 'object' || parsedJson === null || !Object.hasOwn(parsedJson, 'mcpServers')) {
             throw new Error(t('mcp.alerts.jsonError'));
         }
         const newMcpServers = parsedJson.mcpServers;
@@ -588,8 +599,8 @@ async function saveJson() {
         });
         ElMessage.success(t('mcp.alerts.saveSuccess'));
         showJsonDialog.value = false;
-    } catch (error) {
-        ElMessage.error(`${t('mcp.alerts.invalidJson')}: ${error.message}`);
+    } catch {
+        ElMessage.error(t('mcp.alerts.invalidJson'));
     }
 }
 
@@ -608,38 +619,25 @@ async function refreshMcpConfig() {
     }
 }
 
-// 切换工具测试面板展开/折叠
-function toggleToolTest(index) {
-    if (!toolTestState.value[index]) {
-        toolTestState.value[index] = {
-            expanded: true,
-            argsJson: '{}', // 默认空JSON对象
-            running: false,
-            result: ''
-        };
-
-        // 尝试根据 schema 生成默认参数模板（可选优化）
-        const tool = testResult.tools[index];
-        if (tool && tool.inputSchema && tool.inputSchema.properties) {
-            const defaultArgs = {};
-            Object.keys(tool.inputSchema.properties).forEach(key => {
-                defaultArgs[key] = "";
-            });
-            toolTestState.value[index].argsJson = JSON.stringify(defaultArgs, null, 2);
-        }
-    } else {
-        toolTestState.value[index].expanded = !toolTestState.value[index].expanded;
-    }
+function testConfig(server) {
+    return JSON.parse(JSON.stringify({
+        id: server.id,
+        name: server.name,
+        type: server.type,
+        command: server.command,
+        baseUrl: server.baseUrl,
+        env: typeof server.env === 'string' ? convertTextToObject(server.env) : server.env,
+        headers: typeof server.headers === 'string' ? convertTextToObject(server.headers) : server.headers,
+        auth: normalizeAuth(server.auth),
+        args: Array.isArray(server.args) ? server.args : convertTextToLines(server.args),
+        timeoutSeconds: normalizeTimeoutSecondsInput(server.timeoutSeconds)
+    }));
 }
 
-// 运行工具测试
 async function runToolTest() {
-    if (!currentTestToolName.value) return;
-
-    testRunning.value = true;
+    if (!currentTestToolName.value || testRunning.value) return;
     testOutput.value = '';
-
-    try {
+    await toolRequest.run(token => {
         const args = {};
         // 处理表单数据
         for (const [key, value] of Object.entries(testFormData.value)) {
@@ -648,17 +646,15 @@ async function runToolTest() {
             if (fieldSchema && (fieldSchema.type === 'object' || fieldSchema.type === 'array')) {
                 try {
                     args[key] = JSON.parse(value);
-                } catch (e) {
+                } catch {
                     testOutput.value = t('mcp.test.paramErrorJson', { key });
-                    testRunning.value = false;
-                    return;
+                    return { cancelled: true };
                 }
             } else if (fieldSchema && (fieldSchema.type === 'number' || fieldSchema.type === 'integer')) {
                 const num = Number(value);
                 if (isNaN(num)) {
                     testOutput.value = t('mcp.test.paramErrorNumber', { key });
-                    testRunning.value = false;
-                    return;
+                    return { cancelled: true };
                 }
                 args[key] = num;
             } else {
@@ -666,58 +662,29 @@ async function runToolTest() {
             }
         }
 
-        const server = currentTestingServer.value;
-        const configToTest = JSON.parse(JSON.stringify({
-            id: server.id,
-            name: server.name,
-            type: server.type,
-            command: server.command,
-            baseUrl: server.baseUrl,
-            env: typeof server.env === 'string' ? convertTextToObject(server.env) : server.env,
-            headers: typeof server.headers === 'string' ? convertTextToObject(server.headers) : server.headers,
-            auth: normalizeAuth(server.auth),
-            args: Array.isArray(server.args) ? server.args : convertTextToLines(server.args),
-            timeoutSeconds: normalizeTimeoutSecondsInput(server.timeoutSeconds)
-        }));
-
-        const response = await window.api.testInvokeMcpTool(configToTest, currentTestToolName.value, args);
-
-        // 检查是否已被用户取消
-        if (!testRunning.value) return;
-
-        if (response.success) {
-            const rawResult = response.result;
-            if (typeof rawResult === 'string') {
-                testOutput.value = rawResult;
-            } else if (rawResult.content && Array.isArray(rawResult.content)) {
-                testOutput.value = rawResult.content.map(item => {
-                    if (item.type === 'text') return item.text;
-                    if (item.type === 'image') return `[Image: ${item.mimeType}]`;
-                    return JSON.stringify(item);
-                }).join('\n\n');
-            } else {
-                testOutput.value = JSON.stringify(rawResult, null, 2);
-            }
-            if (!testOutput.value) testOutput.value = t('mcp.test.successNoContent');
+        return window.api.testInvokeMcpTool(testConfig(currentTestingServer.value), currentTestToolName.value, args, token);
+    }, response => {
+        const rawResult = response.result;
+        if (typeof rawResult === 'string') {
+            testOutput.value = rawResult;
+        } else if (rawResult?.content && Array.isArray(rawResult.content)) {
+            testOutput.value = rawResult.content.map(item => {
+                if (item.type === 'text') return item.text;
+                if (item.type === 'image') return `[Image: ${item.mimeType}]`;
+                return JSON.stringify(item);
+            }).join('\n\n');
         } else {
-            testOutput.value = t('mcp.test.executionError') + getMcpErrorMessage(response, 'unknown_error');
+            testOutput.value = JSON.stringify(rawResult, null, 2);
         }
-
-    } catch (err) {
-        if (!testRunning.value) return; // 忽略取消后的错误
-        testOutput.value = t('mcp.test.systemError') + getMcpErrorMessage(err, 'unknown_error');
-    } finally {
-        if (testRunning.value) {
-            testRunning.value = false;
-        }
-    }
+        if (!testOutput.value) testOutput.value = t('mcp.test.successNoContent');
+    }, error => {
+        testOutput.value = requestErrorText(t, error?.code, t('request.toolFailed'));
+    });
 }
 
-// 取消测试
 function cancelToolTest() {
-    testRunning.value = false;
-    // 由于后端 Promise 无法中断，这里做 UI 层面的“忽略结果”
-    ElMessage.info(t('mcp.test.opCancelled'));
+    toolRequest.cancel();
+    testOutput.value = t('request.toolStopped');
 }
 
 // 更新工具缓存状态 (启用/禁用)
@@ -736,104 +703,41 @@ async function updateToolCacheStatus() {
     }
 }
 
-// 处理点击连接按钮
-async function handleTestClick(server) {
-    currentTestToolName.value = '';
-    testFormData.value = {};
-    testOutput.value = '';
+function handleTestClick(server) {
     activeTestTab.value = 'list';
     currentTestingServer.value = server;
     testResult.serverName = server.name;
     testResult.serverDescription = server.description;
-    testResult.loading = true;
     showTestResultDialog.value = true;
-
-    try {
-        const cacheResult = await window.api.getMcpToolCache();
-        const cache = cacheResult && cacheResult.ok === false ? {} : (cacheResult?.cache || cacheResult || {});
-        if (cache && cache[server.id] && Array.isArray(cache[server.id]) && cache[server.id].length > 0) {
-            testResult.tools = cache[server.id].map(tool => ({
-                ...tool,
-                enabled: tool?.enabled !== false
-            }));
-
-            testResult.success = true;
-            testResult.isCached = true;
-            testResult.message = '';
-            testResult.loading = false;
-
-            if (testResult.tools.length > 0) {
-                currentTestToolName.value = testResult.tools[0].name;
-                handleTestToolChange(testResult.tools[0].name);
-            }
-        } else {
-            await triggerConnectionTest(server);
-        }
-    } catch (error) {
-        console.error("Cache read failed", error);
-        await triggerConnectionTest(server);
-    }
+    return loadTools(server, true);
 }
 
-// 强制刷新（点击弹窗右上角刷新按钮）
-async function handleRefreshTest() {
-    if (currentTestingServer.value) {
-        await triggerConnectionTest(currentTestingServer.value);
-    }
+function handleRefreshTest() {
+    if (currentTestingServer.value) return loadTools(currentTestingServer.value, false);
 }
 
-// 执行真实连接测试
-async function triggerConnectionTest(server) {
-    testResult.loading = true;
-    testResult.isCached = false;
-    testResult.success = false;
-    testResult.message = '';
-    testResult.tools = [];
+async function loadTools(server, preferCache) {
+    cancelTests();
     currentTestToolName.value = '';
-
-    const configToTest = JSON.parse(JSON.stringify({
-        id: server.id,
-        name: server.name,
-        type: server.type,
-        command: server.command,
-        baseUrl: server.baseUrl,
-        env: typeof server.env === 'string' ? convertTextToObject(server.env) : server.env,
-        headers: typeof server.headers === 'string' ? convertTextToObject(server.headers) : server.headers,
-        auth: normalizeAuth(server.auth),
-        args: Array.isArray(server.args) ? server.args : convertTextToLines(server.args),
-        timeoutSeconds: normalizeTimeoutSecondsInput(server.timeoutSeconds)
-    }));
-
-    try {
-        const result = await window.api.testMcpConnection(configToTest);
-
-        if (result && result.ok === false) {
-            testResult.success = false;
-            testResult.message = getMcpErrorMessage(result, t('mcp.alerts.testFailed'));
-            ElMessage.error(testResult.message);
-        } else if (result.success) {
-            testResult.success = true;
-            testResult.tools = (result.tools || []).map(tool => ({
-                ...tool,
-                enabled: tool?.enabled !== false
-            }));
-            ElMessage.success(t('mcp.alerts.testSuccess'));
-            if (testResult.tools.length > 0) {
-                currentTestToolName.value = testResult.tools[0].name;
-                handleTestToolChange(testResult.tools[0].name);
-            }
-        } else {
-            testResult.success = false;
-            testResult.message = getMcpErrorMessage(result, t('mcp.alerts.testFailed'));
-            ElMessage.error(testResult.message);
+    handleTestToolChange('');
+    Object.assign(testResult, { success: false, isCached: false, message: '', tools: [] });
+    await connectionRequest.run(async (token, isCurrent) => {
+        if (preferCache) {
+            const result = await window.api.getMcpToolCache().catch(() => null);
+            if (!isCurrent()) return;
+            const cached = (result?.cache || result)?.[server.id];
+            if (Array.isArray(cached) && cached.length) return { tools: cached, isCached: true };
         }
-    } catch (e) {
-        testResult.success = false;
-        testResult.message = e.message;
-        ElMessage.error(t('mcp.alerts.testFailed'));
-    } finally {
-        testResult.loading = false;
-    }
+        return window.api.testMcpConnection(testConfig(server), token);
+    }, result => {
+        testResult.isCached = Boolean(result.isCached);
+        testResult.success = true;
+        testResult.tools = (result.tools || []).map(tool => ({ ...tool, enabled: tool.enabled !== false }));
+        currentTestToolName.value = testResult.tools[0]?.name || '';
+        handleTestToolChange(currentTestToolName.value);
+    }, error => {
+        testResult.message = requestErrorText(t, error?.code, t('mcp.alerts.testFailed'));
+    });
 }
 </script>
 
@@ -927,7 +831,7 @@ async function triggerConnectionTest(server) {
         </div>
 
         <!-- 编辑弹窗 (保持不变) -->
-        <el-dialog v-model="showEditDialog" :title="isNewServer ? t('mcp.addServerTitle') : t('mcp.editServerTitle')"
+        <el-dialog v-model="showEditDialog" @close="cancelOAuth" :title="isNewServer ? t('mcp.addServerTitle') : t('mcp.editServerTitle')"
             width="700px" :close-on-click-modal="false">
             <el-scrollbar max-height="50vh" class="mcp-dialog-scrollbar">
                 <el-form :model="editingServer" label-position="top" @submit.prevent="saveServer">
@@ -1049,10 +953,16 @@ async function triggerConnectionTest(server) {
                         </el-form-item>
                         <el-form-item :label="t('mcp.auth.actions')">
                             <div class="oauth-actions">
-                                <el-button size="small" type="primary" @click="startOAuthLogin" :loading="oauthBusy">
+                                <el-button v-if="loggingIn" size="small" type="warning" plain @click="cancelOAuth">
+                                    {{ t('request.cancelLogin') }}
+                                </el-button>
+                                <el-button v-else size="small" type="primary" @click="startOAuthLogin" :disabled="oauthBusy">
                                     {{ t('mcp.auth.login') }}
                                 </el-button>
-                                <el-button size="small" @click="refreshOAuth" :disabled="oauthBusy">
+                                <el-button v-if="refreshing" size="small" type="warning" plain @click="cancelOAuth">
+                                    {{ t('request.cancelRefresh') }}
+                                </el-button>
+                                <el-button v-else size="small" @click="refreshOAuth" :disabled="oauthBusy">
                                     {{ t('mcp.auth.refresh') }}
                                 </el-button>
                                 <el-button size="small" type="danger" @click="logoutOAuth" :disabled="oauthBusy">
@@ -1141,7 +1051,7 @@ async function triggerConnectionTest(server) {
         </el-dialog>
 
         <!-- 测试结果弹窗 -->
-        <el-dialog v-model="showTestResultDialog" width="650px" append-to-body class="test-result-dialog">
+        <el-dialog v-model="showTestResultDialog" @close="cancelTests" width="650px" append-to-body class="test-result-dialog">
             <template #header>
                 <div class="test-dialog-header" style="align-items: center;">
                     <div class="header-left">
@@ -1158,21 +1068,21 @@ async function triggerConnectionTest(server) {
                     <div style="display: flex; align-items: center; gap: 12px;">
                         <!-- 只有连接成功且有工具时才显示 Tab 切换 -->
                         <el-radio-group 
-                            v-if="testResult.success && testResult.tools.length > 0 && !testResult.loading" 
-                            v-model="activeTestTab" 
+                            v-if="testResult.success && testResult.tools.length > 0 && !connectionLoading"
+                            v-model="activeTestTab" :disabled="testRunning"
                             size="small"
                         >
                             <el-radio-button value="list">{{ t('mcp.tabs.tools') }}</el-radio-button>
                             <el-radio-button value="test">{{ t('mcp.tabs.test') }}</el-radio-button>
                         </el-radio-group>
 
-                        <el-button v-if="!testResult.loading" :icon="Refresh" circle size="small" @click="handleRefreshTest"
+                        <el-button v-if="!connectionLoading" :disabled="testRunning" :icon="Refresh" circle size="small" @click="handleRefreshTest"
                             :title="t('mcp.refreshTooltip')" />
                     </div>
                 </div>
             </template>
 
-            <div v-if="testResult.loading" class="test-loading-state">
+            <div v-if="connectionLoading" class="test-loading-state">
                 <el-icon class="is-loading" :size="24">
                     <Refresh />
                 </el-icon>
@@ -1185,7 +1095,7 @@ async function triggerConnectionTest(server) {
                     style="margin-bottom: 10px; flex-shrink: 0;" />
 
                 <el-alert v-else-if="!testResult.success" :title="t('mcp.connectionFailed')"
-                    :description="testResult.message" type="error" show-icon :closable="false"
+                    :description="testResult.message" class="test-error" type="error" show-icon :closable="false"
                     style="margin-bottom: 15px; flex-shrink: 0;" />
 
                 <div v-if="testResult.success && testResult.tools.length > 0" class="tabs-wrapper">
@@ -1228,7 +1138,7 @@ async function triggerConnectionTest(server) {
                                         <!-- 工具选择 -->
                                         <div class="test-form-row">
                                             <span class="label">{{ t('mcp.test.selectTool') }}</span>
-                                            <el-select v-model="currentTestToolName"
+                                            <el-select v-model="currentTestToolName" :disabled="testRunning"
                                                 :placeholder="t('mcp.test.selectToolPlaceholder')" filterable
                                                 @change="handleTestToolChange" style="flex: 1;">
                                                 <el-option v-for="tool in testResult.tools" :key="tool.name"
@@ -1310,7 +1220,8 @@ async function triggerConnectionTest(server) {
             </div>
 
             <template #footer>
-                <el-button @click="showTestResultDialog = false">{{ t('common.close') }}</el-button>
+                <el-button v-if="!connectionLoading && testResult.message" type="primary" @click="handleRefreshTest">{{ t('request.retry') }}</el-button>
+                <el-button @click="showTestResultDialog = false">{{ connectionLoading ? t('request.cancel') : t('common.close') }}</el-button>
             </template>
         </el-dialog>
 
@@ -1880,6 +1791,12 @@ html.dark .advanced-collapse {
 
 .test-loading-state .is-loading {
     animation-direction: reverse;
+}
+
+.test-error {
+    max-height: min(18vh, 110px);
+    overflow: auto;
+    overflow-wrap: anywhere;
 }
 
 .test-result-content {

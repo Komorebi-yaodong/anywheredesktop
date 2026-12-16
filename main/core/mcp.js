@@ -3,6 +3,8 @@ import { getBuiltinTools, invokeBuiltinTool } from './mcp_builtin.js'
 import * as oauthStore from './mcp_oauth_store.js'
 import * as oauthProvider from './mcp_oauth_provider.js'
 import * as oauthCb from './mcp_oauth_cb.js'
+import { withMcpTestTools } from './mcpTestClient.js'
+import { runWithSignal } from './settingsRequest.js'
 
 const sessionRuntimes = new Map()
 const inFlightToolFetchMap = new Map()
@@ -205,8 +207,8 @@ function stableValue(value) {
 }
 
 function buildOAuthRuntimeConfig(id, config = {}, options = {}) {
-  const { toolCacheOverride, ...rawConfig } = config || {}
-  const sourceConfig = rawConfig && typeof rawConfig === 'object' ? rawConfig : {}
+  const sourceConfig = { ...config }
+  delete sourceConfig.toolCacheOverride
   const resolvedTransport = normalizeTransportType(sourceConfig.transport || sourceConfig.type || '')
   const preprocessed = preprocessStdioConfig({
     ...sourceConfig,
@@ -231,7 +233,9 @@ function buildOAuthRuntimeConfig(id, config = {}, options = {}) {
   }
 
   if (auth && auth.type === 'oauth' && (resolvedTransport === 'http' || resolvedTransport === 'sse')) {
-    runtimeConfig.authProvider = oauthProvider.buildOAuthClientProvider(id, sourceConfig)
+    runtimeConfig.authProvider = oauthProvider.buildOAuthClientProvider(id, sourceConfig, {
+      signal: options.signal, interactive: !options.signal
+    })
   }
 
   if (auth && auth.type === 'bearer' && auth.bearerToken) {
@@ -247,7 +251,7 @@ async function buildServerConfig(id, config = {}, options = {}) {
   return await applyStdioAuthEnv(runtimeConfig, id, config)
 }
 
-export async function ensureMcpAuthenticated(id, serverConfig = {}) {
+export async function ensureMcpAuthenticated(id, serverConfig = {}, signal) {
   const auth = serverConfig?.auth && typeof serverConfig.auth === 'object' ? serverConfig.auth : null
   if (!auth || auth.type !== 'oauth') return false
 
@@ -261,9 +265,11 @@ export async function ensureMcpAuthenticated(id, serverConfig = {}) {
 
   const seedProvider = oauthProvider.buildOAuthClientProvider(id, serverConfig)
   const state = typeof seedProvider.state === 'function' ? await seedProvider.state() : undefined
-  const loopback = await oauthCb.startLoopbackCallback({ expectedState: state, port: 0 })
+  signal?.throwIfAborted()
+  const loopback = await oauthCb.startLoopbackCallback({ expectedState: state, port: 0, signal })
   const liveProvider = oauthProvider.buildOAuthClientProvider(id, serverConfig, {
     redirectUri: loopback.redirectUri,
+    signal,
     state
   })
 
@@ -284,7 +290,9 @@ export async function ensureMcpAuthenticated(id, serverConfig = {}) {
   try {
     const { auth: sdkAuth } = oauthProvider.loadSdkAuth()
     try {
-      await sdkAuth(liveProvider, { serverUrl })
+      signal?.throwIfAborted()
+      const result = await sdkAuth(liveProvider, { serverUrl, fetchFn: oauthProvider.authFetch(signal) })
+      if (result === 'AUTHORIZED') return true
     } catch (error) {
       if (!oauthProvider.isUnauthorizedError(error)) throw error
     }
@@ -300,11 +308,13 @@ export async function ensureMcpAuthenticated(id, serverConfig = {}) {
       authorizeUrl,
       expectedState,
       preferredPort: 0,
+      signal,
       loopback
     })
 
+    signal?.throwIfAborted()
     await oauthProvider.finishAuthFlow({
-      serverId: id,
+      signal,
       provider: liveProvider,
       serverConfig,
       transport: null,
@@ -440,7 +450,16 @@ function registerToolsToMap(runtime, { id, config, tools, isPersistent, isBuilti
  * 独立连接并获取工具列表
  * 用于测试连接，以及无缓存时的临时连接获取
  */
-export async function connectAndFetchTools(id, config = {}) {
+export async function connectAndFetchTools(id, config = {}, signal) {
+  // Manual tests must neither share nor cancel a conversation's in-flight discovery.
+  if (signal) {
+    signal.throwIfAborted()
+    if (config.transport === 'builtin' || config.type === 'builtin') {
+      return getBuiltinTools(id, { configPrompts: config.prompts, currentAgentName: config.currentAgentName })
+    }
+    const server = await buildServerConfig(id, config, { useConfiguredTimeout: false, signal })
+    return withMcpTestTools(server, signal, tools => tools)
+  }
   const fetchKey = getToolFetchKey(id, config)
   const inFlightRequest = inFlightToolFetchMap.get(fetchKey)
   if (inFlightRequest) {
@@ -798,60 +817,29 @@ export async function invokeMcpTool(toolName, toolArgs, signal, context = null, 
  * 独立连接并执行工具
  * 用于设置界面测试具体工具调用
  */
-export async function connectAndInvokeTool(id, config, toolName, toolArgs, context = null) {
-  if (config.transport === 'builtin' || config.type === 'builtin') {
-    return invokeBuiltinTool(toolName, toolArgs, null, context)
-  }
-
-  let tempClient = null
-  const controller = new AbortController()
-  try {
-    const serverConfig = await buildServerConfig(id, config)
-    tempClient = new MultiServerMCPClient({ [id]: serverConfig }, { signal: controller.signal })
-
-    const tools = await tempClient.getTools()
-    const normalizedToolName = sanitizeToolName(toolName, id || 'tool')
-    const targetTool = tools.find((tool) => {
-      const alias = sanitizeToolName(tool.name, id || 'tool')
-      return tool.name === toolName || alias === toolName || alias === normalizedToolName || tool.name === `${id}_${toolName}`
+export async function connectAndInvokeTool(id, config, toolName, toolArgs, context = null, upstream) {
+  const timeout = Math.min(2_147_483_647, Math.round(normalizeMcpTimeoutSeconds(config.timeoutSeconds) * 1000))
+  const deadline = AbortSignal.timeout(timeout)
+  const signal = upstream ? AbortSignal.any([upstream, deadline]) : deadline
+  return runWithSignal(signal, async () => {
+    if (config.transport === 'builtin' || config.type === 'builtin') {
+      return invokeBuiltinTool(toolName, toolArgs, signal, context)
+    }
+    const server = await buildServerConfig(id, config, { signal })
+    return withMcpTestTools(server, signal, tools => {
+      const normalized = sanitizeToolName(toolName, id || 'tool')
+      const target = tools.find(tool => tool.name === toolName || tool.name === `${id}_${toolName}` ||
+        sanitizeToolName(tool.name, id || 'tool') === normalized)
+      if (!target) throw new Error('MCP tool not found')
+      return target.call(toolArgs, { signal, timeout })
     })
-
-    if (!targetTool) {
-      throw new Error(
-        `Tool '${toolName}' not found on server '${id}'. Available tools: ${tools.map((tool) => tool.name).join(', ')}`
-      )
-    }
-
-    const toolTimeoutMs = normalizeMcpTimeoutSeconds(config?.timeoutSeconds) * 1000
-    return await targetTool.call(toolArgs, { signal: controller.signal, timeout: toolTimeoutMs })
-  } catch (error) {
-    if (error?.needsReauth) throw error
-    if (config.auth && config.auth.type === 'oauth' && oauthProvider.isUnauthorizedError(error)) {
-      const needsReauth = new Error(`OAuth authorization required for ${id}`)
-      needsReauth.needsReauth = true
-      needsReauth.cause = error
-      throw needsReauth
-    }
-    console.error(`[MCP] Error invoking tool ${toolName} on ${id}:`, error)
-    throw error
-  } finally {
-    controller.abort()
-
-    if (tempClient) {
-      try {
-        if (typeof tempClient.close === 'function') {
-          await tempClient.close()
-        }
-      } catch (closeError) {
-        console.error(`[MCP] Error closing temp connection for ${id}:`, closeError)
-      }
-    }
-  }
+  })
 }
 
-export async function refreshMcpOAuth(serverId, serverConfig = {}) {
-  await oauthProvider.refreshOAuthTokens(serverId, serverConfig || {})
-  return await getMcpAuthStatus(serverId, serverConfig || {})
+export async function refreshMcpOAuth(serverId, serverConfig = {}, signal) {
+  await oauthProvider.refreshOAuthTokens(serverId, serverConfig, signal)
+  signal?.throwIfAborted()
+  return getMcpAuthStatus(serverId, serverConfig)
 }
 
 export async function logoutMcpOAuth(serverId) {

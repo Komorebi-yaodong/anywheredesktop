@@ -172,22 +172,25 @@ getDroppedFilePath: (file) => {
 
   getRandomItem: (list = '') => electronAPI.ipcRenderer.invoke('chat:getRandomItem', list),
 
-  listProviderModels: (input = {}) => electronAPI.ipcRenderer.invoke('chat:listProviderModels', input),
-  batchTestProviderKeys: (input = {}) => electronAPI.ipcRenderer.invoke('chat:batchTestProviderKeys', input),
+  listProviderModels: (input = {}, token = '') =>
+    electronAPI.ipcRenderer.invoke('chat:listProviderModels', toPlainPayload(input) || {}, token),
+  batchTestProviderKeys: (input = {}, token = '') =>
+    electronAPI.ipcRenderer.invoke('chat:batchTestProviderKeys', toPlainPayload(input) || {}, token),
 
   getMcpToolCache: () => electronAPI.ipcRenderer.invoke('mcp:getToolCache'),
   saveMcpToolCache: (serverId, tools = []) =>
     electronAPI.ipcRenderer.invoke('mcp:saveToolCache', serverId, toPlainPayload(tools) || []),
   initializeMcpClient: (activeServerConfigs = {}) =>
     electronAPI.ipcRenderer.invoke('mcp:initializeClient', toPlainPayload(activeServerConfigs) || {}),
-  testMcpConnection: (serverConfig = {}) =>
-    electronAPI.ipcRenderer.invoke('mcp:testConnection', toPlainPayload(serverConfig) || {}),
-  testInvokeMcpTool: (serverConfig = {}, toolName = '', args = {}) =>
+  testMcpConnection: (serverConfig = {}, token = '') =>
+    electronAPI.ipcRenderer.invoke('mcp:testConnection', toPlainPayload(serverConfig) || {}, token),
+  testInvokeMcpTool: (serverConfig = {}, toolName = '', args = {}, token = '') =>
     electronAPI.ipcRenderer.invoke(
       'mcp:testInvokeTool',
       toPlainPayload(serverConfig) || {},
       toolName,
-      toPlainPayload(args) || {}
+      toPlainPayload(args) || {},
+      token
     ),
   invokeMcpTool: (toolName = '', toolArgs = {}, context = null) =>
     electronAPI.ipcRenderer.invoke(
@@ -199,10 +202,10 @@ getDroppedFilePath: (file) => {
   closeMcpClient: () => electronAPI.ipcRenderer.invoke('mcp:closeClient'),
   mcpOAuth_getStatus: (input = {}) =>
     electronAPI.ipcRenderer.invoke('mcp:oauth:getStatus', toPlainPayload(input) || {}),
-  mcpOAuth_startAuthFlow: (input = {}) =>
-    electronAPI.ipcRenderer.invoke('mcp:oauth:startAuthFlow', toPlainPayload(input) || {}),
-  mcpOAuth_refresh: (input = {}) =>
-    electronAPI.ipcRenderer.invoke('mcp:oauth:refresh', toPlainPayload(input) || {}),
+  mcpOAuth_startAuthFlow: (input = {}, token = '') =>
+    electronAPI.ipcRenderer.invoke('mcp:oauth:startAuthFlow', toPlainPayload(input) || {}, token),
+  mcpOAuth_refresh: (input = {}, token = '') =>
+    electronAPI.ipcRenderer.invoke('mcp:oauth:refresh', toPlainPayload(input) || {}, token),
   mcpOAuth_logout: (input = {}) =>
     electronAPI.ipcRenderer.invoke('mcp:oauth:logout', toPlainPayload(input) || {}),
   mcpOAuth_saveManualClient: (input = {}) =>
@@ -254,12 +257,6 @@ getDroppedFilePath: (file) => {
   parseFileObject: (fileObj) => invokeOrThrow('file:parseFileObject', fileObj),
   copyLocalPath: (srcPath, destPath) =>
     invokeOrThrow('file:copyLocalPath', srcPath, destPath),
-
-  readRemoteText: (url, options = {}) => invokeOrThrow('file:readRemoteText', url, options),
-  readRemoteBinary: (url, options = {}) => invokeOrThrow('file:readRemoteBinary', url, options),
-
-  readRemoteText: (url, options = {}) => invokeOrThrow('file:readRemoteText', url, options),
-  readRemoteBinary: (url, options = {}) => invokeOrThrow('file:readRemoteBinary', url, options),
 
   readRemoteText: (url, options = {}) => invokeOrThrow('file:readRemoteText', url, options),
   readRemoteBinary: (url, options = {}) => invokeOrThrow('file:readRemoteBinary', url, options),

@@ -597,6 +597,8 @@
     "descriptionLabel": "描述",
     "typeLabel": "类型",
     "activeLabel": "启用",
+    "cacheLifetime": "工具缓存有效期（分钟）",
+    "cacheHint": "默认 1440 分钟（24 小时）。到期后在后台刷新，可手动强制刷新。",
     "timeoutLabel": "工具超时（秒）",
     "timeoutTooltip": "传递给 LangChain MCP 工具调用的超时时间，默认 120 秒。",
     "timeoutPlaceholder": "默认 120",

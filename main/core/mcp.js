@@ -1,13 +1,12 @@
-import { MultiServerMCPClient } from '@langchain/mcp-adapters'
+import { createMcpSlot } from './mcpPool.js'
 import { getBuiltinTools, invokeBuiltinTool } from './mcp_builtin.js'
 import * as oauthStore from './mcp_oauth_store.js'
 import * as oauthProvider from './mcp_oauth_provider.js'
 import * as oauthCb from './mcp_oauth_cb.js'
-import { withMcpTestTools } from './mcpTestClient.js'
+import { openMcpConnection, withMcpTestTools } from './mcpTestClient.js'
 import { runWithSignal } from './settingsRequest.js'
 
 const sessionRuntimes = new Map()
-const inFlightToolFetchMap = new Map()
 
 const TOOL_NAME_PATTERN = /^[a-zA-Z0-9_-]+$/
 
@@ -83,7 +82,8 @@ function getSessionKey(sessionKey = 'global') {
 
 function createSessionRuntime() {
   return {
-    persistentClients: new Map(),
+    slots: new Map(),
+    generation: 0,
     fullToolInfoMap: new Map(),
     currentlyConnectedServerIds: new Set()
   }
@@ -102,20 +102,10 @@ async function teardownSessionRuntime(sessionKey = 'global') {
   const runtime = getSessionRuntime(normalizedKey, false)
   if (!runtime) return
 
-  if (runtime.persistentClients.size > 0) {
-    for (const client of runtime.persistentClients.values()) {
-      try {
-        await client.close()
-      } catch {
-        // ignore close errors
-      }
-    }
-  }
-
-  runtime.persistentClients.clear()
-  runtime.fullToolInfoMap.clear()
-  runtime.currentlyConnectedServerIds.clear()
   sessionRuntimes.delete(normalizedKey)
+  runtime.generation++
+  runtime.fullToolInfoMap.clear()
+  await Promise.allSettled([...runtime.slots.values()].map(slot => slot.close()))
 }
 
 /**
@@ -234,7 +224,7 @@ function buildOAuthRuntimeConfig(id, config = {}, options = {}) {
 
   if (auth && auth.type === 'oauth' && (resolvedTransport === 'http' || resolvedTransport === 'sse')) {
     runtimeConfig.authProvider = oauthProvider.buildOAuthClientProvider(id, sourceConfig, {
-      signal: options.signal, interactive: !options.signal
+      signal: options.signal, interactive: !options.signal && !options.background
     })
   }
 
@@ -373,26 +363,14 @@ function getEffectiveToolsMap(activeServerConfigs = {}, cachedToolsMap = {}) {
 
   for (const [id, config] of Object.entries(activeServerConfigs || {})) {
     if (Array.isArray(config?.toolCacheOverride)) {
-      effectiveToolsMap[id] = JSON.parse(JSON.stringify(config.toolCacheOverride))
+      const overrides = new Map(config.toolCacheOverride.map(tool => [tool.name, tool.enabled !== false]))
+      const states = new Map((cachedToolsMap[id] || []).map(tool => [tool.name, tool.enabled !== false]))
+      for (const [name, enabled] of overrides) states.set(name, enabled)
+      effectiveToolsMap[id] = Array.from(states, ([name, enabled]) => ({ name, enabled }))
     }
   }
 
   return effectiveToolsMap
-}
-
-function saveToolCache(saveCacheCallback, id, tools, cachedToolsMap = {}, options = {}) {
-  if (typeof saveCacheCallback !== 'function') return
-
-  const oldToolsCache = cachedToolsMap[id] || []
-  const sanitizedTools = sanitizeToolsForCache(tools, oldToolsCache, id)
-  const cleanTools = JSON.parse(JSON.stringify(sanitizedTools))
-
-  saveCacheCallback(id, cleanTools, {
-    emitEvent: options.emitEvent !== false,
-    reason: options.reason || 'manual'
-  }).catch((error) => {
-    console.error(`[MCP] Auto-cache failed for ${id}:`, error)
-  })
 }
 
 function getToolFetchKey(id, config = {}) {
@@ -406,8 +384,7 @@ function getToolFetchKey(id, config = {}) {
     headers: config.headers && typeof config.headers === 'object' ? Object.entries(config.headers).sort(([a], [b]) => a.localeCompare(b)) : [],
     auth: stableValue(config.auth || null),
     isPersistent: Boolean(config.isPersistent),
-    currentAgentName: config.currentAgentName || '',
-    prompts: config.prompts && typeof config.prompts === 'object' ? config.prompts : null
+    timeoutSeconds: normalizeMcpTimeoutSeconds(config.timeoutSeconds)
   }
 
   return JSON.stringify(normalizedConfig)
@@ -450,221 +427,124 @@ function registerToolsToMap(runtime, { id, config, tools, isPersistent, isBuilti
  * 独立连接并获取工具列表
  * 用于测试连接，以及无缓存时的临时连接获取
  */
-export async function connectAndFetchTools(id, config = {}, signal) {
-  // Manual tests must neither share nor cancel a conversation's in-flight discovery.
-  if (signal) {
-    signal.throwIfAborted()
-    if (config.transport === 'builtin' || config.type === 'builtin') {
-      return getBuiltinTools(id, { configPrompts: config.prompts, currentAgentName: config.currentAgentName })
-    }
-    const server = await buildServerConfig(id, config, { useConfiguredTimeout: false, signal })
-    return withMcpTestTools(server, signal, tools => tools)
+export async function connectAndFetchTools(id, config = {}, signal = AbortSignal.timeout(15_000)) {
+  signal.throwIfAborted()
+  if (config.transport === 'builtin' || config.type === 'builtin') {
+    return getBuiltinTools(id, { configPrompts: config.prompts, currentAgentName: config.currentAgentName })
   }
-  const fetchKey = getToolFetchKey(id, config)
-  const inFlightRequest = inFlightToolFetchMap.get(fetchKey)
-  if (inFlightRequest) {
-    return await inFlightRequest
-  }
-
-  const requestPromise = (async () => {
-    if (config.transport === 'builtin' || config.type === 'builtin') {
-      return await getBuiltinTools(id, { configPrompts: config?.prompts, currentAgentName: config?.currentAgentName })
-    }
-
-    let tempClient = null
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 15_000)
-
-    try {
-      const serverConfig = await buildServerConfig(id, config, { useConfiguredTimeout: false })
-      tempClient = new MultiServerMCPClient({ [id]: serverConfig }, { signal: controller.signal })
-      return await tempClient.getTools()
-    } catch (error) {
-      if (error?.needsReauth) throw error
-      if (config.auth && config.auth.type === 'oauth' && oauthProvider.isUnauthorizedError(error)) {
-        const needsReauth = new Error(`OAuth authorization required for ${id}`)
-        needsReauth.needsReauth = true
-        needsReauth.cause = error
-        throw needsReauth
-      }
-      console.error(`[MCP] Error fetching tools from ${id}:`, error)
-      throw error
-    } finally {
-      clearTimeout(timeoutId)
-      controller.abort()
-
-      if (tempClient) {
-        try {
-          await tempClient.close()
-        } catch (closeError) {
-          console.error(`[MCP] Error closing connection for ${id}:`, closeError)
-        }
-      }
-    }
-  })()
-
-  inFlightToolFetchMap.set(fetchKey, requestPromise)
-
-  try {
-    return await requestPromise
-  } finally {
-    if (inFlightToolFetchMap.get(fetchKey) === requestPromise) {
-      inFlightToolFetchMap.delete(fetchKey)
-    }
-  }
+  const server = await buildServerConfig(id, config, { useConfiguredTimeout: false, signal })
+  return withMcpTestTools(server, signal, tools => tools)
 }
 
-/**
- * 会话级初始化/同步 MCP 客户端
- * 每次按当前窗口配置全量重建，避免旧工具启用状态残留。
- */
 export async function initializeMcpClient(activeServerConfigs = {}, cachedToolsMap = {}, saveCacheCallback = null, options = {}) {
-  const sessionKey = getSessionKey(options?.sessionKey)
-  await teardownSessionRuntime(sessionKey)
+  const sessionKey = getSessionKey(options.sessionKey)
   const runtime = getSessionRuntime(sessionKey, true)
+  const generation = ++runtime.generation
   const enabledToolsMap = getEffectiveToolsMap(activeServerConfigs, cachedToolsMap)
   const failedServerIds = []
-  const serverEntries = Object.entries(activeServerConfigs || {})
-
-  const onDemandConfigsToAdd = serverEntries
-    .map(([id, config]) => ({ id, config }))
-    .filter(({ config }) => config && !config.isPersistent)
-
-  const persistentConfigsToAdd = serverEntries
-    .map(([id, config]) => ({ id, config }))
-    .filter(({ config }) => config && config.isPersistent)
-
-  const onDemandToConnect = []
-
-  for (const { id, config } of onDemandConfigsToAdd) {
-    const isBuiltin = config.transport === 'builtin' || config.type === 'builtin'
-    const effectiveCachedTools = Array.isArray(enabledToolsMap[id]) ? enabledToolsMap[id] : []
-
-    if (!isBuiltin && effectiveCachedTools.length > 0) {
-      registerToolsToMap(runtime, {
-        id,
-        config,
-        tools: effectiveCachedTools,
-        isPersistent: false,
-        isBuiltin: false,
-        enabledToolsMap,
-        includeInstance: false
-      })
-    } else {
-      onDemandToConnect.push({ id, config })
+  const entries = Object.entries(activeServerConfigs).filter(([, config]) => config && config.isActive !== false)
+  const keys = new Map(entries.map(([id, config]) => [id, getToolFetchKey(id, config)]))
+  for (const [id, slot] of runtime.slots) {
+    if (slot.key !== keys.get(id)) {
+      runtime.slots.delete(id)
+      void slot.close().catch(() => {})
     }
   }
-
-  if (onDemandToConnect.length > 0) {
-    const allTasks = onDemandToConnect.map(({ id, config }) =>
-      (async () => {
-        try {
-          const tools = await connectAndFetchTools(id, config)
-
-          saveToolCache(saveCacheCallback, id, tools, cachedToolsMap, { emitEvent: false, reason: 'auto-bootstrap' })
-
-          const isBuiltin = config.transport === 'builtin' || config.type === 'builtin'
-          registerToolsToMap(runtime, {
-            id,
-            config,
-            tools,
-            isPersistent: false,
-            isBuiltin,
-            enabledToolsMap,
-            includeInstance: false
-          })
-        } catch (error) {
-          if (error?.name !== 'AbortError') {
-            console.error(`[MCP Debug] Failed to process on-demand server ${id}. Error:`, error?.message || error)
-          }
-          failedServerIds.push(id)
-        }
-      })()
-    )
-
-    await Promise.all(allTasks)
-  }
-
-  if (persistentConfigsToAdd.length > 0) {
-    for (const { id, config } of persistentConfigsToAdd) {
-      if (config.transport === 'builtin' || config.type === 'builtin') {
-        try {
-          const tools = await getBuiltinTools(id, { configPrompts: config?.prompts, currentAgentName: config?.currentAgentName })
-          saveToolCache(saveCacheCallback, id, tools, cachedToolsMap, { emitEvent: false, reason: 'auto-bootstrap' })
-
-          registerToolsToMap(runtime, {
-            id,
-            config,
-            tools,
-            isPersistent: true,
-            isBuiltin: true,
-            enabledToolsMap,
-            includeInstance: false
-          })
-        } catch (error) {
-          console.error(`[MCP Debug] Failed to load builtin server ${id}:`, error)
-          failedServerIds.push(id)
-        }
-
-        continue
+  const definitions = await Promise.all(entries.map(async ([id, config]) => {
+    const cached = cachedToolsMap[id]
+    const builtin = (config.transport || config.type) === 'builtin'
+    try {
+      if (builtin) {
+        const tools = await connectAndFetchTools(id, config)
+        const rows = sanitizeToolsForCache(tools, cached, id)
+        if (saveCacheCallback) Promise.resolve(saveCacheCallback(id, rows, { emitEvent: false, reason: 'auto-bootstrap', config, discovered: true })).catch(() => {})
+        return tools
       }
-
-      try {
-        const serverConfig = await buildServerConfig(id, config)
-        const client = new MultiServerMCPClient({ [id]: serverConfig })
-        let tools
-        let activeClient = client
-
-        try {
-          tools = await client.getTools()
-        } catch (error) {
-          if (config.auth && config.auth.type === 'oauth' && oauthProvider.isUnauthorizedError(error)) {
-            await ensureMcpAuthenticated(id, config)
-            try {
-              await client.close()
-            } catch {
-              // ignore close errors before OAuth retry
+      let slot = runtime.slots.get(id)
+      if (!slot) {
+        slot = createMcpSlot({
+          key: keys.get(id),
+          async open(signal) {
+            const server = await buildServerConfig(id, config, { signal, background: true })
+            return openMcpConnection(server, signal)
+          },
+          async persist(tools, previousCheck, signal) {
+            const rows = sanitizeToolsForCache(tools, [], id)
+            return saveCacheCallback?.(id, rows, {
+              config, previousCheck, signal, discovered: true, reason: 'discovery'
+            })
+          },
+          failed(error) {
+            if (runtime.slots.get(id) !== slot || slot.hasCache) return
+            runtime.slots.delete(id)
+            runtime.currentlyConnectedServerIds.delete(id)
+            void slot.close().catch(() => {})
+            for (const [alias, info] of runtime.fullToolInfoMap) {
+              if (info.sourceServerId === id) runtime.fullToolInfoMap.delete(alias)
             }
-            const retryConfig = await buildServerConfig(id, config)
-            activeClient = new MultiServerMCPClient({ [id]: retryConfig })
-            tools = await activeClient.getTools()
-          } else {
-            throw error
+            options.onFailure?.(id, Boolean(error?.needsReauth || oauthProvider.isUnauthorizedError(error)))
           }
-        }
-
-        saveToolCache(saveCacheCallback, id, tools, cachedToolsMap, { emitEvent: false, reason: 'auto-bootstrap' })
-
-        registerToolsToMap(runtime, {
-          id,
-          config,
-          tools,
-          isPersistent: true,
-          isBuiltin: false,
-          enabledToolsMap,
-          includeInstance: true
         })
-
-        runtime.persistentClients.set(id, activeClient)
-      } catch (error) {
-        console.error(`[MCP Debug] Failed to connect to persistent server ${id}:`, error)
-        failedServerIds.push(id)
-
-        const client = runtime.persistentClients.get(id)
-        if (client) {
-          try {
-            await client.close()
-          } catch {
-            // ignore close errors
+        runtime.slots.set(id, slot)
+      }
+      slot.hasCache = Array.isArray(cached) && cached.length > 0
+      slot.onRefresh = (slotKey, tools) => {
+        if (runtime.slots.get(id) !== slot || slot.key !== slotKey || runtime.generation !== generation) return
+        const current = runtime.fullToolInfoMap
+        const next = new Map()
+        runtime.fullToolInfoMap = next
+        runtime.currentlyConnectedServerIds.clear()
+        for (const [serverId, serverConfig] of entries) {
+          const existing = [...current.values()].filter(info => info.sourceServerId === serverId)
+          if (serverId === id) {
+            registerToolsToMap(runtime, { id, config: serverConfig, tools, enabledToolsMap, isPersistent: Boolean(serverConfig.isPersistent), isBuiltin: false })
+          } else if (existing.length) {
+            for (const [alias, info] of current) if (info.sourceServerId === serverId) next.set(alias, info)
+            runtime.currentlyConnectedServerIds.add(serverId)
           }
         }
-        runtime.persistentClients.delete(id)
+        options.onRefresh?.(id)
       }
+      slot.configure(config, options.checked?.[id])
+      if (Array.isArray(cached) && (cached.length || options.checked?.[id])) return cached
+      return await slot.refresh(options.signal)
+    } catch (error) {
+      if (error?.needsReauth || oauthProvider.isUnauthorizedError(error)) options.onFailure?.(id, true)
+      failedServerIds.push(id)
+      return null
+    }
+  }))
+  if (generation !== runtime.generation) throw new Error('MCP initialization superseded')
+  const previous = runtime.fullToolInfoMap
+  runtime.fullToolInfoMap = new Map()
+  runtime.currentlyConnectedServerIds.clear()
+  entries.forEach(([id, config], index) => {
+    const slot = runtime.slots.get(id)
+    const tools = definitions[index]
+    if (!tools || (!slot && (config.transport || config.type) !== 'builtin')) {
+      if (tools) failedServerIds.push(id)
+      runtime.slots.delete(id)
+      slot?.close().catch(() => {})
+      return
+    }
+    registerToolsToMap(runtime, {
+      id, config, tools, enabledToolsMap, isPersistent: Boolean(config.isPersistent), isBuiltin: !slot
+    })
+    if (slot) slot.hasCache = true
+    slot?.start()
+  })
+  // Preserve identity-based grants only for unchanged bindings.
+  for (const [alias, info] of runtime.fullToolInfoMap) {
+    const old = previous.get(alias)
+    if (old && old.sourceServerId === info.sourceServerId && old.rawName === info.rawName &&
+        old.enabled === info.enabled && old.isBuiltin === info.isBuiltin &&
+        getToolFetchKey(old.sourceServerId, old.serverConfig) === keys.get(info.sourceServerId) &&
+        JSON.stringify(old.schema) === JSON.stringify(info.schema)) {
+      Object.assign(old, info)
+      runtime.fullToolInfoMap.set(alias, old)
     }
   }
-
-
-return {
+  return {
     openaiFormattedTools: buildOpenaiFormattedTools(sessionKey),
     // Identify the built-in by origin, not its alias (an external tool may share its name).
     builtinAgentListToolName: [...runtime.fullToolInfoMap.entries()].find(([, info]) =>
@@ -759,58 +639,22 @@ export async function invokeMcpTool(toolName, toolArgs, signal, context = null, 
     return await toolInfo.instance.call(toolArgs, { signal, timeout: toolTimeoutMs })
   }
 
-  const toolTimeoutMs = normalizeMcpTimeoutSeconds(toolInfo?.serverConfig?.timeoutSeconds) * 1000
-  const serverConfig = toolInfo.serverConfig
-
-  if (!toolInfo.isPersistent && serverConfig) {
-    let tempClient = null
-    const controller = new AbortController()
-    let abortHandler = null
-
-    if (signal) {
-      if (signal.aborted) controller.abort()
-      abortHandler = () => {
-        controller.abort()
-        if (tempClient && typeof tempClient.close === 'function') {
-          tempClient.close().catch(() => {})
-        }
-      }
-      signal.addEventListener('abort', abortHandler, { once: true })
-    }
-
-    try {
-      const cfg = await buildServerConfig(serverConfig.id, serverConfig)
-      tempClient = new MultiServerMCPClient({ [serverConfig.id]: cfg }, { signal: controller.signal })
-
-      if (controller.signal.aborted) {
-        const abortError = new Error('This operation was aborted')
-        abortError.name = 'AbortError'
-        throw abortError
-      }
-
-      const tools = await tempClient.getTools()
-      const toolToCall = tools.find((tool) => tool.name === resolvedToolName || sanitizeToolName(tool.name, serverConfig.id || 'tool') === toolName)
-
-      if (!toolToCall) {
-        throw new Error(`Tool "${resolvedToolName}" not found.`)
-      }
-
-      return await toolToCall.call(toolArgs, { signal: controller.signal, timeout: toolTimeoutMs })
-    } finally {
-      if (signal && abortHandler) {
-        signal.removeEventListener('abort', abortHandler)
-      }
-      if (!signal) {
-        controller.abort()
-      }
-
-      if (tempClient) {
-        await tempClient.close()
-      }
-    }
+  const timeout = normalizeMcpTimeoutSeconds(toolInfo.serverConfig.timeoutSeconds) * 1000
+  const slot = runtime.slots.get(toolInfo.sourceServerId)
+  const stillEnabled = () => {
+    const current = runtime.fullToolInfoMap.get(toolName)
+    return Boolean(current && current.enabled !== false)
   }
-
-  throw new Error(`Configuration error for tool "${toolInfo.displayName || toolName}".`)
+  if (!slot) throw new Error('MCP 服务尚未就绪')
+  if (toolInfo.isPersistent) return slot.invoke(resolvedToolName, toolArgs, signal, timeout, stillEnabled)
+  const deadline = AbortSignal.timeout(Math.min(2_147_483_647, Math.round(timeout)))
+  const request = signal ? AbortSignal.any([deadline, signal]) : deadline
+  const server = await buildServerConfig(toolInfo.sourceServerId, toolInfo.serverConfig, { signal: request })
+  return withMcpTestTools(server, request, tools => {
+    const target = tools.find(tool => tool.name === resolvedToolName)
+    if (!target || !stillEnabled()) throw new Error('MCP 工具已变更，请刷新后重试')
+    return target.call(toolArgs, { signal: request, timeout })
+  })
 }
 
 /**

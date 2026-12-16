@@ -475,12 +475,6 @@ const api = {
   readRemoteText: (url, options = {}) => invokeOrThrow('file:readRemoteText', url, options),
   readRemoteBinary: (url, options = {}) => invokeOrThrow('file:readRemoteBinary', url, options),
 
-  readRemoteText: (url, options = {}) => invokeOrThrow('file:readRemoteText', url, options),
-  readRemoteBinary: (url, options = {}) => invokeOrThrow('file:readRemoteBinary', url, options),
-
-  readRemoteText: (url, options = {}) => invokeOrThrow('file:readRemoteText', url, options),
-  readRemoteBinary: (url, options = {}) => invokeOrThrow('file:readRemoteBinary', url, options),
-
   ensureWebdavDirectory: (input = {}) => electronAPI.ipcRenderer.invoke('webdav:ensureDirectory', input),
   listWebdavBackups: (input = {}) => electronAPI.ipcRenderer.invoke('webdav:listBackups', input),
   writeWebdavBackup: (input = {}) => electronAPI.ipcRenderer.invoke('webdav:writeBackup', input),
@@ -589,6 +583,17 @@ const api = {
     electronAPI.ipcRenderer.on('window:configUpdated', (_event, newConfig) => callback(newConfig))
     electronAPI.ipcRenderer.on('config-updated', (_event, newConfig) => callback(newConfig))
   },
+  cancelMcpLoading: () => electronAPI.ipcRenderer.send('mcp:cancelLoading'),
+  onMcpToolsRefreshed: callback => {
+    const listener = (_event, payload) => callback(payload)
+    electronAPI.ipcRenderer.on('mcp:toolsRefreshed', listener)
+    return () => electronAPI.ipcRenderer.removeListener('mcp:toolsRefreshed', listener)
+  },
+  onMcpStartupFailed: callback => {
+    const listener = (_event, payload) => callback(payload)
+    electronAPI.ipcRenderer.on('mcp:startupFailed', listener)
+    return () => electronAPI.ipcRenderer.removeListener('mcp:startupFailed', listener)
+  },
   onMcpCacheUpdated: (callback) => {
     if (typeof callback !== 'function') return
     const normalizePayload = (payload) => {
@@ -606,7 +611,6 @@ const api = {
       }
     }
     electronAPI.ipcRenderer.on('window:mcpCacheUpdated', (_event, payload) => callback(normalizePayload(payload)))
-    electronAPI.ipcRenderer.on('mcp-cache-updated', (_event, payload) => callback(normalizePayload(payload)))
   },
   onSkillsUpdated: (callback) => {
     if (typeof callback !== 'function') return

@@ -111,6 +111,7 @@ const defaultServer = {
     isActive: true,
     isPersistent: false,
     timeoutSeconds: 120,
+    cacheMinutes: 1440,
     baseUrl: '',
     command: '',
     args: [],
@@ -462,6 +463,7 @@ function prepareEditServer(server) {
         ...createEditingServerState(),
         ...server,
         timeoutSeconds: normalizeTimeoutSecondsInput(server.timeoutSeconds),
+        cacheMinutes: Number(server.cacheMinutes) || 1440,
         args: convertLinesToText(server.args),
         env: convertObjectToText(server.env),
         headers: convertObjectToText(server.headers),
@@ -487,6 +489,7 @@ async function saveServer() {
 
     addIfPresent(serverData, 'description', editingServer.description);
     serverData.timeoutSeconds = normalizeTimeoutSecondsInput(editingServer.timeoutSeconds);
+    serverData.cacheMinutes = Math.max(1, Math.min(10080, Number(editingServer.cacheMinutes) || 1440));
     addIfPresent(serverData, 'baseUrl', editingServer.baseUrl);
     addIfPresent(serverData, 'command', editingServer.command);
     addIfArrayPresent(serverData, 'args', convertTextToLines(editingServer.args));
@@ -885,7 +888,11 @@ async function loadTools(server, preferCache) {
                             </el-form-item>
                         </el-col>
 
-<el-form-item :label="t('mcp.descriptionLabel')">
+                    <el-form-item :label="t('mcp.cacheLifetime')">
+                        <el-input-number v-model="editingServer.cacheMinutes" :min="1" :max="10080" :precision="0" :step="60" />
+                        <span class="cache-hint">{{ t('mcp.cacheHint') }}</span>
+                    </el-form-item>
+                    <el-form-item :label="t('mcp.descriptionLabel')">
                         <el-scrollbar max-height="100px" class="item-scrollbar">
                             <el-input v-model="editingServer.description" type="textarea" :autosize="{ minRows: 2 }"
                                 resize="none" />
@@ -1585,6 +1592,8 @@ html.dark .bottom-actions-container {
 .auth-tip-icon:hover {
     color: var(--el-color-primary);
 }
+
+.cache-hint { margin-left: 10px; font-size: 12px; color: var(--el-text-color-secondary); }
 
 .oauth-actions {
     display: flex;

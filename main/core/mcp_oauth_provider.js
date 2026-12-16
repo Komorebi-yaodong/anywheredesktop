@@ -28,7 +28,7 @@ export function authFetch(signal) {
 }
 
 export function buildOAuthClientProvider(serverId, serverConfig = {}, options = {}) {
-  const { signal } = options
+  let { signal } = options
   // A cancelled login must not erase or replace the next attempt's PKCE verifier.
   let verifierForLogin
   const oauth = (serverConfig.auth && serverConfig.auth.oauth) || {}
@@ -37,6 +37,9 @@ export function buildOAuthClientProvider(serverId, serverConfig = {}, options = 
   let pendingState = options.state ? String(options.state) : null
 
   return {
+    bindLifetime(lifetime) {
+      signal = lifetime
+    },
     get redirectUrl() {
       return redirectUri
     },

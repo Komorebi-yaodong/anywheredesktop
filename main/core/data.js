@@ -103,8 +103,9 @@ function isRemoteBackgroundUrl(url = '') {
 function buildMcpCacheConfigSignature(server = {}) {
   const normalizedServer = server && typeof server === 'object' ? server : {}
   return JSON.stringify({
-    type: normalizedServer.type || '',
-    baseUrl: normalizedServer.baseUrl || '',
+    type: normalizedServer.type || normalizedServer.transport || '',
+    auth: normalizedServer.auth || null,
+    baseUrl: normalizedServer.baseUrl || normalizedServer.url || '',
     command: normalizedServer.command || '',
     args: Array.isArray(normalizedServer.args) ? [...normalizedServer.args] : [],
     env:
@@ -1472,6 +1473,25 @@ export async function exportMemoryData() {
     .map((doc) => deepClone(doc))
 }
 
+// Keep timestamps beside data, not in the public serverId -> tools[] map.
+export async function getMcpCacheSnapshot(configs = {}) {
+  const { doc } = await dbGet('mcp_tools_cache')
+  const tools = doc?.data || {}
+  const checked = doc?.checked || {}
+  for (const [id, config] of Object.entries(configs)) {
+    const fingerprint = doc?.sources?.[id]
+    if (fingerprint && fingerprint !== mcpSource(config)) {
+      delete tools[id]
+      delete checked[id]
+    }
+  }
+  return { tools, checked }
+}
+
+function mcpSource(config) {
+  return crypto.createHash('sha256').update(buildMcpCacheConfigSignature(config)).digest('hex')
+}
+
 export async function getMcpToolCache() {
   const result = await dbGet('mcp_tools_cache')
   if (!result?.ok || !result.doc) {
@@ -1486,7 +1506,15 @@ export async function getMcpToolCache() {
   return deepClone(cache)
 }
 
-export async function saveMcpToolCache(serverId, tools = [], options = {}) {
+// Serialize merging writes, including creation of the first cache document (no _rev yet).
+let cacheWrites = Promise.resolve()
+export function saveMcpToolCache(serverId, tools = [], options = {}) {
+  const write = cacheWrites.then(() => persistMcpTools(serverId, tools, options))
+  cacheWrites = write.catch(() => {})
+  return write
+}
+
+async function persistMcpTools(serverId, tools, options) {
   if (typeof serverId !== 'string' || !serverId.trim()) {
     throw new Error('[data] serverId is required')
   }
@@ -1502,12 +1530,36 @@ export async function saveMcpToolCache(serverId, tools = [], options = {}) {
     : 3
 
   for (let attempt = 0; attempt < maxRetries; attempt += 1) {
+    if (options.config && options.config.transport !== 'builtin') {
+      const saved = (await readDocData(MCP_SERVERS_DOC_ID, {}))[normalizedId]
+      if (!saved || saved.isActive === false ||
+          buildMcpCacheConfigSignature(saved) !== buildMcpCacheConfigSignature(options.config)) {
+        return { success: false, skipped: true }
+      }
+    }
     const existing = await dbGet('mcp_tools_cache')
-    options.signal?.throwIfAborted()
+    options?.signal?.throwIfAborted()
     const latestData = existing?.ok && existing.doc?.data && typeof existing.doc.data === 'object'
       ? deepClone(existing.doc.data)
       : {}
     const previousTools = latestData[normalizedId]
+    const checked = { ...existing.doc?.checked }
+    const sources = { ...existing.doc?.sources }
+    const source = options.config ? mcpSource(options.config) : null
+    if (source && sources[normalizedId] && sources[normalizedId] !== source) delete checked[normalizedId]
+    if (options.discovered && source) sources[normalizedId] = source
+    if (options.discovered && !source) delete sources[normalizedId]
+    const previousCheck = checked[normalizedId] || 0
+    if (previousTools && options.config && options.previousCheck !== undefined && previousCheck !== options.previousCheck) {
+      return { success: true, skipped: true, tools: previousTools, checkedAt: previousCheck }
+    }
+    if (options.config && Array.isArray(previousTools)) {
+      const enabled = new Map(previousTools.map(tool => [tool.name, tool.enabled !== false]))
+      for (const tool of normalizedTools) {
+        if (enabled.has(tool.name)) tool.enabled = enabled.get(tool.name)
+      }
+    }
+    if (options.discovered) checked[normalizedId] = Date.now()
 
     let isSame = false
     try {
@@ -1516,7 +1568,7 @@ export async function saveMcpToolCache(serverId, tools = [], options = {}) {
       isSame = false
     }
 
-    if (isSame) {
+    if (isSame && !options.discovered) {
       return {
         success: true,
         id: normalizedId,
@@ -1529,6 +1581,8 @@ export async function saveMcpToolCache(serverId, tools = [], options = {}) {
     latestData[normalizedId] = normalizedTools
     const doc = {
       _id: 'mcp_tools_cache',
+      checked,
+      sources,
       data: latestData
     }
 
@@ -1539,7 +1593,7 @@ export async function saveMcpToolCache(serverId, tools = [], options = {}) {
     const putResult = await dbPut(doc)
 
     if (putResult?.ok) {
-      if (emitEvent) {
+      if (emitEvent && (!isSame || reason === 'manual' && options.discovered)) {
         const payload = {
           serverId: normalizedId,
           reason,
@@ -1553,6 +1607,7 @@ export async function saveMcpToolCache(serverId, tools = [], options = {}) {
         success: true,
         id: normalizedId,
         tools: normalizedTools,
+        checkedAt: checked[normalizedId],
         reason
       }
     }

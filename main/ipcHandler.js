@@ -943,21 +943,47 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
     return dataApi.saveMcpToolCache(serverId, tools)
   })
 
+  const mcpOwners = new WeakMap()
+  ipcMain.on('mcp:cancelLoading', event => mcpOwners.get(event.sender)?.pending?.abort())
   handleInvoke('mcp:initializeClient', async (event, activeServerConfigs = {}, meta = {}) => {
-    let cache = {}
-
-    try {
-      cache = await dataApi.getMcpToolCache()
-    } catch (error) {
-      console.error('[IPC] Failed to read MCP cache, fallback to empty cache:', error)
+    const sender = event.sender
+    const sessionKey = meta?.sessionKey?.trim() || String(BrowserWindow.fromWebContents(sender)?.id || sender.id)
+    let owner = mcpOwners.get(sender)
+    if (!owner) {
+      owner = { sessionKey }
+      mcpOwners.set(sender, owner)
+      const dispose = () => {
+        owner.pending?.abort()
+        mcpOwners.delete(sender)
+        sender.removeListener('destroyed', dispose)
+        sender.removeListener('render-process-gone', dispose)
+        void mcpApi.closeMcpClient({ sessionKey: owner.sessionKey }).catch(() => {})
+      }
+      sender.once('destroyed', dispose)
+      sender.once('render-process-gone', dispose)
     }
-
-    const senderId = BrowserWindow.fromWebContents(event.sender)?.id || event.sender?.id || null
-    const sessionKey = typeof meta?.sessionKey === 'string' && meta.sessionKey.trim()
-      ? meta.sessionKey.trim()
-      : (senderId ? String(senderId) : 'global')
-
-    return mcpApi.initializeMcpClient(activeServerConfigs, cache, dataApi.saveMcpToolCache, { sessionKey })
+    owner.pending?.abort()
+    if (owner.sessionKey !== sessionKey) {
+      void mcpApi.closeMcpClient({ sessionKey: owner.sessionKey }).catch(() => {})
+      owner.sessionKey = sessionKey
+    }
+    const controller = new AbortController()
+    owner.pending = controller
+    try {
+      const snapshot = await dataApi.getMcpCacheSnapshot(activeServerConfigs).catch(() => ({ tools: {}, checked: {} }))
+      if (owner.pending !== controller || sender.isDestroyed()) throw new Error('MCP session closed')
+      return await mcpApi.initializeMcpClient(activeServerConfigs, snapshot.tools, dataApi.saveMcpToolCache, {
+        sessionKey, checked: snapshot.checked, signal: controller.signal,
+        onFailure(serverId, needsAuth) {
+          if (!sender.isDestroyed()) sender.send('mcp:startupFailed', { serverId, needsAuth })
+        },
+        onRefresh(serverId) {
+          if (!sender.isDestroyed()) sender.send('mcp:toolsRefreshed', { serverId })
+        }
+      })
+    } finally {
+      if (owner.pending === controller) owner.pending = null
+    }
   })
 
   handleInvoke('mcp:refreshMemoryTools', async (event, meta = {}) => {
@@ -984,8 +1010,7 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
         timeoutSeconds: serverConfig.timeoutSeconds
       }
 
-      // The chat window also uses this channel without a settings request token.
-      const rawTools = await mcpApi.connectAndFetchTools(serverConfig.id, normalizedConfig, token ? signal : undefined)
+      const rawTools = await mcpApi.connectAndFetchTools(serverConfig.id, normalizedConfig, signal)
       signal.throwIfAborted()
       const sanitizeToolAlias = (name, fallback = 'tool') => {
         const source = typeof name === 'string' ? name.trim() : ''
@@ -1023,7 +1048,7 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
       })
 
       signal.throwIfAborted()
-      await dataApi.saveMcpToolCache(serverConfig.id, sanitizedTools, { signal })
+      await dataApi.saveMcpToolCache(serverConfig.id, sanitizedTools, { signal, discovered: true })
 
       return {
         success: true,

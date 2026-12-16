@@ -3815,6 +3815,7 @@ const toolCallControllers = ref(new Map());
 let activeAssistantTurnMeta = null;
 // Must be initialized before reask/buffer guards and MCP completion watchers reference it.
 const isMcpLoading = ref(false);
+const cancelMcpLoading = () => window.api.cancelMcpLoading();
 
 const isModelIterationConfigLocked = ref(false);
 let isFlushingAppendBuffer = false;
@@ -4830,6 +4831,7 @@ const buildComparableMcpServerConfig = (server = {}) => ({
     : [],
   auth: stableComparableValue(server?.auth || null),
   isPersistent: Boolean(server?.isPersistent),
+  cacheMinutes: Number(server?.cacheMinutes) || 1440,
   timeoutSeconds: Number(server?.timeoutSeconds) || 120
 });
 
@@ -4875,23 +4877,21 @@ const getSessionToolList = (serverId) => {
     : tool);
 };
 
-const getEffectiveMcpToolCache = () => {
-  const mergedCache = {};
-  const allServerIds = new Set([
-    ...Object.keys(mcpToolCache.value || {}),
-    ...Object.keys(sessionMcpToolOverrides.value || {})
-  ]);
+// Only session enablement may override the main process catalog, never a saved schema.
+const getEffectiveMcpToolCache = () => sessionMcpToolOverrides.value;
 
-  allServerIds.forEach((serverId) => {
-    const tools = getSessionToolList(serverId);
-    if (Array.isArray(tools) && tools.length > 0) {
-      mergedCache[serverId] = cloneMcpTools(tools);
-    }
-  });
+const stopMcpRefreshListener = window.api.onMcpToolsRefreshed?.(() => {
+  requestApplyMcpTools(false, 'mcp-tools-refreshed');
+});
 
-  return mergedCache;
-};
-
+const stopMcpFailureListener = window.api.onMcpStartupFailed?.(({ serverId, needsAuth }) => {
+  if (!sessionMcpServerIds.value.includes(serverId)) return;
+  const name = currentConfig.value.mcpServers?.[serverId]?.name || serverId;
+  sessionMcpServerIds.value = sessionMcpServerIds.value.filter(id => id !== serverId);
+  tempSessionMcpServerIds.value = tempSessionMcpServerIds.value.filter(id => id !== serverId);
+  showDismissibleMessage.error(`MCP「${name}」加载失败，已取消勾选。${needsAuth ? '请在 MCP 设置中登录。' : ''}`);
+  requestApplyMcpTools(false, 'startup-failed');
+});
 
 const toggleMcpServerExpansion = (serverId) => {
   if (expandedMcpServers.value.has(serverId)) {
@@ -7120,7 +7120,7 @@ onMounted(async () => {
           mcpChanged = true;
         }
 
-        if (mcpChanged && !loading.value && !isMcpLoading.value) {
+        if (mcpChanged) {
           requestApplyMcpTools(false, 'config-runtime-changed');
         }
       }
@@ -7145,9 +7145,7 @@ onMounted(async () => {
           return;
         }
 
-        if (!loading.value && !isMcpLoading.value) {
-          requestApplyMcpTools(false, `mcp-cache-updated:${reason || 'manual'}`);
-        }
+        requestApplyMcpTools(false, `mcp-cache-updated:${reason || 'manual'}`);
       } catch (error) {
         console.error("Auto refresh MCP cache failed:", error);
       }
@@ -8206,6 +8204,8 @@ const scheduleLoadingAutoSave = (reason = 'loading-progress') => {
 
 
 onBeforeUnmount(() => {
+  stopMcpFailureListener?.();
+  stopMcpRefreshListener?.();
   void releaseCurrentConversationLease();
   if (conversationStatusSyncTimer) {
     clearTimeout(conversationStatusSyncTimer);
@@ -10219,7 +10219,7 @@ async function applyMcpTools(show_none = true, reason = 'unknown') {
   const windowSessionKey = String(window.api?.getWindowContext?.()?.senderId || 'global');
 
   for (const id of serverIdsToLoad) {
-    if (currentConfig.value.mcpServers[id]) {
+    if (currentConfig.value.mcpServers[id] && currentConfig.value.mcpServers[id].isActive !== false) {
       const serverConf = currentConfig.value.mcpServers[id];
       activeServerConfigs[id] = {
         transport: serverConf.type,
@@ -10230,6 +10230,7 @@ async function applyMcpTools(show_none = true, reason = 'unknown') {
         headers: serverConf.headers,
         auth: serverConf.auth,
         isPersistent: serverConf.isPersistent,
+        cacheMinutes: serverConf.cacheMinutes,
         currentAgentName: CODE.value || '',
         toolCacheOverride: effectiveToolCache[id] || undefined,
         timeoutSeconds: serverConf.timeoutSeconds,
@@ -10248,7 +10249,9 @@ async function applyMcpTools(show_none = true, reason = 'unknown') {
     openaiFormattedTools.value = newFormattedTools;
     builtinAgentListToolName.value = typeof agentListToolName === 'string' ? agentListToolName : '';
 
-    sessionMcpServerIds.value = successfulServerIds;
+    if (!Array.isArray(successfulServerIds)) throw new Error('工具初始化失败');
+    const accepted = new Set(successfulServerIds);
+    sessionMcpServerIds.value = sessionMcpServerIds.value.filter(id => !serverIdsToLoad.includes(id) || accepted.has(id));
     lastAppliedMcpConfigFingerprint.value = buildSelectedMcpConfigFingerprint(successfulServerIds, currentConfig.value?.mcpServers || {});
 
     if (failedServerIds && failedServerIds.length > 0) {
@@ -10259,10 +10262,9 @@ async function applyMcpTools(show_none = true, reason = 'unknown') {
       });
     }
 
-    if (newFormattedTools.length > 0) {
+    if (newFormattedTools.length > 0 && show_none) {
       showDismissibleMessage.success(`已成功启用 ${newFormattedTools.length} 个 MCP 工具`);
-    } else if (serverIdsToLoad.length > 0 && failedServerIds.length === serverIdsToLoad.length) {
-      showDismissibleMessage.info('所有选中的 MCP 工具均加载失败');
+
     } else if (serverIdsToLoad.length === 0 && show_none) {
       showDismissibleMessage.info('已清除所有 MCP 工具');
     }
@@ -12252,7 +12254,7 @@ const scrollToMessageByIndex = async (index) => {
         @maximize="handleMaximize" @close="handleCloseWindow" @hide-to-tray="hideConversationToTray" />
       <ChatHeader :modelMap="modelMap" :model="model" :model-logo="currentModelLogo" :model-logo-request-id="modelLogoRequestId" :is-mcp-loading="isMcpLoading" :systemPrompt="currentSystemPrompt"
         :has-task-tool="hasTaskMcpTool" :task-panel-visible="taskPanelVisible" :task-status="taskOverallStatus"
-        @open-model-dialog="handleOpenModelDialog" @show-system-prompt="handleShowSystemPrompt"
+        @cancel-mcp="cancelMcpLoading" @open-model-dialog="handleOpenModelDialog" @show-system-prompt="handleShowSystemPrompt"
         @model-logo-error="handleModelLogoError"
         @toggle-task-panel="taskPanelVisible = !taskPanelVisible" />
 

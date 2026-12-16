@@ -16,6 +16,7 @@ const props = defineProps({
 });
 
 const emit = defineEmits([
+  'cancel-mcp',
   'open-model-dialog',
   'show-system-prompt',
   'toggle-task-panel',
@@ -103,6 +104,7 @@ const logoColor = computed(() => {
           </div>
         </div>
 
+        <el-button v-if="isMcpLoading" text size="small" @click="emit('cancel-mcp')">取消加载</el-button>
         <!-- 分隔线 -->
         <div class="header-divider"></div>
 

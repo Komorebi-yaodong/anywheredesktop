@@ -29,12 +29,26 @@ function testTransport(config, type, signal) {
 // The multi-server adapter doesn't expose its transport during getTools(). Own
 // this short-lived SDK client from the start, including a stalled SSE handshake.
 export async function withMcpTestTools(config, signal, useTools) {
+  const connection = await openMcpConnection(config, signal)
+  try {
+    return await runWithSignal(signal, () => useTools(connection.tools))
+  } finally {
+    await connection.close()
+  }
+}
+
+export async function openMcpConnection(config, signal) {
   const types = config.transport === 'http' ? ['http', 'sse'] : [config.transport]
   for (const type of types) {
     signal.throwIfAborted()
     const client = new Client({ name: 'Anywhere Desktop', version: '1.0' })
     const lifetime = new AbortController()
     const transport = testTransport(config, type, lifetime.signal)
+    let retained = false
+    const close = async () => {
+      lifetime.abort()
+      await client.close().catch(() => {})
+    }
     try {
       try {
         await runWithSignal(signal, () => client.connect(transport, { signal }))
@@ -44,13 +58,17 @@ export async function withMcpTestTools(config, signal, useTools) {
         if (type === 'http' && [400, 404, 405, 406, 415].includes(error?.code)) continue
         throw error
       }
-      const tools = await runWithSignal(signal, () => loadMcpTools(config.id, client, {
+      const discover = requestSignal => runWithSignal(requestSignal, () => loadMcpTools(config.id, client, {
         defaultToolTimeout: config.defaultToolTimeout
       }))
-      return await runWithSignal(signal, () => useTools(tools))
+      const tools = await discover(signal)
+      signal.throwIfAborted()
+      // After startup the provider follows the connection, not its 15s handshake deadline.
+      config.authProvider?.bindLifetime?.(lifetime.signal)
+      retained = true
+      return { tools, discover, close, get connected() { return Boolean(client.transport) } }
     } finally {
-      lifetime.abort()
-      await client.close().catch(() => {})
+      if (!retained) await close()
     }
   }
 }

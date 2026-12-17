@@ -1,4 +1,6 @@
 <script setup>
+import { buildRuntimeInstructions, withRuntimeInstructions } from '../../shared/prompts/runtime.js';
+import { DEFAULT_SUMMARY_PREFIX, buildNamingInstructions, buildScheduledMessage } from '../../shared/prompts/tasks.js';
 import { ref, shallowRef, onMounted, onBeforeUnmount, nextTick, watch, h, computed, defineAsyncComponent, getCurrentInstance, render } from 'vue';
 import { ElContainer, ElMain, ElDialog, ElImageViewer, ElMessage, ElMessageBox, ElInput, ElButton, ElCheckbox, ElButtonGroup, ElTag, ElTooltip, ElIcon, ElAvatar, ElSwitch, ElSelect, ElOption } from 'element-plus';
 import { DocumentCopy, QuestionFilled, Download, Search, Tools, CaretRight, Collection, Warning, Cpu, ArrowUp, ArrowDown, Refresh } from '@element-plus/icons-vue';
@@ -1152,8 +1154,6 @@ const deepCloneSafe = (value) => {
   }
 };
 
-const DEFAULT_SUMMARY_PREFIX =
-  'Another language model started to solve this problem and produced a summary of its thinking process. You also have access to the state of the tools that were used by that language model. Use this to build on the work that has already been done and avoid duplicating work. Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:';
 
 const normalizeToolResultContent = (result) => {
   if (typeof result === 'string') return result;
@@ -1843,10 +1843,6 @@ const estimateCurrentDynamicToolPrompt = async () => {
   if (!window.api?.estimateCompactTokens) {
     return { systemPromptTokens: 0, schemaTokens: 0, totalTokens: 0 };
   }
-  const overheadMessages = [];
-  if (openaiFormattedTools.value.length > 0 || sessionSkillIds.value.length > 0) {
-    overheadMessages.push({ role: 'system', content: generateMcpSystemPrompt() });
-  }
   let activeTools = await getRequestMcpTools();
   if (sessionSkillIds.value.length > 0) {
     try {
@@ -1859,6 +1855,9 @@ const estimateCurrentDynamicToolPrompt = async () => {
       console.warn('[compact] skill tool token estimate skipped:', error);
     }
   }
+  const runtimePrompt = generateMcpSystemPrompt(activeTools,
+    activeRemoteCommand.value?.autoApproveTools === true || isAutoApproveTools.value);
+  const overheadMessages = runtimePrompt ? [{ role: 'system', content: runtimePrompt }] : [];
   let schemaTokens = 0;
   if (activeTools.length > 0) {
     const schemaText = JSON.stringify(normalizeToolsForRequest(activeTools));
@@ -4796,6 +4795,7 @@ const isMcpDialogVisible = ref(false);
 const sessionMcpServerIds = ref([]);
 const openaiFormattedTools = ref([]);
 const builtinAgentListToolName = ref('');
+const builtinPromptCapabilities = ref([]);
 const mcpSearchQuery = ref('');
 const mcpFilter = ref('all');
 const isRefreshingMcp = ref(false);
@@ -6788,9 +6788,7 @@ onMounted(async () => {
 
         // 将任务内容直接作为用户的输入，压入历史记录，而不是放到输入框
         const system_time = new Date().toLocaleString('sv-SE');
-        const pre_prompt = `## Scheduled Task\n\n**system_time**:${system_time}\n\n`;
-        const suffix_prompt = "\n\nScheduled task triggered! This is a task that you need to execute autonomously without human intervention. Please execute immediately and provide correct feedback.";
-        const scheduledTaskContent = pre_prompt + data.payload + suffix_prompt;
+        const scheduledTaskContent = buildScheduledMessage(data.payload, system_time);
         appendLinkedUserMessage({
           historyContent: scheduledTaskContent,
           uiContent: [{ type: "text", text: scheduledTaskContent }],
@@ -7162,7 +7160,7 @@ onMounted(async () => {
 
 const AUTO_NAMING_TIMEOUT_MS = 30000;
 const AUTO_NAMING_MAX_TEXT_CHARS = 1000;
-const AUTO_NAMING_MAX_IMAGES = 3;
+const AUTO_NAMING_MAX_IMAGES = 1;
 const AUTO_NAMING_MAX_TITLE_TOKENS = 16;
 const buildAutoNamingSystemPrompt = () => {
   const locale = currentConfig.value?.language === 'en'
@@ -7171,14 +7169,7 @@ const buildAutoNamingSystemPrompt = () => {
       ? 'Chinese'
       : (currentConfig.value?.language || 'the user primary language');
 
-  return `You are a conversation title generator. I will provide dialogue content in a <content> block. Summarize the conversation between the user and assistant into a short title that captures the main topic of this conversation.
-
-Rules:
-1. The title language must match the user's primary language.
-2. Do not use punctuation, separators, quotes, emoji, or other special symbols.
-3. Reply directly with the title only.
-4. If the user's primary language is unclear, summarize using ${locale}.
-5. Keep the title natural and concise. Titles within about ${AUTO_NAMING_MAX_TITLE_TOKENS} tokens are acceptable; do not intentionally shorten a clear normal-length mixed-language title.`;
+  return buildNamingInstructions(locale, AUTO_NAMING_MAX_TITLE_TOKENS);
 };
 
 const sanitizeConversationTitlePart = (value, maxLength = 30) => {
@@ -7390,10 +7381,6 @@ const takeLastTextChars = (value, maxChars = AUTO_NAMING_MAX_TEXT_CHARS) => {
   return normalized.slice(-maxChars);
 };
 
-const getCurrentConversationSystemPromptTail = () => {
-  return takeLastTextChars(currentSystemPrompt.value || '', AUTO_NAMING_MAX_TEXT_CHARS);
-};
-
 const getFirstUserMessageTextTail = (firstUserMsg) => {
   const content = firstUserMsg?.content;
 
@@ -7411,33 +7398,19 @@ const getFirstUserMessageTextTail = (firstUserMsg) => {
   return takeLastTextChars(textContent, AUTO_NAMING_MAX_TEXT_CHARS);
 };
 
-const wrapAutoNamingPromptBlock = (tag, content) => {
-  const normalizedTag = String(tag || '').trim();
-  const normalizedContent = typeof content === 'string' ? content.trim() : String(content ?? '').trim();
-  if (!normalizedTag || !normalizedContent) return '';
-  return `<${normalizedTag}>\n${normalizedContent}\n</${normalizedTag}>`;
-};
-
 const buildAutoNamingUserMessageText = (firstUserMsg) => {
   const sections = [];
-  const conversationSystemPrompt = getCurrentConversationSystemPromptTail();
   const firstUserMessage = getFirstUserMessageTextTail(firstUserMsg);
   const fileNames = [];
 
-  if (conversationSystemPrompt) {
-    sections.push(`Conversation system prompt:\n${wrapAutoNamingPromptBlock('system_prompt', conversationSystemPrompt)}`);
-  }
-
-  if (firstUserMessage) {
-    sections.push(`First user message:\n${wrapAutoNamingPromptBlock('user_prompt', firstUserMessage)}`);
-  }
+  if (firstUserMessage) sections.push(firstUserMessage);
 
   if (Array.isArray(firstUserMsg?.content)) {
     firstUserMsg.content.forEach((part) => {
       if (part?.type === 'file' || part?.type === 'input_file') {
         const fileInput = part.file || part;
         const fileName = fileInput?.filename || fileInput?.name;
-        if (fileName) fileNames.push(String(fileName));
+        if (fileName) fileNames.push(String(fileName).split(/[\\/]/).pop().slice(0, 128));
       }
     });
   }
@@ -7471,7 +7444,7 @@ const buildAutoNamingPromptText = (content) => String(content ?? '').trim();
 
 const buildAutoNamingUserContent = (firstUserMsg) => {
   const userMessageText = buildAutoNamingUserMessageText(firstUserMsg);
-  const imageParts = buildAutoNamingImageParts(firstUserMsg);
+  const imageParts = userMessageText ? [] : buildAutoNamingImageParts(firstUserMsg);
 
   if (!userMessageText && imageParts.length === 0) return '';
   if (imageParts.length === 0) return buildAutoNamingPromptText(userMessageText);
@@ -8366,13 +8339,7 @@ const handleConversationTask = async (input = {}) => {
     if (acceptedConversationTaskRequests.has(input.requestId)) {await reply(true, 'task_queued'); return;}
     item = pendingAppendBuffer.value.find(entry => entry.kind === 'scheduled-task' && entry.requestId === input.requestId);
     if (!item) {
-      const text = `## Scheduled Task
-
-**system_time**:${new Date().toLocaleString('sv-SE')}
-
-${input.payload || ''}
-
-Scheduled task triggered! Execute autonomously and provide correct feedback.`;
+      const text = buildScheduledMessage(input.payload, new Date().toLocaleString('sv-SE'));
       item = {kind: 'scheduled-task', requestId: input.requestId, text,
         taskConfig: JSON.parse(JSON.stringify({...input.taskConfig, conversationId: input.conversationId})),
         preview: `定时任务：${input.taskConfig.name || input.taskConfig.id}`};
@@ -10242,11 +10209,13 @@ async function applyMcpTools(show_none = true, reason = 'unknown') {
     const {
       openaiFormattedTools: newFormattedTools,
       builtinAgentListToolName: agentListToolName = '',
+      promptCapabilities = [],
       successfulServerIds,
       failedServerIds
     } = await window.api.initializeMcpClient(activeServerConfigs, { sessionKey: windowSessionKey });
 
     openaiFormattedTools.value = newFormattedTools;
+    builtinPromptCapabilities.value = promptCapabilities;
     builtinAgentListToolName.value = typeof agentListToolName === 'string' ? agentListToolName : '';
 
     if (!Array.isArray(successfulServerIds)) throw new Error('工具初始化失败');
@@ -10274,6 +10243,7 @@ async function applyMcpTools(show_none = true, reason = 'unknown') {
     showDismissibleMessage.error(`加载MCP工具失败: ${error.message}`);
     openaiFormattedTools.value = [];
     builtinAgentListToolName.value = '';
+    builtinPromptCapabilities.value = [];
     sessionMcpServerIds.value = [];
     lastAppliedMcpConfigFingerprint.value = buildSelectedMcpConfigFingerprint([], currentConfig.value?.mcpServers || {});
   } finally {
@@ -10339,41 +10309,6 @@ async function toggleMcpPersistence(serverId, isPersistent) {
   }
 }
 
-const getSystemTime = () => {
-  const now = new Date();
-  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  const hours = String(now.getHours()).padStart(2, '0');
-  const minutes = String(now.getMinutes()).padStart(2, '0');
-  const weekDay = days[now.getDay()];
-
-  return `${year}-${month}-${day} (${weekDay})`;
-}
-
-const MEMORY_MCP_TOOL_NAMES = new Set([
-  'create_memory',
-  'update_memory',
-  'rename_section',
-  'delete_section',
-  'replace_memory_text',
-  'delete_list_item',
-  'get_memory_summary',
-  'get_full_memory',
-  'get_section',
-  'search_within_memory',
-  'update_section',
-  'add_to_list',
-  'update_list_item',
-  'move_list_item',
-  'delete_memory'
-]);
-
-const hasBuiltinMemoryMcpTools = computed(() => {
-  return openaiFormattedTools.value.some(tool => MEMORY_MCP_TOOL_NAMES.has(tool?.function?.name));
-});
-
 // Discovery metadata is refreshed before each model request, including tool continuations.
 // It never enters fullHistory or triggers MCP client reinitialization.
 const getRequestMcpTools = async () => {
@@ -10414,43 +10349,10 @@ const taskOverallStatus = computed(() => {
   return 'pending';
 });
 
-const generateMcpSystemPrompt = () => {
-  const memoryPriorityRule = hasBuiltinMemoryMcpTools.value
-    ? '8. **Memory First**: When memory tools are available and the user\'s request may depend on memory, you must first retrieve and verify the relevant memory before fulfilling the user\'s request.\n'
-    : '';
-
-  return `
-## SYSTEM CONTEXT
-Current Time: **${getSystemTime()}**
-Platform：**${currentOS.value}**
-
-Always use this timestamp as your reference for "today", "now", "current", or relative dates (e.g., "yesterday", "next week").
-
-## Tool Use Rules
-Here are the rules you should always follow to solve your task:
-1. Always use the right arguments for the tools. Never use variable names as the action arguments, use the value instead.
-2. Call a tool only when needed. If no tool call is needed, just answer the question directly.
-3. Never re-do a tool call that you previously did with the exact same parameters.
-4. **Synthesis**: Must always synthesize the tool output into valuable, easily understandable information from the user's perspective.
-5.  **Strict Multimedia Formatting Norms**: In all circumstances, the display format for multimedia content (images, videos, audio) must comply with the following specifications, and **must not** be contained within code blocks (\`\`\`):
-    *   **Image (Markdown)**: \`![Content Description](Image Link)\`
-    *   **Video (HTML)**:
-        \`\`\`html
-        <video controls="" style="max-width: 80%; max-height: 400px; height: auto; width: auto; display: block;"><source src="Video Link URL" type="video/mp4">Your browser does not support video playback.</video>
-        \`\`\`
-    *   **Audio (HTML)**:
-        \`\`\`html
-        <audio class="chat-audio-player" controls="" preload="none">
-          <source id="Audio Format" src="Audio Link URL">
-        </audio>
-        \`\`\`
-6. **Language**: All Respond must be in the user's language
-7. **Security & Safety**: Tools must be executed securely, and the invocation of any commands that could lead to system damage, data loss, or sensitive privacy disclosure is strictly prohibited.
-    1.  **Comprehensive Risk Assessment**: Identify whether the operation involves sensitive data or irreversible data modification.
-    2.  **Mandatory Warning Prompts**: For any risky operation, clear and detailed warnings must be issued to the user before execution, explaining potential consequences (e.g., exposure of sensitive information, data loss).
-    3.  **Seek Explicit Confirmation**: Before executing irreversible or high-risk operations (e.g., deleting files, reading sensitive files), explicit secondary confirmation from the user must be required.
-${memoryPriorityRule}`;
-};
+const generateMcpSystemPrompt = (activeTools, automatic) => buildRuntimeInstructions({
+  platform: currentOS.value, count: activeTools.length, builtins: builtinPromptCapabilities.value,
+  approval: automatic ? 'auto' : 'manual'
+});
 
 const appendCurrentInputToHistory = async () => {
   const promptText = prompt.value.trim();
@@ -10745,37 +10647,6 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
         });
       }
 
-      // 准备 System Prompt 和 MCP 规则
-      let mcpSystemPromptStr = "";
-      if (openaiFormattedTools.value.length > 0 || iterationSkillIds.length > 0) {
-        mcpSystemPromptStr = generateMcpSystemPrompt();
-        const systemMessageIndex = messagesForThisRequest.findIndex(m => m.role === 'system');
-        if (systemMessageIndex !== -1) {
-          if (!messagesForThisRequest[systemMessageIndex].content.includes("## Tool Use Rules")) {
-            messagesForThisRequest[systemMessageIndex].content += mcpSystemPromptStr;
-          }
-        } else {
-          messagesForThisRequest.unshift({ role: "system", content: mcpSystemPromptStr });
-        }
-      }
-
-      // 构建请求参数对象
-      const requestParams = {
-        usageContext: { providerId: String(currentProviderID.value), providerName: currentProviderConfig?.name, agentName: CODE.value || '__DEFAULT__', source: 'chat' },
-        baseUrl: base_url.value,
-        apiKey: api_key.value,
-        model: model.value.split("|")[1],
-        apiType: apiType,
-        retryCount: Number.isInteger(currentProviderConfig?.retryCount) ? currentProviderConfig.retryCount : 3,
-        headers: JSON.parse(JSON.stringify(currentConfig.value.providers?.[currentProviderID.value]?.headers || {})),
-        messages: messagesForThisRequest,
-        stream: useStream,
-        signal: requestSignal
-      };
-
-      if (currentPromptConfig?.isTemperature) requestParams.temperature = currentPromptConfig.temperature;
-      if (iterationReasoningEffort && iterationReasoningEffort !== 'default') requestParams.reasoning_effort = iterationReasoningEffort;
-
       // --- 构建工具列表 (MCP + Skill) ---
       let activeTools = await getRequestMcpTools();
 
@@ -10794,6 +10665,27 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
           console.error("Failed to generate skill tool definition:", e);
         }
       }
+
+      // Build from this iteration's resolved tool set; do not mutate saved Agent instructions.
+      messagesForThisRequest = withRuntimeInstructions(messagesForThisRequest,
+        generateMcpSystemPrompt(activeTools, autoApproveThisTurn()));
+
+      // 构建请求参数对象
+      const requestParams = {
+        usageContext: { providerId: String(currentProviderID.value), providerName: currentProviderConfig?.name, agentName: CODE.value || '__DEFAULT__', source: 'chat' },
+        baseUrl: base_url.value,
+        apiKey: api_key.value,
+        model: model.value.split("|")[1],
+        apiType: apiType,
+        retryCount: Number.isInteger(currentProviderConfig?.retryCount) ? currentProviderConfig.retryCount : 3,
+        headers: JSON.parse(JSON.stringify(currentConfig.value.providers?.[currentProviderID.value]?.headers || {})),
+        messages: messagesForThisRequest,
+        stream: useStream,
+        signal: requestSignal
+      };
+
+      if (currentPromptConfig?.isTemperature) requestParams.temperature = currentPromptConfig.temperature;
+      if (iterationReasoningEffort && iterationReasoningEffort !== 'default') requestParams.reasoning_effort = iterationReasoningEffort;
 
       if (activeTools.length > 0) {
         requestParams.tools = normalizeToolsForRequest(activeTools);
@@ -11320,7 +11212,6 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
                   baseUrl: currentBaseUrl,
                   model: currentModelName,
                   tools: activeTools.filter(t => t.function.name !== 'sub_agent'),
-                  mcpSystemPrompt: mcpSystemPromptStr,
                   apiType: apiType
                 });
 
@@ -11352,7 +11243,6 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
                     baseUrl: currentBaseUrl,
                     model: currentModelName,
                     tools: toolsContext,
-                    mcpSystemPrompt: mcpSystemPromptStr,
                     apiType: apiType
                   });
                 }

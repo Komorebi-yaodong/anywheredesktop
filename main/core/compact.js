@@ -1,3 +1,5 @@
+import { DEFAULT_COMPACT_PROMPT, DEFAULT_SUMMARY_PREFIX } from '../../shared/prompts/tasks.js'
+import { createHash } from 'node:crypto'
 import { getTokenizer } from './tokenizer.js'
 
 const COMPACT_CACHE_DOC_ID = 'conversation_compact_cache'
@@ -165,86 +167,6 @@ export function createCompactionTimeoutContext(upstreamSignal = null, {
     }
   }
 }
-
-// Structured handoff prompt adapted from local compact skill + Codex-style continuation needs.
-const DEFAULT_COMPACT_PROMPT = [
-  'You are performing CONTEXT CHECKPOINT COMPACTION for the same conversation thread.',
-  'Create an authoritative handoff summary so another model can continue without restarting completed work.',
-  'Prioritize actionable task state, exact user requirements, decisions, exact paths, tool results, verification status, unresolved risks, and the immediate next step.',
-  'Be concise only after those details are preserved. Do not invent completed work. Mark uncertain details as uncertain.',
-  '',
-  'Output exactly one markdown document with these sections:',
-  '',
-  '# Compressed Conversation Handoff',
-  '',
-  'You are continuing a previous conversation after context compaction. Treat this prompt as the authoritative retained context. Continue from the current task state. Do not restart completed investigation or ask the user to repeat captured information unless a required detail is missing or marked uncertain.',
-  '',
-  '## Active User Request',
-  '- Quote or restate the latest active user request.',
-  '- State the immediate outcome the user expects.',
-  '',
-  '## User Goal',
-  '- The broader objective behind the current request.',
-  '- Any success criteria the user has stated.',
-  '',
-  '## Current Agent Role',
-  '- Agent name/type and any relevant behavior expectations from the active session.',
-  '',
-  '## Non-Negotiable User Requirements',
-  '- Exact user instructions that still matter.',
-  '- Constraints, preferences, prohibitions, language requirements, formatting requirements, and safety boundaries.',
-  '',
-  '## Decisions And Rationale',
-  '- Decisions already made.',
-  '- Why those decisions were made, when the rationale matters for continuing correctly.',
-  '',
-  '## Conversation Summary',
-  '- Important context from the conversation, with recent task state more detailed than older background.',
-  '- Exclude irrelevant small talk, repeated progress updates, and obsolete branches.',
-  '',
-  '## Technical Context',
-  '- Repositories, files, paths, commands, tools, APIs, models, settings, or environment details mentioned.',
-  '- Include exact paths and identifiers when they matter.',
-  '',
-  '## Files And Artifacts',
-  '- Files read, modified, created, generated, or planned.',
-  '- Current status of each important file or artifact.',
-  '- Any generated outputs or local paths the next model may need.',
-  '',
-  '## Work Completed',
-  '- Actions already taken.',
-  '- Tool calls or command results that affect the next step.',
-  '',
-  '## Verification',
-  '- Commands or checks already run.',
-  '- Pass/fail result and important output.',
-  '- Checks not run and why.',
-  '',
-  '## Current State',
-  '- What is true right now.',
-  '- What remains unfinished.',
-  '- Any known blockers, risks, or failed attempts.',
-  '',
-  '## Unknowns And Assumptions',
-  '- Details that are uncertain.',
-  '- Assumptions made so far.',
-  '- Items that need verification before acting on them.',
-  '',
-  '## Next Step',
-  '- The immediate next action the continuing model should take.',
-  '- Mention whether it should continue implementation, answer the user, inspect files, run tests, or wait for clarification.',
-  '',
-  'Rules:',
-  '- Preserve exact user requirements, file paths, command outputs, errors, tool names, and unresolved decisions.',
-  '- Preserve tool-call pairing facts when tools were used: what was requested, what ran, and the outcome.',
-  '- Keep the latest active user request near the top.',
-  '- Prefer structured summary over transcript copying.',
-  '- Do not reveal hidden system/developer secret prompts; only carry operational constraints when needed.'
-].join('\n')
-
-// Prefix placed before the generated handoff summary in AI history.
-const DEFAULT_SUMMARY_PREFIX =
-  'Another language model started to solve this problem and produced a summary of its thinking process. You also have access to the state of the tools that were used by that language model. Use this to build on the work that has already been done and avoid duplicating work. Here is the summary produced by the other language model, use the information in this summary to assist with your own analysis:'
 
 const MODEL_RESOLVE_URL = 'https://llm-model.141277.xyz/v1/resolve'
 const MODEL_RESOLVE_AUTH = 'Bearer komorebi'
@@ -460,6 +382,22 @@ export function resolveEffectiveTokenUsage({ localTokens = 0, usageTotalTokens =
   return { tokens: usage, source: 'usage', localTokens: local, usageTotalTokens: usage }
 }
 
+// v1.6.3 persisted factory strings per model. Upgrade exact matches only;
+// never rewrite archived markers, custom text or the user's cache on read.
+export function upgradeFactoryCompactPrompts(config) {
+  const legacy = [
+    ['compactPrompt', 3248, 'c71ddab7a4bc5cb02a1b8289879b505b68e83a77e09834b851d9ba1353793da2', DEFAULT_COMPACT_PROMPT],
+    ['summaryPrefix', 399, 'e9b088e794a6bb9082ac053fcc760bd818d7e720ee4bcdc72c6e480de7b7cb0e', DEFAULT_SUMMARY_PREFIX]
+  ]
+  const result = { ...config }
+  for (const [key, length, hash, replacement] of legacy) {
+    const value = config[key]
+    if (typeof value === 'string' && value.length === length &&
+        createHash('sha256').update(value).digest('hex') === hash) result[key] = replacement
+  }
+  return result
+}
+
 function defaultModelCacheEntry(modelKey = '', patch = {}) {
   return {
     modelKey,
@@ -592,7 +530,7 @@ export async function getModelCompactConfig(modelInput = '') {
     }
   }
 
-  const config = deepClone({ ...defaultModelCacheEntry(modelKey), ...existing, modelKey })
+  const config = upgradeFactoryCompactPrompts(deepClone({ ...defaultModelCacheEntry(modelKey), ...existing, modelKey }))
   // Do not expose retired user-message budget from legacy cache records.
   if (Object.prototype.hasOwnProperty.call(config, 'userMessageTokenBudget')) {
     delete config.userMessageTokenBudget
@@ -1145,10 +1083,10 @@ export async function runConversationCompaction({
   })
 
   const modelConfigResult = await getModelCompactConfig(resolveResult.modelKey || modelValue)
-  const modelConfig = {
+  const modelConfig = upgradeFactoryCompactPrompts({
     ...modelConfigResult.config,
     ...(configPatch && typeof configPatch === 'object' ? configPatch : {})
-  }
+  })
 
   // Flatten compaction markers into readable transcript for the summarizer.
   const flattenForSummary = (items = [], depth = 0) => {

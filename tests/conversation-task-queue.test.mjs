@@ -1,3 +1,4 @@
+import { buildScheduledMessage } from '../shared/prompts/tasks.js'
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import vm from 'node:vm'
@@ -20,7 +21,7 @@ function harness() {
   const receipts = [], saves = [], runs = [], errors = [], wakes = [], watched = []
   const controls = {failSave: false, failStart: false, waitRun: null, waitSave: null, veto: false}
   const c = {
-    ref, Date, setTimeout, console, JSON, Set,
+    buildScheduledMessage, ref, Date, setTimeout, console, JSON, Set,
     fullHistory: ref([{role: 'user', content: 'original'}]), chat_show: ref([{role: 'user', content: 'original'}]),
     pendingAppendBuffer: ref([]), currentTaskConfig: ref(null),
     currentConversationStorage: ref({conversationId: 'target'}),

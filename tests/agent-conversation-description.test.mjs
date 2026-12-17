@@ -75,6 +75,18 @@ for (const info of [
   assert.equal(initializeResult([['list_agents', info]]).builtinAgentListToolName, '')
 }
 assert.equal(initializeResult([]).builtinAgentListToolName, '')
+if (desktop) {
+  const caps = rows => Array.from(initializeResult(rows).promptCapabilities)
+  assert.deepEqual(caps([
+    ['worker_alias', makeInfo({rawName: 'sub_agent', sourceServerId: 'builtin_superagent'})],
+    ['indexed', makeInfo({rawName: 'get_memory_summary', sourceServerId: 'builtin_memory'})]
+  ]), ['sub_agent', 'builtin_memory'])
+  assert.deepEqual(caps([
+    ['sub_agent', makeInfo({isBuiltin: false, rawName: 'sub_agent', sourceServerId: 'external'})],
+    ['disabled', makeInfo({sourceServerId: 'builtin_memory', enabled: false})],
+    ['invalid', makeInfo({sourceServerId: 'builtin_memory', schema: null})]
+  ]), [])
+}
 
 // Obtain the actual base description, including existing Agent names and identity injection.
 const schemaStart = builtin.indexOf('    "builtin_superagent": [')
@@ -259,6 +271,7 @@ const ui = {
   sessionMcpServerIds: ref(['builtin_superagent']),
   currentConfig: ref({ mcpServers: { builtin_superagent: { type: 'builtin' } } }),
   openaiFormattedTools: ref([]),
+  builtinPromptCapabilities: ref([]),
   builtinAgentListToolName: ref('old_alias'),
   lastAppliedMcpConfigFingerprint: ref(''),
   getEffectiveMcpToolCache: () => ({}),
@@ -271,6 +284,7 @@ const ui = {
       getWindowContext: () => ({ senderId: 'synthetic' }),
       initializeMcpClient: async () => ({
         openaiFormattedTools: copy(sharedTools),
+        promptCapabilities: ['sub_agent'],
         builtinAgentListToolName: 'agents_alias',
         successfulServerIds: ['builtin_superagent'],
         failedServerIds: []
@@ -281,6 +295,7 @@ const ui = {
 const apply = vm.runInNewContext(`${renderer.slice(applyStart, applyEnd)}; applyMcpTools`, ui)
 await apply(false, 'synthetic')
 assert.equal(ui.builtinAgentListToolName.value, 'agents_alias')
+if (desktop) assert.deepEqual(Array.from(ui.builtinPromptCapabilities.value), ['sub_agent'])
 ui.window.api.initializeMcpClient = async () => ({
   openaiFormattedTools: [],
   successfulServerIds: [],
@@ -294,6 +309,7 @@ ui.window.api.initializeMcpClient = async () => {
 }
 await apply(false, 'synthetic')
 assert.equal(ui.builtinAgentListToolName.value, '', 'failed initialization clears origin binding')
+if (desktop) assert.deepEqual(Array.from(ui.builtinPromptCapabilities.value), [])
 
 console.log(
   `PASS ${desktop ? 'Desktop' : 'uTools'} list_agents actual description/alias origin/enabled state/request-only identity/first save/restore/switch/cloud exclusion/multi-window/memory refresh/init reset`

@@ -1,3 +1,5 @@
+import { buildRuntimeInstructions } from '../../shared/prompts/runtime.js'
+import { WORKER_ROLE, WORKER_LIMIT } from '../../shared/prompts/tasks.js'
 import { scriptFields, taskInstructionDescription } from '../../shared/scriptTrigger.js'
 import scriptGuide from '../../docs/script-trigger.md?raw'
 import { scriptTasks } from './scriptTasks.js'
@@ -1151,9 +1153,7 @@ const BUILTIN_TOOLS = {
             description: `Execute a shell command.
 IMPORTANT:
 1. The underlying shell is **${currentOS}**:**${isWin ? "PowerShell" : "Bash"}**. Adjust syntax accordingly.
-2. **Stateless Sessions**: Each execution starts in a fresh environment at the default system path. Do NOT assume that a previous 'cd' or environment change persists. To run commands in a specific directory, you MUST chain them: 
-   - **PowerShell**: \`Set-Location "your_path" ; your_command\`
-   - **Bash**: \`cd "your_path" && your_command\`
+2. Each command starts a new shell process. A standalone foreground 'cd <path>' updates the shell tool's shared current directory (initially the home directory); it is not a workspace or permission grant. Prefer explicit paths. For a command that needs a directory, put the directory change and the command on separate lines in the same call. Environment changes in one process do not carry over.
 3. **Long-running processes**: For servers (e.g. 'npm run dev', 'python server.py') or tasks taking >15s, YOU MUST set 'background': true.
 4. When 'background': true, you will receive a 'shell_id' immediately. Use 'read_background_shell_output' to check logs and 'kill_background_shell' to stop it.`,
             inputSchema: {
@@ -1263,7 +1263,7 @@ IMPORTANT:
                     tools: { type: "array", items: { type: "string" }, description: "Tool names granted to the worker." },
                     model_route: { type: "string", enum: ["superior", "general", "fast"], description: "Choose which default assistant route the Sub-Agent should use based on the task difficulty. Defaults to 'general'." },
                     planning_level: { type: "string", enum: ["fast", "medium", "high", "custom"] },
-                    custom_steps: { type: "integer" }
+                    custom_steps: { type: "integer", minimum: 10, maximum: 100, description: "Step budget when planning_level is custom; defaults to 20." }
                 },
                 required: ["task", "tools"]
             }
@@ -1528,7 +1528,7 @@ IMPORTANT:
     "builtin_betterwork": [
         {
             name: "ask_user_choice",
-            description: "Proactively ask the user one or more single-choice questions to confirm a decision, resolve ambiguity, or let the user pick between approaches before you proceed. Use this whenever a plan branches or you need the user to make a call. Options render as clickable buttons inside the chat bubble and the user picks exactly ONE option per question. IMPORTANT: Do NOT add your own 'type your own answer' or 'discuss this' options, and do NOT ask the user to multi-select — the UI automatically appends a free-text input (for any other idea) and a 'discuss this' option to every question. Keep each option 'label' short; put rationale in 'description'.",
+            description: "Ask for a single choice when missing information, a meaningful trade-off or an important consequence requires a user decision. For a reversible implementation detail, use a reasonable default. Options render as clickable buttons inside the chat bubble and the user picks exactly ONE option per question. IMPORTANT: Do NOT add your own 'type your own answer' or 'discuss this' options, and do NOT ask the user to multi-select — the UI automatically appends a free-text input (for any other idea) and a 'discuss this' option to every question. Keep each option 'label' short; put rationale in 'description'.",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -1562,7 +1562,7 @@ IMPORTANT:
         },
         {
             name: "task_write",
-            description: "Create or update the temporary task list for the CURRENT conversation, shown in a floating panel so the user can watch your progress in real time (a live to-do checklist). This is NOT a scheduled/cron task. WORKFLOW: (1) ALWAYS call task_read FIRST to fetch the latest list before writing, so you never drop existing tasks or steps; (2) pass the FULL list every time (full snapshot / overwrite) — include every task with its current status; (3) the MOMENT you finish a task or step, immediately call task_write again to mark it 'completed' and set the next item to 'in_progress', so the user can track up-to-date progress at all times. Break the work into a few tasks, each optionally with sub-steps.",
+            description: "Create or update the temporary task list for the CURRENT conversation, shown in a floating panel so the user can watch your progress in real time (a live to-do checklist). This is NOT a scheduled/cron task. Use for multi-step work that benefits from a visible plan. Read the current list before overwriting if it may have changed or is unknown. Send a full snapshot preserving unrelated tasks and steps; update it at meaningful milestones.",
             inputSchema: {
                 type: "object",
                 properties: {
@@ -1596,7 +1596,7 @@ IMPORTANT:
         },
         {
             name: "task_read",
-            description: "Read back the current task list for this conversation (the same list maintained via task_write and shown in the task panel). Use this to re-orient yourself on progress — for example after a long conversation or a context compaction — so you do not lose track of what is done and what remains, and ALWAYS call it right before task_write to fetch the latest state. Returns every task with its status and steps.",
+            description: "Read back the current task list for this conversation (the same list maintained via task_write and shown in the task panel). Use this to re-orient yourself on progress — for example after a long conversation or a context compaction — so you do not lose track of what is done and what remains, or before an overwrite when the latest state is unknown. Returns every task with its status and steps.",
             inputSchema: { type: "object", properties: {} }
         }
     ],
@@ -1888,7 +1888,7 @@ const isPathSafe = (targetPath) => {
 
 async function runSubAgent(args, globalContext, signal) {
     const { task, context: userContext, tools: allowedToolNames, model_route = 'general', planning_level, custom_steps } = args;
-    const { tools: allToolDefinitions, mcpSystemPrompt, onUpdate } = globalContext;
+    const { tools: allToolDefinitions, onUpdate } = globalContext;
     const configData = await getConfig();
     const resolvedConfig = configData?.config || {};
     const normalizedModelRoute = ['superior', 'general', 'fast'].includes(model_route) ? model_route : 'general';
@@ -1923,15 +1923,16 @@ async function runSubAgent(args, globalContext, signal) {
     let MAX_STEPS = 20;
     if (planning_level === 'fast') MAX_STEPS = 10;
     else if (planning_level === 'high') MAX_STEPS = 30;
-    else if (planning_level === 'custom' && custom_steps) MAX_STEPS = Math.min(100, Math.max(10, custom_steps));
+    else if (planning_level === 'custom' && Number.isInteger(custom_steps)) MAX_STEPS = Math.min(100, Math.max(10, custom_steps));
 
     // --- 3. 提示词构建 ---
-    const systemInstruction = `You are a specialized Sub-Agent Worker.
-Your Role: Autonomous task executor.
-Strategy: Plan, execute tools, observe results, and iterate until the task is done.
-Output: When finished, output the final answer directly as text. Do NOT ask the user for clarification unless all tools fail.
-Use only the tools explicitly provided to you. Super-Agent orchestration and conversation-management tools are not available in this worker.
-${mcpSystemPrompt ? '\n' + mcpSystemPrompt : ''}`;
+    const memoryIndexAlias = [...toolBindings].find(([, info]) => info.isBuiltin &&
+        info.sourceServerId === 'builtin_memory' && info.rawName === 'get_memory_summary')?.[0];
+    const runtimeInstructions = buildRuntimeInstructions({
+        platform: currentOS, approval: 'worker', count: availableTools.length,
+        builtins: memoryIndexAlias ? ['builtin_memory'] : []
+    });
+    const systemInstruction = [WORKER_ROLE, runtimeInstructions].filter(Boolean).join('\n\n');
 
     const userInstruction = `## Current Assignment
 **Task**: ${task}
@@ -1968,10 +1969,10 @@ ${userContext || 'No additional context provided.'}
         try {
             // 3.1 LLM 思考 (使用 chat.js)
             const currentApiType = apiType || 'chat_completions';
-            if (availableTools.some(tool => tool.function.name === 'get_memory_summary')) {
+            if (memoryIndexAlias) {
                 const memoryTools = await getBuiltinTools('builtin_memory');
                 const description = memoryTools.find(tool => tool.name === 'get_memory_summary').description;
-                availableTools = availableTools.map(tool => tool.function.name === 'get_memory_summary'
+                availableTools = availableTools.map(tool => tool.function.name === memoryIndexAlias
                     ? { ...tool, function: { ...tool.function, description } } : tool);
             }
             if (signal?.aborted) throw new Error('Sub-Agent execution aborted by user.');
@@ -2105,7 +2106,7 @@ ${userContext || 'No additional context provided.'}
             if (lastMessage.role === 'tool') {
                 report += `Tool '${lastMessage.name}' output: ${lastMessage.content.slice(0, 500)}...\n`;
             } else if (typeof lastMessage.content === 'string' && lastMessage.content) {
-                report += `Assistant thought: ${lastMessage.content}\n`;
+                report += `Last assistant message: ${lastMessage.content}\n`;
             }
         }
         report += `\n### Execution Log Summary\n`;
@@ -2118,7 +2119,7 @@ ${userContext || 'No additional context provided.'}
         log(`[System] Requesting status summary from Sub-Agent...`);
         messages.push({
             role: 'user',
-            content: "SYSTEM ALERT: You have reached the maximum number of steps allowed. Please provide a concise summary of:\n1. What has been successfully completed.\n2. What is the current status/obstacles.\n3. What specific actions remain to be done.\nDo not use any tools, just answer with text."
+            content: WORKER_LIMIT
         });
 
         const currentApiType = apiType || 'chat_completions';

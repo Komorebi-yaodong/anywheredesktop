@@ -1,3 +1,5 @@
+import { buildRuntimeInstructions } from '../shared/prompts/runtime.js'
+import { WORKER_ROLE, WORKER_LIMIT } from '../shared/prompts/tasks.js'
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import http from 'node:http'
@@ -135,6 +137,7 @@ const data = {
 }
 let exports
 const context = vm.createContext({
+    buildRuntimeInstructions, WORKER_ROLE, WORKER_LIMIT, currentOS: 'Linux',
   ...data,
   prepareSubAgentImageMessage,
   formatSubAgentError,

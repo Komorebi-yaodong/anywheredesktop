@@ -1,3 +1,5 @@
+import { buildRuntimeInstructions, withRuntimeInstructions } from '../shared/prompts/runtime.js'
+import { buildScheduledMessage } from '../shared/prompts/tasks.js'
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import vm from 'node:vm'
@@ -61,6 +63,7 @@ for (const responseMessage of [
 
 const events = [], actions = [], consumedUploads = [], appendedMessages = []
 const context = {
+  buildScheduledMessage,
   activeApplyMcpPromise: null,
 
   shallowRef, ref, computed, watch, console, setTimeout, clearTimeout,
@@ -556,7 +559,9 @@ vm.runInContext(source.slice(memoryRequestToolsStart, memoryRequestToolsEnd), ct
 context.requestApplyMcpTools = async () => {context.openaiFormattedTools.value = context.sessionMcpServerIds.value.map(id => ({type: 'function', function: {name: id}}));};
 context.buildRequestHistoryForCurrentConversation = async () => [{role: 'system', content: context.currentSystemPrompt.value}, {role: 'tool', content: 'synthetic result', tool_call_id: 'fixture-call'}];
 context.rehydrateHistoryToolsIfNeeded = () => {};context.ensureAssistantReasoningContentForThinkingMode = () => {};
-context.generateMcpSystemPrompt = () => '\n## Tool Use Rules';context.normalizeToolsForRequest = tools => tools;
+context.withRuntimeInstructions = withRuntimeInstructions;
+context.autoApproveThisTurn = () => context.isAutoApproveTools.value;
+context.generateMcpSystemPrompt = (tools, auto) => buildRuntimeInstructions({count: tools.length, approval: auto ? 'auto' : 'manual'});context.normalizeToolsForRequest = tools => tools;
 context.getRuntimeSkillPath = async () => 'synthetic-skill-root';
 context.window.api.getSkillToolDefinition = async (_path, ids) => ({type: 'function', function: {name: 'skills-' + ids.join('-')}});
 context.requestSignal = new AbortController().signal;context.throwIfTurnAborted = () => {};
@@ -573,6 +578,10 @@ assert.equal(nextIteration.params.reasoning_effort, 'high');assert.equal(nextIte
 assert.ok(nextIteration.params.tools.some(tool => tool.function.name === 'mcp-b'));
 assert.ok(nextIteration.params.tools.some(tool => tool.function.name === 'skills-Skill B'));
 assert.ok(nextIteration.params.messages[0].content.startsWith('New iteration system'));
+assert.match(nextIteration.params.messages[0].content, /Manual tool approval/);
+assert.equal(nextIteration.params.messages.filter(m => m.role === 'system').length, 1);
+assert.equal(context.currentSystemPrompt.value, 'New iteration system', 'runtime rules must not alter the saved Agent text');
+
 assert.equal(JSON.stringify(firstIteration), oldSnapshot);assert.equal(adapter.pendingRemoteConfigPatch.value, null);
 // A failed next-request application must stop preparation and keep the patch.
 await adapter.runRemoteConversationCommand({type: 'conversation.config.patch', conversationId: command.conversationId, requestId: 'renderer-next-request-rollback', patch: {reasoningEffort: 'low'}});

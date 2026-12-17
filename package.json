@@ -24,6 +24,8 @@
     "test:conversation-fork": "node tests/conversation-fork.test.mjs && node tests/conversation-fork-renderer.test.mjs",
     "test:conversation-lease": "node tests/conversation-lease.test.mjs && node tests/conversation-heartbeat-recovery.test.mjs",
     "test:conversation-time": "node tests/conversation-time.test.mjs",
+    "test:prompt-framework": "node --test tests/prompt-framework.test.mjs",
+    "prompts:preview": "node scripts/preview-prompts.mjs",
     "test:compact-policy": "node tests/compact-policy.test.mjs && node tests/context-resolver.test.mjs",
     "test:window-manager-scope": "node tests/window-manager-scope.test.mjs",
     "test:package-contents": "node tests/package-contents.test.mjs",

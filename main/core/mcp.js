@@ -546,6 +546,12 @@ export async function initializeMcpClient(activeServerConfigs = {}, cachedToolsM
   }
   return {
     openaiFormattedTools: buildOpenaiFormattedTools(sessionKey),
+    // Request-only prompt hints. Use actual enabled built-in origins, never an external name match.
+    promptCapabilities: [...new Set([...runtime.fullToolInfoMap.values()]
+      .filter(info => info.isBuiltin && info.schema && info.enabled !== false)
+      .map(info => info.sourceServerId === 'builtin_memory' && info.rawName === 'get_memory_summary' ? 'builtin_memory'
+        : info.sourceServerId === 'builtin_superagent' && info.rawName === 'sub_agent' ? 'sub_agent' : '')
+      .filter(Boolean))],
     // Identify the built-in by origin, not its alias (an external tool may share its name).
     builtinAgentListToolName: [...runtime.fullToolInfoMap.entries()].find(([, info]) =>
       info.isBuiltin && info.serverConfig?.id === 'builtin_superagent'

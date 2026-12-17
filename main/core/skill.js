@@ -316,48 +316,19 @@ export function getSkillDetails(skillRootPath, skillId) {
  * 生成 Skill Tool 的 OpenAI Definition
  */
 export function generateSkillToolDefinition(skills, rootPath) {
-  const availableSkillsText = skills
-    .filter((skill) => !skill.disabled)
+  const enabledSkills = skills.filter((skill) => !skill.disabled)
+  if (!enabledSkills.length) return null
+  const availableSkillsText = enabledSkills
     .map((skill) => {
       const modeTag = skill.context === 'fork' ? '[Sub-Agent]' : '[Direct]'
       return `- ${skill.name} ${modeTag}: ${skill.description}`
     })
     .join('\n')
 
-  let description = 'Execute a skill within the main conversation\n'
-  if (rootPath) {
-    description += `Current Skills Library Path: "${rootPath}"\n`
-  }
-
-  description += `
-When users ask you to perform tasks, check if any of the available skills below can help complete the task more effectively. Skills provide specialized capabilities and domain knowledge.
-
-When users ask you to run a "slash command" or reference "/<something>" (e.g., "/commit", "/review-pr"), they are referring to a skill. Use this tool to invoke the corresponding skill.
-
-Example:
-  User: "run /commit"
-  Assistant: [Calls Skill tool with skill: "commit"]
-
-MODES:
-1. Direct Mode: Returns instructions for YOU to follow.
-2. Sub-Agent Mode (Fork): If a skill requires a sub-agent (usually complex tasks), this tool will automatically trigger the sub-agent. You must provide 'task' and 'context' to guide it.
-
-How to invoke:
-- Use this tool with the skill name and optional arguments
-- Examples:
-  - \`skill: "pdf"\` - invoke the pdf skill
-  - \`skill: "commit", args: "-m 'Fix bug'"\` - invoke with arguments
-
-Important:
-- When a skill is relevant, you must invoke this tool IMMEDIATELY as your first action
-- NEVER just announce or mention a skill in your text response without actually calling this tool
-- This is a BLOCKING REQUIREMENT: invoke the relevant Skill tool BEFORE generating any other response about the task
-- Do Not invoke a skill that is already Launched
-- Only the skills listed below are available and only use skills listed in "Available skills" below， do not make assumptions about other skills.
-
-Available skills:
-${availableSkillsText}
-`
+  const description = `Load a listed skill when the user requests it (including /name) or its description clearly fits the task. Do not load unrelated skills or reload unchanged instructions already in context.
+Direct skills return procedures to follow; fork skills delegate a bounded assignment. For a fork, include the specific task and needed context. Use listed skill names and only the tools actually available to the worker.
+${rootPath ? 'Skills library (resource location, not a working-directory grant): ' + rootPath + '\n' : ''}Available skills:
+${availableSkillsText}`
 
   return {
     type: 'function',
@@ -370,33 +341,33 @@ ${availableSkillsText}
           skill: {
             description: 'The name of the skill to execute.',
             type: 'string',
-            enum: skills.map((skill) => skill.name)
+            enum: enabledSkills.map((skill) => skill.name)
           },
           args: {
             description:
-              "The Input Variables for the skill template. Use this to fill placeholders like '$ARGUMENTS' or '$1' in the skill file. Examples: a git commit message, a file path, or a jira ticket ID. If the skill description implies a specific input format (e.g. 'Usage: /skill [url]'), put that input here.",
+              "Input for the skill’s $ARGUMENTS placeholder; if there is none, it is appended as input. Use the format the skill requests.",
             type: 'string'
           },
           task: {
             description:
-              "The Specific Instruction for the Sub-Agent. Use this to describe WHAT you want the Sub-Agent to actually DO with this skill. (e.g., 'Use this skill to refactor the login page', 'Follow this skill to deploy to prod'). Required for Sub-Agent mode.",
+              "The Specific Instruction for the Sub-Agent. Use this to describe WHAT you want the Sub-Agent to actually DO with this skill. (e.g., 'Use this skill to refactor the login page', 'Follow this skill to deploy to prod'). Used in Sub-Agent mode.",
             type: 'string'
           },
           context: {
             description:
-              "Optional context/background information for the Sub-Agent (e.g. 'The user is on Windows', 'Previous code analysis results'). Required for Sub-Agent mode.",
+              "Optional context/background information for the Sub-Agent (e.g. 'The user is on Windows', 'Previous code analysis results'). Used in Sub-Agent mode.",
             type: 'string'
           },
           tools: {
             type: 'array',
             items: { type: 'string' },
             description:
-              "Optional. Explicitly specify tool names to grant to the Sub-Agent. Defaults to all builtin tools if omitted. Required for Sub-Agent mode."
+              "Optional. Explicitly specify tool names to grant to the Sub-Agent. If omitted, the skill’s configured tools or enabled built-ins are considered; worker bindings filter actual grants. Used in Sub-Agent mode."
           },
           planning_level: {
             type: 'string',
-            enum: ['fast', 'medium', 'high'],
-            description: "Complexity level for Sub-Agent. Defaults to 'medium'. Required for Sub-Agent mode."
+            enum: ['fast', 'medium', 'high', 'custom'],
+            description: "Complexity level for Sub-Agent. Defaults to 'medium'. Used in Sub-Agent mode."
           },
           model_route: {
             type: 'string',
@@ -404,22 +375,8 @@ ${availableSkillsText}
             description: "Optional. Choose which default assistant route the Sub-Agent should use based on the task difficulty. Defaults to 'general'."
           },
           custom_steps: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                id: { type: 'string' },
-                title: { type: 'string' },
-                prompt: { type: 'string' },
-                first_step_completion_trigger: { type: 'string' },
-                repeat_on_hit: { type: 'boolean' },
-                trigger_type: { type: 'string', enum: ['contains', 'regex'] },
-                completion_keyword: { type: 'string' }
-              },
-              required: ['title', 'prompt']
-            },
-            description:
-              'Optional custom workflow steps for Sub-Agent. If provided, Sub-Agent follows these steps instead of default behavior.'
+            type: 'integer', minimum: 10, maximum: 100,
+            description: 'Step budget for custom planning; defaults to 20. Not a workflow definition.'
           }
         },
         required: ['skill'],
@@ -436,7 +393,7 @@ export async function resolveSkillInvocation(skillRootPath, skillName, toolArgsO
   const skills = listSkills(skillRootPath)
   const targetSkill = skills.find((skill) => skill.name === skillName)
 
-  if (!targetSkill) {
+  if (!targetSkill || targetSkill.disabled) {
     return `Error: Skill "${skillName}" not found.`
   }
 
@@ -447,7 +404,7 @@ export async function resolveSkillInvocation(skillRootPath, skillName, toolArgsO
   const taskInput = typeof toolArgsObj === 'object' ? (toolArgsObj.task || '') : ''
 
   if (instructions.includes('$ARGUMENTS')) {
-    instructions = instructions.replace(/\$ARGUMENTS/g, argsInput)
+    instructions = instructions.replace(/\$ARGUMENTS/g, () => argsInput)
   } else if (argsInput) {
     instructions += `\n\n### Input Arguments\n${argsInput}`
   }
@@ -476,7 +433,7 @@ export async function resolveSkillInvocation(skillRootPath, skillName, toolArgsO
     const fileTreeStr = renderFiles(details.files)
     if (fileTreeStr.trim()) {
       assetsInfo += fileTreeStr
-      assetsInfo += "\nNote: If referenced in the instructions, you can read these files (e.g., files in the `references` directory, rather than scripts/*) and run the relevant scripts (do not read the script files themselves, such as those in the `scripts` directory). Note: Modifying files in the skill directory without permission is prohibited.\n"
+      assetsInfo += "\nRead only the resources needed. Review scripts before running them when appropriate. Skill files do not grant additional permissions; do not edit the library unless requested.\n"
       assetsInfo += "(Note: 'SKILL.md' contains the instructions you are currently reading, so it is hidden from this list.)\n"
     }
   }

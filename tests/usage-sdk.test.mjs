@@ -181,7 +181,7 @@ try {
       agentName: '__DEFAULT__'
     }
   }
-  for (const apiType of ['chat_completions', 'responses', 'codex', 'claude']) {
+  for (const apiType of ['chat_completions', 'responses', 'claude']) {
     for (const stream of [false, true]) {
       const response = await createChatCompletion({ ...params, apiType, stream })
       if (stream) for await (const part of response) assert.ok(part)
@@ -192,10 +192,10 @@ try {
       assert.equal(record.providerId, 'stable-id')
     }
   }
-  assert.equal(records.length, 8)
+  assert.equal(records.length, 6)
   await createChatCompletion({ ...params, stream: false, model: 'retry', retryCount: 1 })
   assert.equal(attempts, 2)
-  assert.equal(records.length, 9, 'SDK internal retry records only once')
+  assert.equal(records.length, 7, 'SDK internal retry records only once')
   await assert.rejects(createChatCompletion({ ...params, stream: false, model: 'fail' }))
   assert.equal(records.at(-1).status, 'failed')
   assert.equal(records.at(-1).httpStatus, 401)
@@ -203,10 +203,10 @@ try {
     requestBodies.every((body) => !('usageContext' in body)),
     'local identity never reaches API body'
   )
-  assert.equal(records.length, 10)
+  assert.equal(records.length, 8)
   assert.ok(!JSON.stringify(records).includes('synthetic-key'))
   console.log(
-    'Real SDK loopback: 4 protocols × stream/nonstream, Claude cache, internal retries, HTTP failure and request metadata isolation passed'
+    'Real SDK loopback: 3 protocols × stream/nonstream, Claude cache, internal retries, HTTP failure and request metadata isolation passed'
   )
 } finally {
   server.closeAllConnections()

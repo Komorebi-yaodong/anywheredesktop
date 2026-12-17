@@ -833,7 +833,6 @@
     "apiTypes": {
       "chatCompletions": "OpenAI-Chat",
       "responses": "OpenAI-Response",
-      "codex": "Codex",
       "claude": "Claude"
     },
     "apiKeyLabel": "API 密钥",

@@ -130,7 +130,7 @@ controller.abort()
 await collect(aborted)
 assert.equal(captured.length, countBeforeAbort + 1)
 assert.equal(captured.at(-1).status, 'cancelled')
-for (const type of ['responses', 'codex']) {
+for (const type of ['responses']) {
   async function* responses() {
     yield {
       type: 'response.completed',

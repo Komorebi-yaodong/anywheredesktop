@@ -1996,7 +1996,7 @@ ${userContext || 'No additional context provided.'}
             let toolCalls = [];
             let message = {};
 
-            if ((currentApiType === 'responses' || currentApiType === 'codex') && response.output) {
+            if (currentApiType === 'responses' && response.output) {
                 // Responses API 处理逻辑
                 const textItems = response.output.filter(item => item.type === 'message');
                 textItems.forEach(item => {
@@ -2137,7 +2137,7 @@ ${userContext || 'No additional context provided.'}
         }, log);
 
         let summaryContent = "";
-        if ((currentApiType === 'responses' || currentApiType === 'codex') && summaryResponse.output) {
+        if (currentApiType === 'responses' && summaryResponse.output) {
             const textItems = summaryResponse.output.filter(item => item.type === 'message');
             textItems.forEach(item => {
                 if (item.content) {

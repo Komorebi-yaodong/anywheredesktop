@@ -120,7 +120,7 @@ export async function observeCompletion(request, params = {}, sink = recordSink)
           )
           throw error
         } finally {
-          const expectsTerminal = params.apiType === 'responses' || params.apiType === 'codex'
+          const expectsTerminal = params.apiType === 'responses'
           await finalize(
             terminalStatus ||
               (params.signal?.aborted || !exhausted

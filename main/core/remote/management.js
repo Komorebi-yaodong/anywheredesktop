@@ -30,7 +30,7 @@ const baseSchemas = {
     field('url', '服务地址', 'url'),
     field('api_key', 'API Key（留空不修改）', 'secret'),
     field('apiType', 'API 类型', 'select', {
-      options: ['chat_completions', 'responses', 'codex', 'claude']
+      options: ['chat_completions', 'responses', 'claude']
     }),
     field('modelList', '模型列表', 'lines'),
     field('headers', '请求头', 'pairs'),

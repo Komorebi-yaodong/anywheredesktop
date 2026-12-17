@@ -169,7 +169,7 @@ const context = vm.createContext({
       // Alias rebound after grant; it must not dispatch even if still present in the request.
       enabled.set('read_stale', toolInfo('read_file', 'builtin_filesystem'))
       const tools = toolCalls()
-      return apiType === 'responses' || apiType === 'codex'
+      return apiType === 'responses'
         ? {
             output: tools.map(({ id, function: fn }) => ({
               type: 'function_call',
@@ -179,7 +179,7 @@ const context = vm.createContext({
           }
         : { choices: [{ message: { role: 'assistant', content: null, tool_calls: tools } }] }
     }
-    return apiType === 'responses' || apiType === 'codex'
+    return apiType === 'responses'
       ? {
           output: [
             { type: 'message', content: [{ type: 'output_text', text: 'Synthetic result.' }] }
@@ -218,7 +218,7 @@ const launch = () =>
     },
     parent.signal
   )
-for (const protocol of ['chat_completions', 'responses', 'codex', 'claude']) {
+for (const protocol of ['chat_completions', 'responses', 'claude']) {
   apiType = protocol
   codecCalls = 0
   calls = []
@@ -367,7 +367,7 @@ try {
     { role: 'tool', tool_call_id: 'fixture-read', name: 'read_file', content: 'Synthetic note.' },
     vision
   ]
-  for (const protocol of ['chat_completions', 'responses', 'codex', 'claude']) {
+  for (const protocol of ['chat_completions', 'responses', 'claude']) {
     await createChatCompletion({
       baseUrl: `http://127.0.0.1:${port}${protocol === 'claude' ? '' : '/v1'}`,
       apiKey: 'fixture-only',
@@ -413,5 +413,5 @@ try {
   await new Promise((resolve) => server.close(resolve))
 }
 console.log(
-  'PASS Sub-Agent vision: loopback OpenAI Chat Completions, Responses, Codex and Claude wire payloads'
+  'PASS Sub-Agent vision: loopback OpenAI Chat Completions, Responses and Claude wire payloads'
 )

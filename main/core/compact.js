@@ -924,7 +924,7 @@ export function buildCompactedHistory({
 }
 
 function extractAssistantTextFromCompletion(response = {}, apiType = 'chat_completions') {
-  if (apiType === 'responses' || apiType === 'codex') {
+  if (apiType === 'responses') {
     if (typeof response?.output_text === 'string' && response.output_text.trim()) {
       return response.output_text.trim()
     }

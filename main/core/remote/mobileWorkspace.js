@@ -134,7 +134,8 @@ function safeProviderName(value) {
 
 function safeProviderApiType(value) {
   const apiType = text(value, 32)
-  if (!['chat_completions', 'responses', 'codex', 'claude'].includes(apiType)) throw remoteError('remote_provider_invalid')
+  if (apiType === 'codex') return 'responses'
+  if (!['chat_completions', 'responses', 'claude'].includes(apiType)) throw remoteError('remote_provider_invalid')
   return apiType
 }
 
@@ -188,7 +189,7 @@ function providerDto(id, value = {}, folders = {}) {
     name: text(source.name, MAX_NAME) || text(id, MAX_NAME),
     enabled: source.enable !== false,
     url: safeProviderUrl(source.url),
-    apiType: text(source.apiType, 32) || 'chat_completions',
+    apiType: text(source.apiType, 32) === 'codex' ? 'responses' : (text(source.apiType, 32) || 'chat_completions'),
     models: Array.isArray(source.modelList) ? [...new Set(source.modelList.map((model) => text(model, 320)).filter(Boolean))] : [],
     retryCount: Math.max(0, Math.min(10, Number.isInteger(source.retryCount) ? source.retryCount : 3)),
     folderId: Object.hasOwn(folders, folderId) ? folderId : '',
@@ -635,7 +636,6 @@ export function createMobileWorkspaceService({ getConfig, updateConfig, getUser,
       apiTypes: [
         { value: 'chat_completions', label: 'Chat Completions' },
         { value: 'responses', label: 'Responses' },
-        { value: 'codex', label: 'Codex' },
         { value: 'claude', label: 'Claude' }
       ],
       folders: Object.entries(providerFolderSource(config.providerFolders))

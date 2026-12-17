@@ -7483,7 +7483,7 @@ const extractAutoNamingResponseText = async (response, apiType = 'chat_completio
     return extractAssistantTextFromContent(message?.content);
   }
 
-  if (apiType === 'responses' || apiType === 'codex') {
+  if (apiType === 'responses') {
     if (typeof response.output_text === 'string' && response.output_text.trim()) {
       return response.output_text;
     }
@@ -10829,7 +10829,7 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
           if (part?.usage) {
             aggregatedUsage = part.usage;
           }
-          if (apiType === 'responses' || apiType === 'codex') {
+          if (apiType === 'responses') {
             if (part.type === 'response.completed' && part.response?.usage) {
               aggregatedUsage = part.response.usage;
             }
@@ -10993,7 +10993,7 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
         );
         throwIfTurnAborted();
 
-        if (apiType === 'responses' || apiType === 'codex') {
+        if (apiType === 'responses') {
           let contentText = "";
           let toolCalls = [];
           let reasoningText = "";

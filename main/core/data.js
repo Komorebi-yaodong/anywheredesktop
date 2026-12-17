@@ -661,6 +661,15 @@ function checkConfig(inputConfig) {
     }
   }
 
+  if (config.providers && typeof config.providers === 'object') {
+    for (const provider of Object.values(config.providers)) {
+      if (provider && typeof provider === 'object' && provider.apiType === 'codex') {
+        provider.apiType = 'responses'
+        changed = true
+      }
+    }
+  }
+
 const rootDefaults = {
     defaultTaskModel: '',
     defaultSuperiorModel: '',

@@ -76,16 +76,6 @@ function resolveProviderConfig(fullConfig = {}, promptConfig = {}) {
   }
 }
 
-function buildTimestampText() {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, '0')
-  const day = String(now.getDate()).padStart(2, '0')
-  const hours = String(now.getHours()).padStart(2, '0')
-  const minutes = String(now.getMinutes()).padStart(2, '0')
-  return `current time: ${year}-${month}-${day} ${hours}:${minutes}`
-}
-
 function appendTextToMessageContent(content, text) {
   const normalizedText = normalizeText(text).trim()
   if (!normalizedText) return content
@@ -104,18 +94,18 @@ function appendTextToMessageContent(content, text) {
 function applyIfTextNecessary(messages = [], enabled = false) {
   if (!enabled) return messages
 
-  const timestamp = buildTimestampText()
+  const fallbackText = '[No text provided.]'
   return messages.map((message) => {
     if (!message || message.role !== 'user') return message
 
     if (message.content == null) {
-      return { ...message, content: timestamp }
+      return { ...message, content: fallbackText }
     }
 
     if (typeof message.content === 'string') {
       return message.content.trim()
         ? message
-        : { ...message, content: timestamp }
+        : { ...message, content: fallbackText }
     }
 
     if (Array.isArray(message.content)) {
@@ -123,7 +113,7 @@ function applyIfTextNecessary(messages = [], enabled = false) {
       if (hasText) return message
       return {
         ...message,
-        content: [...message.content, { type: 'text', text: timestamp }]
+        content: [...message.content, { type: 'text', text: fallbackText }]
       }
     }
 

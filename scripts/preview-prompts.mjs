@@ -2,7 +2,7 @@
 import { buildRuntimeInstructions } from '../shared/prompts/runtime.js'
 import { DEFAULT_COMPACT_PROMPT, DEFAULT_SUMMARY_PREFIX, buildNamingInstructions, buildScheduledMessage, WORKER_ROLE, WORKER_LIMIT } from '../shared/prompts/tasks.js'
 
-const example = { now: new Date('2026-01-01T15:30:00Z'), timezone: 'Asia/Tokyo', platform: 'Windows' }
+const example = { platform: 'Windows' }
 const preview = [
   ['普通对话，无工具', buildRuntimeInstructions({ ...example, count: 0 }) || '（不附加运行时提示词）'],
   ['默认自动批准，有工具', buildRuntimeInstructions({ ...example, count: 1 })],
@@ -14,5 +14,5 @@ const preview = [
   ['自动命名系统提示', buildNamingInstructions('zh-CN', 16)],
   ['定时请求示例', buildScheduledMessage('整理今日会议纪要', '2026-01-02 00:30:00')]
 ]
-console.log('# 运行时提示词预览\n\n下方为真实构造器在固定 Windows / 东京时间样例下的输出，不是一次真实对话。\n')
+console.log('# 运行时提示词预览\n\n下方为真实构造器在固定 Windows 样例下的输出，不是一次真实对话。\n')
 for (const [title, body] of preview) console.log('## ' + title + '\n\n\x60\x60\x60text\n' + body + '\n\x60\x60\x60\n')

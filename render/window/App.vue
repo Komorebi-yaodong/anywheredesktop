@@ -10617,28 +10617,27 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
       });
 
       if (currentPromptConfig && currentPromptConfig.ifTextNecessary) {
-        const now = new Date();
-        const timestamp = `current time: ${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        const fallbackText = '[No text provided.]';
 
         messagesForThisRequest.forEach(msg => {
           if (msg.role === 'user') {
             if (msg.content === undefined || msg.content === null) {
-              msg.content = timestamp;
+              msg.content = fallbackText;
             }
             else if (typeof msg.content === 'string') {
               if (msg.content.trim() === '') {
-                msg.content = timestamp;
+                msg.content = fallbackText;
               }
             }
             else if (Array.isArray(msg.content)) {
               if (msg.content.length === 0) {
-                msg.content = timestamp;
+                msg.content = fallbackText;
               } else {
                 const hasText = msg.content.some(part => part.type === 'text' && part.text && part.text.trim() !== '');
                 if (!hasText) {
                   msg.content.push({
                     type: "text",
-                    text: timestamp
+                    text: fallbackText
                   });
                 }
               }

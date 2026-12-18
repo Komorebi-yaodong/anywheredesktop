@@ -16,7 +16,7 @@ assert.match(input, /<div v-if="compacting" class="compact-section-card compact-
 assert.match(input, /\.compact-progress-block \{[\s\S]{0,80}padding: 14px;/)
 assert.match(input, /<div class="compact-config-block">/)
 assert.match(input, /<template #footer>/)
-assert.match(app, /if \(compacting\.value\) \{[\s\S]{0,160}enqueueInputToBuffer\(\)[\s\S]{0,55}压缩完成后发送/)
+assert.match(app, /if \(compacting\.value\) \{[\s\S]{0,160}压缩进行中，暂不可发送/)
 assert.match(app, /if \(loading\.value \|\| isPreparingSend\.value\) \{[\s\S]{0,120}enqueueInputToBuffer\(\)/)
 assert.match(app, /const enqueueInputToBuffer = \(\) =>/)
 assert.match(store, /const restoredSnapshotId = outermost\.summary_id/)

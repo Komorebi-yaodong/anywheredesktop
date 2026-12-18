@@ -795,14 +795,6 @@ function toRemoteUiMessage(db, row, resolveAttachment, context = {}) {
     aiName: normalizeText(payload.aiName),
     voiceName: normalizeText(payload.voiceName),
     status: normalizeText(payload.status),
-    ...(['view_image', 'view_pdf'].includes(payload.origin) && role === 'user' ? {
-      origin: payload.origin,
-      ...(typeof payload.sourceToolCallId === 'string' ? {sourceToolCallId: payload.sourceToolCallId.slice(0, 160)} : {})
-    } : {}),
-    ...(['process', 'final'].includes(payload.answerStage) && role === 'assistant' ? {answerStage: payload.answerStage} : {}),
-    ...(typeof payload.startTime === 'number' && Number.isFinite(payload.startTime) && payload.startTime > 0 ? {startTime: payload.startTime} : {}),
-    ...(typeof payload.responseStartedAt === 'number' && Number.isFinite(payload.responseStartedAt) && payload.responseStartedAt > 0 ? {responseStartedAt: payload.responseStartedAt} : {}),
-    ...(typeof payload.endTime === 'number' && Number.isFinite(payload.endTime) && payload.endTime > 0 ? {endTime: payload.endTime} : {}),
     toolCalls: sanitizeRemoteToolCalls(payload.tool_calls, context)
   }
   if (role === 'compaction') {

@@ -1156,7 +1156,7 @@ defineExpose({ focus, senderRef, isRecording });
                     </div>
                     <div class="input-wrapper">
                         <el-input ref="senderRef" class="chat-textarea-vertical" v-model="prompt" type="textarea"
-                            :placeholder="remoteControlled ? '此会话由远端控制，接管后可在此输入' : (isRecording ? '录音中... 结束后将连同文本一起发送' : (loading ? '输入、粘贴或拖拽内容后，发送将加入缓冲区' : '“@”选择MCP，“/”选择Skill，“>”引用会话'))"
+                            :placeholder="remoteControlled ? '此会话由远端控制，接管后可在此输入' : (isRecording ? '录音中... 结束后将连同文本一起发送' : (loading ? '输入新消息可插话' : '“@”选择MCP，“/”选择Skill，“>”引用会话'))"
                             :autosize="{ minRows: 1, maxRows: 15 }" resize="none" @keydown="handleKeyDown"
                             @input="conversationQuick.sync" @click="conversationQuick.sync" @keyup="conversationQuick.onKeyUp"
                             @compositionstart="conversationQuick.onCompositionStart" @compositionend="conversationQuick.onCompositionEnd"
@@ -1282,7 +1282,7 @@ defineExpose({ focus, senderRef, isRecording });
                                         </el-icon>
                                     </el-button>
                                 </el-tooltip>
-                                <el-tooltip :content="loading ? '加入缓冲区' : '发送'">
+                                <el-tooltip :content="loading ? '插话' : '发送'">
                                     <el-button @click="onSubmit" circle :disabled="draftInputLocked">
                                     <el-icon :size="18">
                                         <svg t="1765029205363" class="icon" viewBox="0 0 1024 1024" version="1.1"

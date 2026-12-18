@@ -5,7 +5,6 @@ import { ElTooltip, ElButton, ElInput, ElCollapse, ElCollapseItem, ElIcon, ElChe
 import { DocumentCopy, Refresh, Delete, Document, CaretTop, CaretBottom, Edit, Check, Close, CloseBold, Picture } from '@element-plus/icons-vue';
 import 'katex/dist/katex.min.css';
 import DOMPurify from 'dompurify';
-import ChoiceCard from './ChoiceCard.vue';
 import ForkIcon from './ForkIcon.vue';
 import { classifyMessageLink, preserveAngleFileDestinations, preserveLocalFileLinks } from '../utils/messageLinks.js';
 
@@ -34,13 +33,16 @@ const props = defineProps({
   isCollapsed: Boolean,
   isDarkMode: Boolean,
   isAutoApprove: Boolean,
+  processMode: String,
+  hideReasoning: Boolean,
+  isSelected: Boolean,
 });
 
-const emit = defineEmits(['copy-text', 're-ask', 'delete-message', 'toggle-collapse', 'avatar-click', 'edit-message', 'edit-message-requested', 'fork-message', 'edit-finished', 'cancel-tool-call', 'confirm-tool', 'reject-tool', 'update-auto-approve', 'submit-choice', 'restore-compact']);
+const emit = defineEmits(['copy-text', 're-ask', 'delete-message', 'toggle-collapse', 'avatar-click', 'edit-message', 'edit-message-requested', 'fork-message', 'edit-finished', 'cancel-tool-call', 'confirm-tool', 'reject-tool', 'update-auto-approve', 'restore-compact', 'select-message', 'paste-message']);
 const openedToolIds = ref(new Set());
-const isToolDetailsOpen = (tool) => showConversationToolDetails(tool, openedToolIds.value, props.isAutoApprove);
+const isToolDetailsOpen = (tool) => props.processMode ? openedToolIds.value.has(tool.id) : showConversationToolDetails(tool, openedToolIds.value, props.isAutoApprove);
 const updateToolDetails = (tool, names) => {
-  if (!props.isAutoApprove && hasInteractiveToolDetails(tool)) return;
+  if (!props.processMode && !props.isAutoApprove && hasInteractiveToolDetails(tool)) return;
   if (names.includes(tool.id)) openedToolIds.value.add(tool.id);
   else openedToolIds.value.delete(tool.id);
 };
@@ -55,15 +57,13 @@ const markdownRootRef = ref(null);
 watch(() => props.message?.expanded, (expanded) => {
   if (props.message?.role === 'compaction') {
     // undefined/null → 默认折叠；仅显式 true 才展开
-    isCompactionExpanded.value = expanded === true;
+    isCompactionExpanded.value = !props.processMode && expanded === true;
   }
 }, { immediate: true });
 
 const toggleCompactionExpanded = () => {
   isCompactionExpanded.value = !isCompactionExpanded.value;
-  if (props.message && typeof props.message === 'object') {
-    props.message.expanded = isCompactionExpanded.value;
-  }
+
 };
 
 const formatArchivedPreview = (message = {}) => {
@@ -174,7 +174,9 @@ const waitForScreenshotImages = async (container) => {
     }
 
     return new Promise((resolve) => {
+      const timer = setTimeout(() => done(), 1600);
       const done = () => {
+        clearTimeout(timer);
         img.onload = null;
         img.onerror = null;
         resolve();
@@ -453,7 +455,21 @@ const onCopyImage = async () => {
         background: ${theme.background};
       `;
 
-      const clone = messageWrapperRef.value.cloneNode(true);
+      // The collapsed compaction preview deliberately does not mount Markdown.
+      // Mount it for one clone operation, then restore exactly the previous state.
+      const captureCompaction = props.message.role === 'compaction' && !isCompactionExpanded.value;
+      const captureReasoning = props.processMode === 'reasoning' && !isThinkingExpanded.value;
+      let clone;
+      try {
+        if (captureCompaction) isCompactionExpanded.value = true;
+        if (captureReasoning) isThinkingExpanded.value = true;
+        if (captureCompaction || captureReasoning) await nextTick();
+        clone = messageWrapperRef.value?.cloneNode(true);
+      } finally {
+        if (captureCompaction) isCompactionExpanded.value = false;
+        if (captureReasoning) isThinkingExpanded.value = false;
+      }
+      if (!clone) throw new Error('message_snapshot_unavailable');
       applyMessageScreenshotStyles(clone, theme, role);
       forceScreenshotExportStyles(clone, theme);
       wrapper.appendChild(clone);
@@ -680,8 +696,9 @@ const formatMessageFile = (content) => {
 };
 
 const isEditable = computed(() => {
-  if (props.message.role === 'assistant' && isStreamingThisMessage.value) return false;
+  if (['compaction', 'tool'].includes(props.message.role) || (props.message.role === 'assistant' && isStreamingThisMessage.value)) return false;
   if (props.message.role === 'user') return props.message.origin !== 'view_image';
+  if (props.message.role === 'assistant' && props.processMode === 'process' && props.message.tool_calls?.length) return true;
   const content = props.message.content;
   if (typeof content === 'string') return true;
   if (Array.isArray(content)) {
@@ -898,19 +915,64 @@ const hasContentToShow = computed(() => {
 });
 
 const shouldShowCollapseButton = computed(() => {
+  if (props.processMode) return false;
   if (!props.isLastMessage) return true;
   if (props.isLastMessage) return !props.isLoading;
   return false;
 });
 
 const onCopy = () => {
-  if (props.isLoading && props.isLastMessage) return;
-  emit('copy-text', formatMessageText(props.message.content), props.index);
+  const message = props.message;
+  const text = props.processMode === 'reasoning' ? reasoningContent.value
+    : message.role === 'compaction' ? message.summary || formatMessageText(message.content)
+    : [formatMessageText(message.content), ...(message.tool_calls || []).map(tool =>
+      [tool.name, tool.args && formatToolArgs(tool.args), tool.result && formatToolResult(tool.result)].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n');
+  emit('copy-text', text, props.index);
 };
 const onReAsk = () => emit('re-ask', props.message?.id);
 const onDelete = () => emit('delete-message', props.index);
 const onToggleCollapse = (event) => emit('toggle-collapse', props.index, event);
 const onAvatarClick = (role, event) => emit('avatar-click', role, event);
+const contextPosition = ref(null);
+const contextMenuRef = ref(null);
+const sourceAction = (name) => props.processMode === 'reasoning' ? name + '原消息' : name;
+const actions = computed(() => [
+  { name: '复制文本', icon: DocumentCopy, run: onCopy },
+  { name: '复制为图片', icon: Picture, run: onCopyImage },
+  { name: '粘贴到输入框', icon: Document, run: () => emit('paste-message') },
+  ...(isEditable.value ? [{ name: sourceAction('编辑'), icon: Edit, run: () => emit('edit-message-requested', props.index) }] : []),
+  { name: sourceAction('分叉'), icon: ForkIcon, run: () => emit('fork-message', props.index) },
+  ...(props.isLastMessage && props.processMode !== 'reasoning' && props.message.role === 'assistant' && !props.isLoading
+    ? [{ name: '重问', icon: Refresh, run: onReAsk }] : []),
+  { name: sourceAction('删除'), icon: Delete, run: onDelete },
+]);
+const showContextMenu = async (event) => {
+  if (event.target.closest('textarea, input, a')) return;
+  event.preventDefault();
+  contextPosition.value = {
+    left: Math.max(0, Math.min(event.clientX, window.innerWidth - 160)),
+    top: Math.max(0, Math.min(event.clientY, window.innerHeight - 240)),
+  };
+  emit('select-message');
+  await nextTick();
+  contextMenuRef.value?.querySelector('button')?.focus();
+};
+const runAction = (action) => {
+  contextPosition.value = null;
+  action.run();
+};
+watch(contextPosition, (position, _old, cleanup) => {
+  if (!position) return;
+  const close = event => {
+    if (!contextMenuRef.value?.contains(event.target)) contextPosition.value = null;
+  };
+  window.addEventListener('pointerdown', close, true);
+  cleanup(() => window.removeEventListener('pointerdown', close, true));
+});
+const selectMessage = (event) => {
+  if (!event.target.closest('a, button, input, textarea, video, audio, img, code') &&
+    !window.getSelection()?.toString()) emit('select-message');
+};
 
 const messageLinkPlugins = [preserveLocalFileLinks];
 const linkFailureMessages = {
@@ -956,7 +1018,22 @@ const truncateFilename = (filename, maxLength = 30) => {
 </script>
 
 <template>
-  <div class="chat-message" v-if="message.role !== 'system'">
+  <div class="chat-message" v-if="message.role !== 'system'"
+    :class="{ 'chat-message--process': processMode, 'chat-message--selected': isSelected }"
+    @click="selectMessage" @contextmenu="showContextMenu">
+    <div v-if="isSelected" class="message-side-actions" aria-label="消息操作">
+      <button v-for="action in actions" :key="action.name" type="button" :title="action.name" :aria-label="action.name"
+        @click.stop="runAction(action)"><el-icon><component :is="action.icon" /></el-icon></button>
+    </div>
+    <Teleport to="body">
+      <div v-if="contextPosition" ref="contextMenuRef" class="message-context-menu" aria-label="消息操作"
+        :style="{left: contextPosition.left + 'px', top: contextPosition.top + 'px'}"
+        @keydown.esc.stop="contextPosition = null">
+        <button v-for="action in actions" :key="action.name" type="button" @click.stop="runAction(action)">
+          <el-icon><component :is="action.icon" /></el-icon>{{ action.name }}
+        </button>
+      </div>
+    </Teleport>
 
     <!-- 压缩消息：样式对齐普通 AI 消息，默认折叠摘要，可展开；不可编辑 -->
     <div v-if="message.role === 'compaction'" class="message-wrapper ai-wrapper" ref="messageWrapperRef">
@@ -979,8 +1056,8 @@ const truncateFilename = (filename, maxLength = 30) => {
       <Bubble class="ai-bubble" placement="start" shape="corner" maxWidth="100%">
         <template #content>
           <div ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': !isCompactionExpanded }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
-            <div class="compaction-inline-badge" @click.stop="toggleCompactionExpanded">上下文已压缩</div>
-            <XMarkdown :rehype-plugins-ahead="messageLinkPlugins"
+            <button type="button" class="compaction-inline-badge" :aria-expanded="isCompactionExpanded" @click.stop="toggleCompactionExpanded">上下文已压缩</button>
+            <XMarkdown v-if="isCompactionExpanded" :rehype-plugins-ahead="messageLinkPlugins"
               :markdown="message.summary || (typeof message.content === 'string' ? message.content : '会话上下文已压缩为摘要。')"
               :is-dark="isDarkMode"
               :enable-latex="true"
@@ -1027,9 +1104,9 @@ const truncateFilename = (filename, maxLength = 30) => {
           class="chat-avatar-top user-avatar">
       </div>
 
-      <Bubble class="user-bubble" placement="end" shape="corner" maxWidth="100%">
+      <Bubble class="user-bubble" :placement="processMode ? 'start' : 'end'" shape="corner" maxWidth="100%">
         <template #content>
-          <div v-if="!isEditing" ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': isCollapsed }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
+          <div v-if="!isEditing" ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': !processMode && isCollapsed }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
             <XMarkdown :rehype-plugins-ahead="messageLinkPlugins" :markdown="renderedMarkdownContent" :is-dark="isDarkMode" :enable-latex="true"
               :mermaid-config="mermaidConfig" :default-theme-mode="isDarkMode ? 'dark' : 'light'"
               :themes="{ light: 'github-light', dark: 'github-dark-default' }" :allow-html="true" />
@@ -1047,20 +1124,9 @@ const truncateFilename = (filename, maxLength = 30) => {
         <template #footer>
           <div class="message-footer">
             <div class="footer-wrapper">
-              <div class="footer-actions">
-                <el-button :icon="DocumentCopy" @click="onCopy" size="small" circle />
-                <el-tooltip content="复制为图片" placement="top" :show-after="500">
-                  <el-button :icon="Picture" @click="onCopyImage" size="small" circle />
-                </el-tooltip>
-                <el-button v-if="isEditable" :icon="Edit" @click="emit('edit-message-requested', index)" size="small"
-                  circle />
-                <el-tooltip content="Fork 会话" placement="top" :show-after="500">
-                  <el-button :icon="ForkIcon" @click="emit('fork-message', index)" size="small" circle />
-                </el-tooltip>
+              <div class="footer-actions" :class="{ 'footer-actions--ordinary': !processMode }">
                 <el-button v-if="shouldShowCollapseButton" :icon="isCollapsed ? CaretBottom : CaretTop"
                   @click="onToggleCollapse($event)" size="small" circle />
-                <el-button v-if="isLastMessage" :icon="Refresh" @click="onReAsk" size="small" circle />
-                <el-button :icon="Delete" size="small" @click="onDelete" circle />
               </div>
               <div class="message-files-vertical-list" v-if="formatMessageFile(message.content).length > 0">
                 <el-tooltip v-for="(file_name, idx) in formatMessageFile(message.content)" :key="idx"
@@ -1074,6 +1140,12 @@ const truncateFilename = (filename, maxLength = 30) => {
           </div>
         </template>
       </Bubble>
+    </div>
+
+    <div v-if="message.role === 'tool'" class="message-wrapper ai-wrapper" ref="messageWrapperRef">
+      <details class="raw-tool-details"><summary>{{ message.name || '工具结果' }}</summary>
+        <pre>{{ formatMessageText(message.content) }}</pre>
+      </details>
     </div>
 
     <!-- AI 消息 -->
@@ -1094,7 +1166,7 @@ const truncateFilename = (filename, maxLength = 30) => {
         :class="{ 'no-content': !hasContentToShow }"
         :loading="showBubbleLoading">
         <template #header>
-          <Thinking v-if="hasReasoningContent" v-model="isThinkingExpanded" maxWidth="90%"
+          <Thinking v-if="!hideReasoning && hasReasoningContent" v-model="isThinkingExpanded" maxWidth="90%"
             :content="reasoningContent" :status="message.status" class="message-thinking">
             <template #content="{ content }">
               <div class="thinking-panel">
@@ -1109,9 +1181,9 @@ const truncateFilename = (filename, maxLength = 30) => {
             </template>
           </Thinking>
         </template>
-        <template #content v-if="hasContentToShow || preparingStatusText">
+        <template #content v-if="processMode !== 'reasoning' && (hasContentToShow || preparingStatusText)">
           <div v-if="preparingStatusText" class="preparing-status-text">{{ preparingStatusText }}</div>
-          <div v-else-if="!isEditing" ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': isCollapsed }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
+          <div v-else-if="!isEditing" ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': !processMode && isCollapsed }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
             <XMarkdown :rehype-plugins-ahead="messageLinkPlugins" :markdown="renderedMarkdownContent" :is-dark="isDarkMode" :enable-latex="true"
               :mermaid-config="mermaidConfig" :default-theme-mode="isDarkMode ? 'dark' : 'light'"
               :themes="{ light: 'one-light', dark: 'vesper' }" :allow-html="true" />
@@ -1184,10 +1256,6 @@ const truncateFilename = (filename, maxLength = 30) => {
                   </div>
                 </el-collapse-item>
               </el-collapse>
-              <div v-if="toolCall.approvalStatus === 'choosing' && toolCall.choiceData" class="tool-choice-wrapper">
-                <ChoiceCard :questions="toolCall.choiceData.questions || []"
-                  @submit="(payload) => $emit('submit-choice', toolCall.id, payload)" />
-              </div>
               <div v-if="toolCall.approvalStatus === 'waiting'" class="tool-approval-actions">
                 <div class="actions-left">
                   <el-button type="primary" size="small" :icon="Check"
@@ -1202,23 +1270,12 @@ const truncateFilename = (filename, maxLength = 30) => {
             </div>
           </div>
         </template>
-        <template #footer>
+        <template v-if="processMode !== 'reasoning'" #footer>
           <div class="message-footer">
-            <div class="footer-actions">
-              <el-button :icon="DocumentCopy" @click="onCopy" size="small" circle />
-              <el-tooltip content="复制为图片" placement="top" :show-after="500">
-                  <el-button :icon="Picture" @click="onCopyImage" size="small" circle />
-                </el-tooltip>
-              <el-button v-if="isEditable" :icon="Edit" @click="emit('edit-message-requested', index)" size="small"
-                circle />
-                <el-tooltip content="Fork 会话" placement="top" :show-after="500">
-                  <el-button :icon="ForkIcon" @click="emit('fork-message', index)" size="small" circle />
-                </el-tooltip>
-              <el-button v-if="shouldShowCollapseButton" :icon="isCollapsed ? CaretBottom : CaretTop"
+            <div class="footer-actions" :class="{ 'footer-actions--ordinary': !processMode }">
+                <el-button v-if="shouldShowCollapseButton" :icon="isCollapsed ? CaretBottom : CaretTop"
                 @click="onToggleCollapse($event)" size="small" circle />
-              <el-button v-if="isLastMessage" :icon="Refresh" @click="onReAsk" size="small" circle />
-              <el-button :icon="Delete" size="small" @click="onDelete" circle />
-            </div>
+              </div>
             <span v-if="tokenUsageDisplay" class="token-usage-row">{{ tokenUsageDisplay }}</span>
           </div>
         </template>
@@ -1230,6 +1287,7 @@ const truncateFilename = (filename, maxLength = 30) => {
 <style scoped lang="less">
 /* 使用与原文件相同的样式 */
 .chat-message {
+  position: relative;
   margin: 18px 0 0 0;
   display: flex;
   flex-direction: column;
@@ -1239,7 +1297,21 @@ const truncateFilename = (filename, maxLength = 30) => {
 }
 
 
+.chat-message--process { margin-top: 3px; padding: 3px 40px 3px 5px; border-radius: 8px; }
+.chat-message--process .message-meta-header { display: none; }
+.chat-message--process .footer-actions { display: none; }
+.chat-message--process .message-files-vertical-list { display: flex; }
+.chat-message--selected { overflow: visible; }
+.chat-message--selected:not(.chat-message--process) { padding-right: 36px; }
+.message-side-actions { position: absolute; z-index: 3; top: 3px; right: 3px; display: flex; flex-direction: column; gap: 2px; padding: 3px; border-radius: 8px; border: 1px solid var(--el-border-color-light); background: var(--el-bg-color-overlay); }
+.message-side-actions button, .message-context-menu button { border: 0; background: transparent; color: var(--el-text-color-primary); cursor: pointer; border-radius: 4px; display: flex; gap: 7px; align-items: center; padding: 4px; }
+.message-side-actions button:hover, .message-context-menu button:hover, .message-context-menu button:focus-visible { background: var(--el-fill-color-light); }
+.message-context-menu { position: fixed; z-index: 2050; min-width: 150px; max-height: min(100vh, 240px); overflow: auto; padding: 4px; border-radius: 8px; border: 1px solid var(--el-border-color); background: var(--el-bg-color-overlay); box-shadow: var(--el-box-shadow); }
+.message-context-menu button { width: 100%; min-height: 29px; text-align: left; padding: 4px 8px; }
+.raw-tool-details pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .compaction-inline-badge {
+  border: 0;
   display: inline-flex;
   align-self: flex-start;
   margin-bottom: 8px;
@@ -2100,7 +2172,9 @@ html.dark .chat-message .ai-bubble {
   }
 
   &.collapsed :deep(.elx-xmarkdown-container) {
-    max-height: 3.4em;
+    line-height: 1.6;
+    max-height: 4.8em;
+    max-height: 3lh;
     position: relative;
     overflow: hidden;
     -webkit-mask-image: linear-gradient(to bottom, black 60%, transparent 100%);

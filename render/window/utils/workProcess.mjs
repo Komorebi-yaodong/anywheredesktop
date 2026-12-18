@@ -1,0 +1,87 @@
+// A view over the existing transcript, never an input to the model or to persistence.
+export function isToolAttachment(message) {
+  return message?.role === 'user' && ['view_image', 'view_pdf'].includes(message.origin)
+}
+
+function numericTime(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+function hasText(message) {
+  const content = message?.content
+  return typeof content === 'string' ? !!content.trim() : Array.isArray(content) && content.some(part =>
+    part?.type !== 'text' || !!part?.text?.trim())
+}
+
+export function projectWorkProcess(entries, activeId) {
+  const rows = []
+  const parents = new Map()
+  let group = null
+  function add(entry, mode = 'process') {
+    if (!group) {
+      group = { ...entry, viewportId: 'work:' + entry.message.id, kind: 'work', items: [] }
+      rows.push(group)
+    }
+    if (group.items.length === 0) group.startedAt = numericTime(entry.message.startTime)
+    group.items.push({ ...entry, mode })
+    const endedAt = numericTime(entry.message.endTime)
+    if (endedAt !== null) group.endedAt = endedAt
+    if (mode !== 'reasoning') parents.set(entry.message.id, group.viewportId)
+  }
+  for (const entry of entries) {
+    const { message } = entry
+    if (!message || message.role === 'system') continue
+    if (isToolAttachment(message) || ['compaction', 'tool'].includes(message.role)) {
+      add(entry)
+      continue
+    }
+    if (message.role === 'assistant') {
+      const final = (message.answerStage === 'final' && hasText(message)) || (!message.answerStage && message.id !== activeId &&
+        !message.tool_calls?.length && !['cancelled', 'error', 'thinking', 'preparing', 'requesting', 'waiting-output', 'compacting', 'retrying'].includes(message.status) &&
+        hasText(message))
+      if (!final) {
+        add(entry)
+        continue
+      }
+      const hasReasoning = typeof message.reasoning_content === 'string' && !!message.reasoning_content.trim()
+      if (hasReasoning) add(entry, 'reasoning')
+      if (group) group.finalStart = hasReasoning
+        ? numericTime(message.responseStartedAt) ?? numericTime(message.endTime) : numericTime(message.startTime)
+      group = null
+      rows.push({ ...entry, kind: 'message', hideReasoning: hasReasoning })
+      continue
+    }
+    group = null
+    rows.push({ ...entry, kind: 'message' })
+  }
+  return { rows, parents }
+}
+
+export function workProcessHeading(row, activeId, now) {
+  const last = row.items.at(-1)?.message
+  const active = last?.id === activeId && last.answerStage !== 'final'
+  const status = last?.status
+  const tools = last?.tool_calls || []
+  const tool = [...tools].reverse().find(({ approvalStatus }) =>
+    ['choosing', 'waiting', 'approved', 'executing'].includes(approvalStatus)) || tools.at(-1)
+  let text = '工作过程'
+  if (active) {
+    if (tool?.approvalStatus === 'choosing') text = '等待你的选择'
+    else if (tool?.approvalStatus === 'waiting') text = '等待批准 ' + tool.name
+    else if (tool?.name || last?.streamToolName) text = '调用 ' + (tool?.name || last.streamToolName)
+    else if (status === 'thinking') text = '正在思考'
+    else if (hasText(last)) text = typeof last.content === 'string' ? last.content :
+      last.content.filter(part => part?.type === 'text').map(part => part.text).join(' ') || '正在回复'
+    else if (status === 'compacting') text = '正在压缩上下文'
+    else text = '正在处理'
+  } else if (status === 'error') text = '执行出错'
+  else if (status === 'cancelled') text = '已中断'
+  else if (row.items.length === 1 && last?.role === 'compaction') text = '上下文压缩'
+  const start = row.startedAt ?? null
+  const end = active ? now : row.finalStart ?? row.endedAt ?? null
+  const seconds = start !== null && end !== null && end >= start ? Math.floor((end - start) / 1000) : null
+  const elapsed = seconds === null ? '' : seconds >= 3600
+    ? Math.floor(seconds / 3600) + ' 小时 ' + Math.floor(seconds % 3600 / 60) + ' 分钟'
+    : seconds >= 60 ? Math.floor(seconds / 60) + ' 分 ' + seconds % 60 + ' 秒' : seconds + ' 秒'
+  return { text, active, elapsed }
+}

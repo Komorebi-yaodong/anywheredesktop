@@ -245,6 +245,7 @@ function sanitizeEvent(event, payload) {
     // exclusively by the explicit, stable uiMessageId below.
     segmentId: text(source.segmentId, 160),
     uiMessageId: text(source.uiMessageId, 160),
+    ...(Number.isSafeInteger(source.startTime) && source.startTime > 0 ? {startTime: source.startTime} : {}),
     ...(Number.isSafeInteger(source.textOffset) && source.textOffset >= 0 ? {textOffset: source.textOffset} : {}),
     ...(Number.isSafeInteger(source.reasoningOffset) && source.reasoningOffset >= 0 ? {reasoningOffset: source.reasoningOffset} : {}),
     status: text(source.status, 80),
@@ -504,11 +505,13 @@ export function createRemoteSessionManager({
         // A tool loop creates a new Assistant bubble. Recovery state must
         // describe that current bubble, never concatenate prior reasoning.
         record.segmentId = segmentId
+        record.startTime = undefined
         record.text = ''
         record.reasoning = ''
         record.toolCalls = []
         record.truncated = false
       }
+      if (payload.startTime !== undefined) record.startTime = payload.startTime
       const append = (key, value) => {
         const combined = record[key] + value
         if (combined.length > MAX_RECOVERY_CHARS) record.truncated = true
@@ -682,7 +685,8 @@ export function createRemoteSessionManager({
         phase: writer?.compacting ? 'compacting' : null},
       control: {owner, epoch: projection.epoch, canWrite: owner === 'this_device' && Boolean(writer) && !session?.desktopTakingOver && !session?.controlTransfer && !session?.closing},
       queue: {pendingCount: (session?.pendingSends || []).filter(item => item.deviceId === safeDeviceId).length},
-      pendingChoices
+      pendingChoices,
+      supportsSendInterrupt: true
     }
   }
 
@@ -1135,7 +1139,8 @@ export function createRemoteSessionManager({
 
 
   async function send({ deviceId, requestId, params = {} } = {}) {
-    parameters(params, ['conversationId', 'text', 'uploadIds'])
+    parameters(params, ['conversationId', 'text', 'uploadIds', 'interruptRequestId'])
+    const interruptRequestId = Object.hasOwn(params, 'interruptRequestId') ? id(params.interruptRequestId, 'requestId') : ''
     const conversationId = id(params.conversationId, 'conversationId')
     if (/\.(json|db)$/i.test(conversationId)) throw remoteError('remote_conversation_id_invalid')
 
@@ -1150,7 +1155,7 @@ export function createRemoteSessionManager({
     const check = () => {assertActive(epoch, safeDeviceId); guardedCommand?.()}
     check()
     const key = requestKey(safeDeviceId, safeRequestId)
-    const fingerprint = crypto.createHash('sha256').update(JSON.stringify({ conversationId, text: body, uploadIds })).digest('hex')
+    const fingerprint = crypto.createHash('sha256').update(JSON.stringify({ conversationId, text: body, uploadIds, ...(interruptRequestId ? {interruptRequestId} : {}) })).digest('hex')
     const previous = requests.get(key)
     if (previous) {
       if (previous.fingerprint !== fingerprint) throw remoteError('remote_request_id_conflict')
@@ -1181,6 +1186,22 @@ export function createRemoteSessionManager({
         if (uploadIds.length) await uploadManager.reserveForRequest?.({deviceId: safeDeviceId, requestId: safeRequestId, uploadIds})
         session.pendingSends.push({ deviceId: safeDeviceId, requestId: safeRequestId, check: () => {assertActive(epoch, safeDeviceId); if (sessions.get(conversationId) !== session || !windowItem(session.windowRef) || session.closing) throw remoteError('remote_request_cancelled')} })
         const result = queueResult(session, record)
+        // Do not stop work until the interjection is safely reserved in FIFO.
+        // The selected request must still own the writer in this conversation.
+        // Renderer also checks the exact target, and may defer to a tool boundary.
+        if (interruptRequestId && session.activeRequestId === interruptRequestId &&
+            ['conversation.send', 'conversation.message.reask'].includes(session.activeOperation)) {
+          try {
+            check()
+            requireMobileController(session, safeDeviceId)
+            await dispatchRemoteCommandToWindow(session.windowRef, {
+              type: 'conversation.cancel', requestId: safeRequestId, targetRequestId: interruptRequestId,
+              conversationId, reason: 'interjection'
+            })
+          } catch {
+            // A lost or refused interruption never discards the accepted send.
+          }
+        }
         if (!session.activeRequestId) void dispatchNextSend(session)
         return result
       }
@@ -1636,6 +1657,7 @@ export function createRemoteSessionManager({
       windowId: record.windowRef, event: record.event, eventSequence: record.eventSequence,
       terminal: record.terminal, text: record.text, reasoning: record.reasoning,
       segmentId: record.segmentId || '', toolCalls: Array.isArray(record.toolCalls) ? record.toolCalls : [],
+      ...(record.startTime !== undefined ? {startTime: record.startTime} : {}),
       truncated: record.truncated, updatedAt: new Date(record.updatedAtMs).toISOString(),
       ...(record.terminal ? { result: { ...record.terminalPayload } } : {})
     }

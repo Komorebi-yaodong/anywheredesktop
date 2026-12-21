@@ -8,7 +8,7 @@ import DOMPurify from 'dompurify';
 import ForkIcon from './ForkIcon.vue';
 import { classifyMessageLink, preserveAngleFileDestinations, preserveLocalFileLinks } from '../utils/messageLinks.js';
 
-import { formatTimestamp, formatMessageText, sanitizeToolArgs, formatToolResult } from '../utils/formatters.js';
+import { formatTimestamp, formatMessageText, formatTokenUsageText, sanitizeToolArgs, formatToolResult } from '../utils/formatters.js';
 import { getConversationEditableText } from '../utils/conversationEditableText.js';
 import { hasInteractiveToolDetails, showConversationToolDetails } from '../utils/conversationViewport.js';
 
@@ -39,7 +39,7 @@ const props = defineProps({
   isSelected: Boolean,
 });
 
-const emit = defineEmits(['copy-text', 're-ask', 'delete-message', 'toggle-collapse', 'avatar-click', 'edit-message', 'edit-message-requested', 'fork-message', 'edit-finished', 'cancel-tool-call', 'confirm-tool', 'reject-tool', 'update-auto-approve', 'restore-compact', 'select-message', 'paste-message']);
+const emit = defineEmits(['copy-text', 're-ask', 'delete-message', 'toggle-collapse', 'avatar-click', 'edit-message', 'edit-message-requested', 'fork-message', 'edit-finished', 'cancel-tool-call', 'confirm-tool', 'reject-tool', 'update-auto-approve', 'restore-compact', 'select-message']);
 const openedToolIds = ref(new Set());
 const isToolDetailsOpen = (tool) => props.processMode ? openedToolIds.value.has(tool.id) : showConversationToolDetails(tool, openedToolIds.value, props.isAutoApprove);
 const updateToolDetails = (tool, names) => {
@@ -82,31 +82,10 @@ let copyButtonTimerId = 0;
 const isStreamingThisMessage = computed(() => Boolean(props.isLoading && props.isLastMessage));
 
 // 计算耗时或显示开始时间
-const formatTokenCount = (value) => {
-  const count = Number(value);
-  if (!Number.isFinite(count) || count < 0) return '0';
-  if (count >= 1000000) return `${(count / 1000000).toFixed(count >= 10000000 ? 1 : 2)}M`;
-  if (count >= 10000) return `${(count / 1000).toFixed(count >= 100000 ? 0 : 1)}K`;
-  return String(Math.round(count));
-};
-
 const tokenUsageDisplay = computed(() => {
   if (props.message?.role !== 'assistant') return '';
-  const usage = props.message?.tokenUsage;
-  if (!usage || typeof usage !== 'object') return '';
-
-  const promptTokens = Number(usage.prompt_tokens ?? usage.input_tokens);
-  const completionTokens = Number(usage.completion_tokens ?? usage.output_tokens);
-  const reasoningTokens = Number(usage.reasoning_tokens);
-  if (!Number.isFinite(promptTokens) && !Number.isFinite(completionTokens)) return '';
-
-  if (Number.isFinite(reasoningTokens) && reasoningTokens > 0) {
-    return `总输入 ${formatTokenCount(promptTokens)} · 思考 ${formatTokenCount(reasoningTokens)} · 输出 ${formatTokenCount(completionTokens)}`;
-  }
-
-  return `总输入 ${formatTokenCount(promptTokens)} · 输出 ${formatTokenCount(completionTokens)}`;
+  return formatTokenUsageText(props.message?.tokenUsage);
 });
-
 
 const timeDisplay = computed(() => {
   const msg = props.message;
@@ -531,6 +510,21 @@ const showBubbleLoading = computed(() => {
 });
 
 // 格式化工具参数为易读的 JSON 字符串
+const toolArgumentRows = (argsString) => {
+  try {
+    const parsed = JSON.parse(sanitizeToolArgs(argsString));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const entries = Object.entries(parsed);
+    if (!entries.length) return null;
+    return entries.map(([key, value]) => ({
+      key,
+      value: typeof value === 'string' ? value : JSON.stringify(value, null, 2),
+    }));
+  } catch {
+    return null;
+  }
+};
+
 const formatToolArgs = (argsString) => {
   try {
     const sanitized = sanitizeToolArgs(argsString);
@@ -940,7 +934,6 @@ const sourceAction = (name) => props.processMode === 'reasoning' ? name + '原�
 const actions = computed(() => [
   { name: '复制文本', icon: DocumentCopy, run: onCopy },
   { name: '复制为图片', icon: Picture, run: onCopyImage },
-  { name: '粘贴到输入框', icon: Document, run: () => emit('paste-message') },
   ...(isEditable.value ? [{ name: sourceAction('编辑'), icon: Edit, run: () => emit('edit-message-requested', props.index) }] : []),
   { name: sourceAction('分叉'), icon: ForkIcon, run: () => emit('fork-message', props.index) },
   ...(props.isLastMessage && props.processMode !== 'reasoning' && props.message.role === 'assistant' && !props.isLoading
@@ -1194,12 +1187,18 @@ const truncateFilename = (filename, maxLength = 30) => {
               </div>
               <div v-if="isToolDetailsOpen(toolCall)" class="tool-call-details">
                 <div class="tool-detail-section">
-                  <strong>参数:</strong>
-                  <pre class="custom-scrollbar"><code>{{ formatToolArgs(toolCall.args) }}</code></pre>
+                  <div class="tool-detail-label">参数</div>
+                  <div v-if="toolArgumentRows(toolCall.args)" class="tool-arg-list">
+                    <div v-for="arg in toolArgumentRows(toolCall.args)" :key="arg.key" class="tool-arg-row">
+                      <span class="tool-arg-key">{{ arg.key }}</span>
+                      <pre class="custom-scrollbar"><code>{{ arg.value }}</code></pre>
+                    </div>
+                  </div>
+                  <pre v-else class="custom-scrollbar"><code>{{ formatToolArgs(toolCall.args) }}</code></pre>
                 </div>
                 <div class="tool-detail-section"
                   v-if="toolCall.result && toolCall.result !== '等待批准...' && toolCall.result !== '执行中...'">
-                  <strong>结果:</strong>
+                  <div class="tool-detail-label">结果</div>
                   <div class="tool-result-wrapper">
                     <pre class="custom-scrollbar"><code>{{ formatToolResult(toolCall.result) }}</code></pre>
                   </div>
@@ -1252,8 +1251,8 @@ const truncateFilename = (filename, maxLength = 30) => {
   overflow: visible;
   border-radius: 8px;
   .message-meta-header { display: none; }
-  .message-wrapper { margin: 0; width: 100%; max-width: 100%; align-items: stretch; }
-  :deep(.el-bubble-content-wrapper), :deep(.el-bubble-content), .ai-bubble, .user-bubble { width: 100%; min-width: 0; box-sizing: border-box; }
+  .message-wrapper { margin: 0; width: auto; max-width: 100%; align-items: stretch; }
+  :deep(.el-bubble-content-wrapper), :deep(.el-bubble-content), .ai-bubble, .user-bubble { width: auto; max-width: 100%; min-width: 0; box-sizing: border-box; }
   :deep(.el-bubble-content-wrapper .el-bubble-content) {
     background: transparent !important;
     border: 0 !important;
@@ -1275,15 +1274,16 @@ const truncateFilename = (filename, maxLength = 30) => {
 .chat-message--process .message-files-vertical-list { display: flex; }
 .chat-message--selected { overflow: visible; }
 .chat-message--selected { z-index: 4; }
-.message-side-actions { box-shadow: var(--el-box-shadow-light); }
 @media (max-width: 540px) {
   .chat-message--joined .message-side-actions { right: -18px; }
 }
-.message-side-actions { position: absolute; z-index: 3; top: 3px; right: 3px; display: flex; flex-direction: column; gap: 2px; padding: 3px; border-radius: 8px; border: 1px solid var(--el-border-color-light); background: var(--el-bg-color-overlay); }
-.message-side-actions button, .message-context-menu button { border: 0; background: transparent; color: var(--el-text-color-primary); cursor: pointer; border-radius: 4px; display: flex; gap: 7px; align-items: center; padding: 4px; }
-.message-side-actions button:hover, .message-context-menu button:hover, .message-context-menu button:focus-visible { background: var(--el-fill-color-light); }
-.message-context-menu { position: fixed; z-index: 2050; min-width: 150px; max-height: min(100vh, 240px); overflow: auto; padding: 4px; border-radius: 8px; border: 1px solid var(--el-border-color); background: var(--el-bg-color-overlay); box-shadow: var(--el-box-shadow); }
-.message-context-menu button { width: 100%; min-height: 29px; text-align: left; padding: 4px 8px; }
+.message-side-actions { position: absolute; z-index: 3; top: 3px; right: 3px; display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--el-border-color) 68%, transparent); background: linear-gradient(145deg, color-mix(in srgb, var(--el-bg-color-overlay) 76%, transparent), color-mix(in srgb, var(--el-bg-color-overlay) 54%, transparent)); backdrop-filter: blur(20px) saturate(145%); -webkit-backdrop-filter: blur(20px) saturate(145%); box-shadow: 0 12px 32px rgba(17, 24, 39, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+.message-side-actions button, .message-context-menu button { border: 0; background: transparent; color: var(--el-text-color-primary); cursor: pointer; border-radius: 9px; display: flex; gap: 9px; align-items: center; padding: 7px; font-size: 13px; transition: background 0.16s ease, color 0.16s ease; }
+.message-side-actions button:hover, .message-context-menu button:hover, .message-context-menu button:focus-visible { background: color-mix(in srgb, var(--el-color-primary) 10%, transparent); color: var(--el-text-color-primary); }
+.message-context-menu { position: fixed; z-index: 2050; min-width: 168px; max-height: min(100vh, 260px); overflow: auto; padding: 6px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--el-border-color) 68%, transparent); background-color: var(--el-bg-color-overlay); background: linear-gradient(145deg, color-mix(in srgb, var(--el-bg-color-overlay) 76%, transparent), color-mix(in srgb, var(--el-bg-color-overlay) 54%, transparent)); backdrop-filter: blur(22px) saturate(145%); -webkit-backdrop-filter: blur(22px) saturate(145%); box-shadow: 0 18px 46px rgba(17, 24, 39, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.58); }
+.message-context-menu button { width: 100%; min-height: 34px; text-align: left; padding: 7px 10px; border-radius: 10px; }
+html.dark .message-side-actions, html.dark .message-context-menu { border-color: rgba(255, 255, 255, 0.12); background: linear-gradient(145deg, rgba(40, 44, 54, 0.78), rgba(24, 27, 35, 0.62)); box-shadow: 0 18px 44px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.1); }
+html.dark .message-side-actions button:hover, html.dark .message-context-menu button:hover, html.dark .message-context-menu button:focus-visible { background: rgba(255, 255, 255, 0.1); }
 .raw-tool-details pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .compaction-heading {
@@ -2485,51 +2485,48 @@ html.dark .stop-btn-wrapper {
 }
 
 .tool-call-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 5px 0 9px 12px;
   .tool-detail-section {
-    margin-bottom: 10px;
-
-    &:last-child {
-      margin-bottom: 0;
-    }
-
-    strong {
-      display: block;
-      margin-bottom: 5px;
-      font-size: 13px;
-      color: var(--el-text-color-secondary);
-    }
-
-    pre {
-      margin: 0;
-      padding: 8px;
-      border-radius: 6px;
-      background-color: var(--el-fill-color-light);
-      line-height: 1.6;
-      font-size: 12px;
-      white-space: pre-wrap;
-      word-break: break-all;
-
-      code {
-        font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, Courier, monospace;
-        color: var(--el-text-color-primary);
-      }
-    }
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--el-border-color) 72%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--el-fill-color-light) 72%, transparent);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  }
+  .tool-detail-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 7px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: var(--el-text-color-secondary);
+    &::before { content: ''; width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: 0.7; }
+  }
+  pre {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    max-height: 190px;
+    overflow: auto;
+    font-size: 12px;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    word-break: break-word;
+    code { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, Courier, monospace; color: var(--el-text-color-primary); }
   }
 }
-
-.tool-call-details .tool-detail-section pre {
-    border-radius: 6px;
-    padding: 0;
-}
-
-.tool-result-wrapper {
-  display: flex;
-  align-items: flex-start;
-}
-
-.tool-result-wrapper pre {
-  flex-grow: 1;
-}
+.tool-arg-list { display: flex; flex-direction: column; gap: 8px; }
+.tool-arg-row { display: flex; flex-direction: column; gap: 3px; }
+.tool-arg-key { font-size: 11px; font-weight: 600; color: var(--el-text-color-secondary); }
+.tool-result-wrapper { display: flex; align-items: flex-start; }
+.tool-result-wrapper pre { flex-grow: 1; }
 
 html.dark .stop-btn-wrapper:hover {
   background-color: rgba(245, 108, 108, 0.2);
@@ -2543,9 +2540,7 @@ html.dark .tool-approval-actions {
 }
 
 html.dark .tool-call-details {
-  .tool-detail-section pre {
-    background-color: var(--el-fill-color-darker);
-  }
+  .tool-detail-section { background: rgba(255, 255, 255, 0.055); border-color: rgba(255, 255, 255, 0.1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05); }
 }
 
 :deep(.markdown-wrapper) {

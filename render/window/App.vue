@@ -17,7 +17,7 @@ import defaultAiAvatarUrl from '../../resources/icon.png?asset';
 import defaultUserAvatarUrl from '../../build/user.png?asset';
 import TextSearchUI from './utils/TextSearchUI.js';
 import { useConversationViewport } from './utils/useConversationViewport.js';
-import { formatMessageText, formatTimestamp, sanitizeToolArgs, sanitizeToolFunctionName } from './utils/formatters.js';
+import { formatMessageText, formatTimestamp, formatTokenUsageText, sanitizeToolArgs, sanitizeToolFunctionName } from './utils/formatters.js';
 import { resolveSafeConversationMutationTarget } from './utils/conversationMessageTarget.js';
 import { createConversationMutationRecovery } from './utils/conversationDeleteRecovery.js';
 import { prepareViewImageBatch, prepareViewImagePayload, prepareDraftImageAttachment } from './utils/viewImageCompression.js';
@@ -412,8 +412,11 @@ const focusedMessageIndex = ref(null);
 const navTimelineScrollerRef = ref(null);
 
 const getLastNavigableMessageIndex = () => {
-  for (let i = chat_show.value.length - 1; i >= 0; i--) {
-    if (chat_show.value[i]?.role !== 'system') return i;
+  const rows = timelineEntries.value || [];
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    const message = row?.reply?.message || row?.message;
+    if (message?.role && message.role !== 'system') return row.index;
   }
   return null;
 };
@@ -3095,7 +3098,7 @@ const runRemoteConversationCommand = async (input = {}) => {
     if (!target || target.requestId !== command.targetRequestId) return;
     if (command.reason === 'interjection' && !canInterruptAssistantTurn()) return;
     target.__remoteCancelled = true;
-    if (loading.value) cancelAskAI();
+    if (loading.value) cancelAskAI({ interjection: command.reason === 'interjection' });
     return;
   }
   if (command.type === 'conversation.compact.cancel') {
@@ -4234,12 +4237,14 @@ const buildMissingToolAbortMessages = () => {
 // cancellation after that point are a separate terminal segment, never a second row with that ID.
 const ensureAssistantTerminalBubble = (bubbleIndex, turnMeta) => {
   const bubble = chat_show.value[bubbleIndex];
+  if (bubble && !bubble.startTime && turnMeta?.startedAt) bubble.startTime = turnMeta.startedAt;
   if (bubble && !fullHistory.value.some((message) => message?.storageId && message.storageId === bubble.storageId)) return bubbleIndex;
   chat_show.value.push({
     id: messageIdCounter.value++, storageId: createConversationStorageId(),
     role: 'assistant', content: [], reasoning_content: '', status: '', tool_calls: [], answerStage: 'process',
     aiName: bubble?.aiName || getCurrentAssistantDisplayName(),
-    voiceName: bubble?.voiceName || selectedVoice.value, startTime: Date.now()
+    voiceName: bubble?.voiceName || selectedVoice.value,
+    startTime: bubble?.startTime || turnMeta?.startedAt || Date.now()
   });
   const nextIndex = chat_show.value.length - 1;
   if (turnMeta) turnMeta.assistantMessageId = chat_show.value[nextIndex].id;
@@ -4254,7 +4259,10 @@ const finalizeCancelledAssistantTurn = (turnMeta = activeAssistantTurnMeta) => {
   const currentBubble = chat_show.value[assistantBubbleIndex];
   currentBubble.storageId = currentBubble.storageId || createConversationStorageId();
   delete currentBubble.isPreparing;
-  const finalContent = appendTerminalNoticeToAssistantContent(currentBubble.content, ASSISTANT_CANCELLED_NOTICE_MARKDOWN);
+  const interjected = Boolean(turnMeta?.interjected);
+  const finalContent = interjected
+    ? normalizeAssistantMessageContent(currentBubble.content)
+    : appendTerminalNoticeToAssistantContent(currentBubble.content, ASSISTANT_CANCELLED_NOTICE_MARKDOWN);
   const finalReasoningContent = typeof currentBubble.reasoning_content === 'string'
     ? currentBubble.reasoning_content
     : (currentBubble.reasoning_content ? String(currentBubble.reasoning_content) : '');
@@ -4263,6 +4271,7 @@ const finalizeCancelledAssistantTurn = (turnMeta = activeAssistantTurnMeta) => {
   currentBubble.content = finalContent;
   currentBubble.reasoning_content = finalReasoningContent;
   currentBubble.status = 'cancelled';
+  currentBubble.interjected = interjected;
   currentBubble.answerStage = 'process';
   currentBubble.endTime = endTime;
   currentBubble.completedTimestamp = new Date().toLocaleString('sv-SE');
@@ -5314,7 +5323,7 @@ const handleSkillSelectionConfirm = async () => {
 
 const isViewingLastMessage = computed(() => {
   if (focusedMessageIndex.value === null) return false;
-  return focusedMessageIndex.value === chat_show.value.length - 1;
+  return focusedMessageIndex.value === getLastNavigableMessageIndex();
 });
 
 const nextButtonTooltip = computed(() => {
@@ -5415,15 +5424,12 @@ const findFocusedMessageIndex = () => {
   const containerRect = container.getBoundingClientRect();
   let closestIndex = -1;
   let smallestDistance = Infinity;
-  const visibleEntries = viewportRows.value.flatMap(row => {
-    if (row.kind !== 'work') return [row];
-    const entries = expandedWork.value.has(row.id) ? row.items.filter(item => item.mode !== 'reasoning') : [];
-    return [row, ...entries, ...(row.reply ? [row.reply] : [])];
-  });
-  for (const { index, kind } of visibleEntries) {
-    const element = getMessageElementByIndex(index) ||
-      (kind === 'work' ? container.querySelector(`[data-work-index="${index}"]`) : null);
+  for (const row of viewportRows.value) {
+    const element = row.kind === 'work'
+      ? container.querySelector(`.chat-virtual-row[data-timeline-row-id="${row.id}"]`)
+      : getMessageElementByIndex(row.index);
     if (!element) continue;
+    const index = row.index;
     const messageRect = element.getBoundingClientRect();
     if (messageRect.top >= containerRect.bottom || messageRect.bottom <= containerRect.top) continue;
     const distance = Math.abs(messageRect.top - containerRect.top);
@@ -5552,25 +5558,16 @@ const handleScroll = (event) => {
 
 const navigateToPreviousMessage = () => {
   findFocusedMessageIndex();
-  const currentIndex = focusedMessageIndex.value;
-  if (currentIndex === null || currentIndex === undefined) return;
-  const container = chatContainerRef.value?.$el;
-  const element = getMessageElementByIndex(currentIndex);
-  if (!container || !element) return;
-  if (getMessageViewportOffset(container, element) < -NAVIGATION_SCROLL_ALIGNMENT_TOLERANCE) {
-    scrollToMessageByIndex(currentIndex);
-  } else if (currentIndex > 0) {
-    scrollToMessageByIndex(currentIndex - 1);
-  }
+  const current = navMessages.value.findIndex(item => item.originalIndex === focusedMessageIndex.value);
+  if (current > 0) scrollToNavMessage(navMessages.value[current - 1]);
+  else if (current === 0) scrollToNavMessage(navMessages.value[0]);
 };
 
 const navigateToNextMessage = () => {
   findFocusedMessageIndex();
-  if (focusedMessageIndex.value !== null && focusedMessageIndex.value < chat_show.value.length - 1) {
-    scrollToMessageByIndex(focusedMessageIndex.value + 1);
-  } else {
-    forceScrollToBottom();
-  }
+  const current = navMessages.value.findIndex(item => item.originalIndex === focusedMessageIndex.value);
+  if (current >= 0 && current < navMessages.value.length - 1) scrollToNavMessage(navMessages.value[current + 1]);
+  else forceScrollToBottom();
 };
 
 watch(focusedMessageIndex, (value) => {
@@ -5911,17 +5908,6 @@ const onAvatarClick = async (role, event) => {
   }, roleMessageIndices.includes(chat_show.value.length - 1));
 };
 
-const pasteTimelineClipboard = async () => {
-  if (!ensureLocalConversationWriteAccess(false)) return;
-  try {
-    const text = await window.api.readClipboardText();
-    if (typeof text === 'string' && text) prompt.value += text;
-    focusChatInputIfSafe({ cursor: 'end' });
-  } catch {
-    showDismissibleMessage.error('读取剪贴板失败');
-  }
-};
-
 const canInterruptAssistantTurn = () => loading.value && !compacting.value && !isPreparingSend.value &&
   !!activeAssistantTurnMeta && !activeAssistantTurnMeta.taskConfig && (!activeAssistantTurnMeta.inToolBatch || (pendingChoices.value.size > 0 &&
     chat_show.value.at(-1)?.tool_calls?.every(tool => tool.approvalStatus === 'choosing' || ['finished', 'rejected'].includes(tool.approvalStatus)))) &&
@@ -5939,7 +5925,7 @@ const handleSubmit = () => {
     if (!enqueueInputToBuffer()) return;
     // Keep the draft in the existing durable queue and abort through the normal
     // turn owner. The queue resumes only after the previous execution releases.
-    if (canInterruptAssistantTurn()) cancelAskAI();
+    if (canInterruptAssistantTurn()) cancelAskAI({ interjection: true });
     else showDismissibleMessage.info('消息已排队，将在本轮结束后发送');
     return;
   }
@@ -10557,6 +10543,7 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
     remoteCommand: turnRemoteCommand,
     controller: requestAbortController,
     assistantMessageId: null,
+    startedAt: turnStartedAt,
     cancellationRecorded: false,
     cancelledByUser: false,
     taskConfig: currentTaskConfig.value,
@@ -11642,7 +11629,7 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
 
 };
 
-const cancelAskAI = () => {
+const cancelAskAI = ({ interjection = false } = {}) => {
   if (!loading.value) {
     return;
   }
@@ -11652,6 +11639,7 @@ const cancelAskAI = () => {
   const requestAbortController = signalController.value;
   if (turnMeta) {
     turnMeta.cancelledByUser = true;
+    turnMeta.interjected = Boolean(interjection);
   }
 
   if (requestAbortController) {
@@ -12124,15 +12112,23 @@ const handleOpenSearch = () => {
 const TIMELINE_ROW_PX = 18;
 const timelineScrollTop = ref(0);
 const timelineClientHeight = ref(600);
-const navMessages = computed(() => renderedChatMessages.value
-  .filter(({ message }) => message?.role && message.role !== 'system')
-  .map(({ message, index }) => ({
-    id: message.id,
-    role: message.role,
-    message,
-    originalIndex: index,
-    navKind: message.role === 'compaction' ? 'compaction' : 'normal'
-  }))
+const navMessages = computed(() => timelineEntries.value
+  .filter(row => {
+    const message = row.reply?.message || row.message;
+    return message?.role && message.role !== 'system';
+  })
+  .map(row => {
+    const message = row.reply?.message || row.message;
+    return {
+      id: row.id,
+      rowId: row.id,
+      rowKind: row.kind,
+      role: message.role,
+      message,
+      originalIndex: row.index,
+      navKind: message.role === 'compaction' ? 'compaction' : 'normal'
+    };
+  })
 );
 const visibleTimelineRows = computed(() => {
   const start = Math.max(0, Math.min(navMessages.value.length - 1, Math.floor(timelineScrollTop.value / TIMELINE_ROW_PX) - 6));
@@ -12206,6 +12202,33 @@ const getMessagePreviewText = (message) => {
 };
 
 // 2. 滚动到指定消息
+const scrollToNavMessage = async (nav) => {
+  if (!nav) return false;
+  if (nav.rowKind !== 'work') return scrollToMessageByIndex(nav.originalIndex);
+  cancelConversationStartJump();
+  const requestId = ++navigationScrollRequestId;
+  isSticky.value = false;
+  isAtBottom.value = false;
+  showScrollToBottomButton.value = true;
+  if (!chatViewport.reveal(nav.rowId)) return false;
+  await nextTick();
+  const container = chatContainerRef.value?.$el;
+  const element = container?.querySelector(`.chat-virtual-row[data-timeline-row-id="${nav.rowId}"]`);
+  if (container && element && requestId === navigationScrollRequestId) {
+    const viewportOffset = getMessageViewportOffset(container, element);
+    if (Math.abs(viewportOffset) > NAVIGATION_SCROLL_ALIGNMENT_TOLERANCE) {
+      withTemporaryAutoScroll(container, () => {
+        container.scrollTop = getContainerRelativeScrollTop(container, element);
+        lastKnownChatScrollTop = container.scrollTop;
+      });
+    }
+    focusedMessageIndex.value = nav.originalIndex;
+    centerActiveNavNode(nav.originalIndex);
+    return true;
+  }
+  return false;
+};
+
 const scrollToMessageByIndex = async (index) => {
   cancelConversationStartJump();
   const targetId = chat_show.value[index]?.id;
@@ -12281,7 +12304,7 @@ const scrollToMessageByIndex = async (index) => {
             @pointerdown="markUserScrollIntent" @scroll="handleScroll">
             <div class="chat-virtual-stage" :style="{height: `${viewportHeight}px`}">
             <div v-for="row in viewportRows" :key="row.id" :ref="el => chatViewport.setRow(row.id, el)"
-              class="chat-virtual-row" :class="{ 'chat-virtual-row--selected': selectedTimelineMessageId === row.reply?.message.id || selectedTimelineMessageId === row.message.id || row.items?.some(entry => entry.message.id === selectedTimelineMessageId) }" :style="{top: `${row.top}px`}">
+              :data-timeline-row-id="row.id" class="chat-virtual-row" :class="{ 'chat-virtual-row--selected': selectedTimelineMessageId === row.reply?.message.id || selectedTimelineMessageId === row.message.id || row.items?.some(entry => entry.message.id === selectedTimelineMessageId) }" :style="{top: `${row.top}px`}">
             <div :class="{ 'assistant-turn': row.kind === 'work' }">
               <header v-if="row.kind === 'work'" class="turn-author">
                 <img :src="AIAvart" alt="AI" @click="onAvatarClick('assistant', $event)" />
@@ -12308,7 +12331,7 @@ const scrollToMessageByIndex = async (index) => {
                   :is-loading="loading" :is-auto-approve="isAutoApproveTools" :is-dark-mode="currentConfig.isDarkMode"
                   :user-avatar="UserAvart" :user-nickname="userNickname" :ai-avatar="AIAvart"
                   :is-selected="selectedTimelineMessageId === message.id && selectedTimelineMode === mode"
-                  @select-message="selectTimelineMessage(message.id, mode)" @paste-message="pasteTimelineClipboard"
+                  @select-message="selectTimelineMessage(message.id, mode)"
                   @update-auto-approve="handleToggleAutoApprove" @confirm-tool="handleToolApproval" @reject-tool="handleToolApproval"
                   @delete-message="handleDeleteMessage" @copy-text="handleCopyText" @re-ask="handleReAsk"
                   @fork-message="onForkMessage" @edit-message-requested="handleEditStart" @edit-finished="handleEditEnd"
@@ -12321,12 +12344,13 @@ const scrollToMessageByIndex = async (index) => {
               :index="row.reply.index" :is-last-message="row.reply.index === chat_show.length - 1" :is-loading="loading"
               :user-avatar="UserAvart" :user-nickname="userNickname" :ai-avatar="AIAvart" :is-collapsed="isCollapsed(row.reply.index)"
               :hide-reasoning="row.reply.hideReasoning" :is-selected="selectedTimelineMessageId === row.reply.message.id && !selectedTimelineMode"
-              @select-message="selectTimelineMessage(row.reply.message.id)" @paste-message="pasteTimelineClipboard"
+              @select-message="selectTimelineMessage(row.reply.message.id)"
               :is-dark-mode="currentConfig.isDarkMode" @delete-message="handleDeleteMessage" @copy-text="handleCopyText"
               @re-ask="handleReAsk" @toggle-collapse="handleToggleCollapse" @show-system-prompt="handleShowSystemPrompt"
               @avatar-click="onAvatarClick" @fork-message="onForkMessage" @edit-message-requested="handleEditStart" @edit-finished="handleEditEnd"
               @edit-message="handleEditMessage" @cancel-tool-call="handleCancelToolCall"
               @restore-compact="handleRestoreCompact" />
+              <div v-if="row.kind === 'work' && row.tokenUsage && !row.reply?.message.tokenUsage" class="turn-token-usage">{{ formatTokenUsageText(row.tokenUsage) }}</div>
               </div>
             </div>
             </div>
@@ -12364,7 +12388,7 @@ const scrollToMessageByIndex = async (index) => {
             <div ref="navTimelineScrollerRef" class="timeline-scroller no-scrollbar" @scroll.passive="syncTimelineViewport($event.currentTarget)">
               <div class="timeline-virtual-stage" :style="{height: `${navMessages.length * TIMELINE_ROW_PX}px`}">
               <div v-for="msg in visibleTimelineRows" :key="msg.id" class="timeline-node-wrapper" :style="{top: `${msg.top}px`}"
-                :data-original-index="msg.originalIndex" @click="scrollToMessageByIndex(msg.originalIndex)">
+                :data-original-index="msg.originalIndex" @click="scrollToNavMessage(msg)">
                 <el-tooltip :content="getMessagePreviewText(msg.message)" placement="left" :show-after="200" :enterable="false"
                   effect="dark">
                   <div class="timeline-node" :class="[
@@ -13983,27 +14007,21 @@ html.dark .app-container :deep(.recording-status-text) {
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
 }
 
-.app-container :deep(.el-thinking .trigger),
-.app-container :deep(.tool-collapse .el-collapse-item__header),
-.app-container :deep(.tool-call-details .tool-detail-section pre) {
+.app-container :deep(.el-thinking .trigger) {
   background-color: rgba(255, 255, 255, 0.42) !important;
   backdrop-filter: blur(16px) saturate(145%) !important;
   -webkit-backdrop-filter: blur(16px) saturate(145%) !important;
 }
 
-html:not(.dark) .app-container :deep(.el-thinking .trigger),
-html:not(.dark) .app-container :deep(.tool-call-details .tool-detail-section pre) {
+html:not(.dark) .app-container :deep(.el-thinking .trigger) {
   border-color: rgba(255, 255, 255, 0.28) !important;
 }
 
-html.dark .app-container :deep(.el-thinking .trigger),
-html.dark .app-container :deep(.tool-collapse .el-collapse-item__header),
-html.dark .app-container :deep(.tool-call-details .tool-detail-section pre) {
+html.dark .app-container :deep(.el-thinking .trigger) {
   background-color: rgba(0, 0, 0, 0.3) !important;
 }
 
-html.dark .app-container :deep(.el-thinking .trigger),
-html.dark .app-container :deep(.tool-call-details .tool-detail-section pre) {
+html.dark .app-container :deep(.el-thinking .trigger) {
   border-color: rgba(255, 255, 255, 0.08) !important;
 }
 
@@ -14025,6 +14043,8 @@ html.dark .app-container :deep(.tool-call-details .tool-detail-section pre) {
 .chat-virtual-row--selected { z-index: 2; }
 .assistant-turn {
   margin: 18px 5% 0;
+  width: fit-content;
+  max-width: 90%;
   color: var(--chat-ink, var(--el-text-color-primary));
 }
 .turn-author {
@@ -14038,11 +14058,33 @@ html.dark .app-container :deep(.tool-call-details .tool-detail-section pre) {
   time { display: block; font-size: 11px; color: var(--chat-ink-secondary); margin-top: 2px; }
 }
 .turn-surface {
-  background: color-mix(in srgb, var(--el-bg-color) 68%, transparent);
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: max-content;
+  min-width: min(420px, 90vw);
+  max-width: 100%;
+  box-sizing: border-box;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.58) 0%, rgba(255, 255, 255, 0.34) 100%);
   border: 1px solid var(--chat-surface-edge, var(--el-border-color-light));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 10px 28px rgba(31, 35, 45, 0.08);
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
   border-radius: 7px 20px 20px 20px;
   padding: 9px 16px;
-  min-width: 0;
+}
+html.dark .turn-surface {
+  background: linear-gradient(180deg, rgba(34, 37, 45, 0.7) 0%, rgba(17, 18, 22, 0.52) 100%);
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+.turn-token-usage {
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--chat-ink-secondary, var(--el-text-color-secondary));
+  white-space: nowrap;
+  user-select: none;
+  padding-top: 6px;
 }
 .work-process-toggle {
   display: flex;

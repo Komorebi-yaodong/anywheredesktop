@@ -32,7 +32,7 @@ const fixture = [
   { id: 4, role: 'compaction', summary: 'Fixture compaction summary', content: 'Fixture compaction summary', endTime: base + 13000 },
   { id: 5, role: 'user', content: 'Fixture user interjects' },
   { id: 6, role: 'assistant', answerStage: 'process', content: 'Fixture resumed work', startTime: base + 15000, endTime: base + 22000 },
-  { id: 7, role: 'assistant', answerStage: 'final', content: Array.from({ length: 8 }, (_, i) => 'Fixture final reply line ' + i).join('<br>'), startTime: base + 22500, endTime: base + 24000 }
+  { id: 7, role: 'assistant', answerStage: 'final', content: ['Fixture final reply line 0 ' + 'long content '.repeat(18), ...Array.from({ length: 7 }, (_, i) => 'Fixture final reply line ' + (i + 1))].join('<br>'), startTime: base + 22500, endTime: base + 24000, tokenUsage: {prompt_tokens: 153000, completion_tokens: 44} }
 ]
 const fixtureModule = `
 const fixture = ${JSON.stringify(fixture)};
@@ -184,6 +184,11 @@ try {
   assert.match(initialOrder[3], /工作了[\s\S]*Fixture final reply/)
   assert.equal(await evaluate(`document.querySelectorAll('.chat-virtual-row:last-child .turn-author').length`), 1)
   assert.equal(await evaluate(`document.querySelectorAll('.chat-virtual-row:last-child .turn-surface > .chat-message--joined').length`), 1)
+  assert.equal(await evaluate(`document.querySelectorAll('.timeline-node').length`), 4, 'one navigation node per visible bubble')
+  assert.ok(await evaluate(`(() => { const b = document.querySelector('.turn-surface').getBoundingClientRect(); const r = document.querySelector('.chat-virtual-row').getBoundingClientRect(); return b.width < r.width - 40 && b.width >= 400; })()`), 'Bubble should fit its content without becoming cramped')
+  assert.ok(await evaluate(`document.querySelector('.chat-virtual-row:last-child .turn-surface').getBoundingClientRect().width > document.querySelector('.chat-virtual-row:nth-child(2) .turn-surface').getBoundingClientRect().width + 100`), 'Long content should expand the bubble beyond the compact width')
+  assert.match(await evaluate(`getComputedStyle(document.querySelector('.turn-surface')).backdropFilter`), /blur/)
+  await wait('document.body.innerText.includes("当前上下文 153K · 输出 44")', 'Latest context usage is missing from the bubble footer')
   await click('.chat-virtual-row:last-child .footer-actions--ordinary button')
   const lineRatio = await wait(`(() => {
     const e = document.querySelector('.chat-virtual-row:last-child .markdown-wrapper.collapsed .elx-xmarkdown-container');
@@ -213,7 +218,7 @@ try {
     const label = header.querySelector('.compaction-inline-badge').getBoundingClientRect();
     const restore = header.querySelector('.compaction-restore-btn').getBoundingClientRect();
     const source = header.closest('.chat-message--process').getBoundingClientRect();
-    return Math.abs(restore.right - source.right) < 2 && label.right < restore.left &&
+    return Math.abs(restore.right - header.getBoundingClientRect().right) < 2 && label.right < restore.left &&
       Math.abs((restore.top + restore.bottom - label.top - label.bottom) / 2) < 2;
   })()`), true, 'Restore must align with the far right of the compaction heading')
   const messageSelector = '.work-process .chat-message--process:has(.tool-calls-container)'
@@ -242,7 +247,9 @@ try {
   await evaluate(`document.querySelector('${messageSelector}').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, clientX: 160, clientY: 180, button: 2}))`)
   await wait('document.querySelector(".message-context-menu")', 'Right-click did not open message menu')
   const actions = await evaluate('[...document.querySelectorAll(".message-context-menu button")].map(e => e.innerText)')
-  assert.ok(['复制文本', '复制为图片', '粘贴到输入框', '编辑', '分叉', '删除'].every(item => actions.some(action => action.includes(item))), actions.join(', '))
+  assert.ok(['复制文本', '复制为图片', '编辑', '分叉', '删除'].every(item => actions.some(action => action.includes(item))), actions.join(', '))
+  assert.ok(!actions.some(action => action.includes('粘贴')), 'Paste action was never part of the original message menu')
+  assert.match(await evaluate(`getComputedStyle(document.querySelector('.message-context-menu')).backdropFilter`), /blur/)
   assert.ok(!actions.some(action => action.includes('重问')), 'Only the last message may be retried')
   if (process.env.WORK_PREVIEW) {
     const { writeFile } = await import('node:fs/promises')
@@ -254,8 +261,6 @@ try {
   assert.match(copied, /Fixture process text/)
   assert.doesNotMatch(copied, /Fixture tool attachment|Fixture final reply/)
   await wait(`document.querySelector('${messageSelector} .message-side-actions')`, 'Missing selected actions')
-  await click(messageSelector + ' .message-side-actions [aria-label="粘贴到输入框"]')
-  await wait('[...document.querySelectorAll("textarea, [contenteditable=true]")].some(e => (e.value || e.innerText).includes("Fixture pasted text"))', 'Paste did not populate the chat composer')
   await click('.work-process-toggle')
   await evaluate('window.fixtureState.ask(); void 0')
   await wait('document.querySelector(".work-choice-dialog")?.innerText.includes("Fixture live question")', 'Pending question is not visible independently of collapsed work process')

@@ -25,7 +25,7 @@ export function projectWorkProcess(entries, activeId) {
     if (group.items.length === 0) group.startedAt = numericTime(entry.message.startTime)
     group.items.push({ ...entry, mode })
     const endedAt = numericTime(entry.message.endTime)
-    if (endedAt !== null) group.endedAt = endedAt
+    if (endedAt !== null) group.endedAt = Math.max(group.endedAt ?? 0, endedAt)
     if (mode !== 'reasoning') parents.set(entry.message.id, group.viewportId)
   }
   for (const entry of entries) {
@@ -65,11 +65,13 @@ export function buildTurnRows(rows) {
     const previous = turns.at(-1)
     if (previous?.kind === 'work' && !previous.reply && row.kind === 'message' && row.message.role === 'assistant') {
       previous.reply = row
+      previous.tokenUsage = row.message?.tokenUsage || previous.tokenUsage
     } else if (row.kind === 'work') {
       const identity = row.items.find(item => item.message.role === 'assistant')?.message || row.message
-      turns.push({ ...row, identity })
+      const tokenUsage = [...row.items].reverse().find(item => item.message?.tokenUsage)?.message.tokenUsage
+      turns.push({ ...row, identity, tokenUsage })
     } else {
-      turns.push({ ...row, reply: row })
+      turns.push({ ...row, reply: row, tokenUsage: row.message?.tokenUsage })
     }
   }
   return turns
@@ -93,7 +95,7 @@ export function workProcessHeading(row, activeId, now) {
     else if (status === 'compacting') text = '正在压缩上下文'
     else text = '正在处理'
   } else if (status === 'error') text = '执行出错'
-  else if (status === 'cancelled') text = '已中断'
+  else if (status === 'cancelled' && !last?.interjected) text = '已中断'
   else if (row.items.length === 1 && last?.role === 'compaction') text = '上下文压缩'
   const start = row.startedAt ?? null
   const end = active ? now : row.finalStart ?? row.endedAt ?? null

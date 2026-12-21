@@ -144,3 +144,26 @@ export const formatToolResult = (resultString) => {
     // 默认返回原字符串
     return str;
 };
+
+/** Format the latest usage for the footer of an assistant bubble. */
+export const formatTokenCount = (value) => {
+    const count = Number(value);
+    if (!Number.isFinite(count) || count < 0) return '0';
+    if (count >= 1000000) return `${(count / 1000000).toFixed(count >= 10000000 ? 1 : 2)}M`;
+    if (count >= 10000) return `${(count / 1000).toFixed(count >= 100000 ? 0 : 1)}K`;
+    return String(Math.round(count));
+};
+
+export const formatTokenUsageText = (usage) => {
+    if (!usage || typeof usage !== 'object') return '';
+    const promptTokens = Number(usage.prompt_tokens ?? usage.input_tokens);
+    const completionTokens = Number(usage.completion_tokens ?? usage.output_tokens);
+    const reasoningTokens = Number(usage.reasoning_tokens);
+    if (!Number.isFinite(promptTokens) && !Number.isFinite(completionTokens)) return '';
+    const context = formatTokenCount(Number.isFinite(promptTokens) ? promptTokens : 0);
+    const output = formatTokenCount(Number.isFinite(completionTokens) ? completionTokens : 0);
+    if (Number.isFinite(reasoningTokens) && reasoningTokens > 0) {
+        return `当前上下文 ${context} · 思考 ${formatTokenCount(reasoningTokens)} · 输出 ${output}`;
+    }
+    return `当前上下文 ${context} · 输出 ${output}`;
+};

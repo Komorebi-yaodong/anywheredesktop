@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { projectWorkProcess, workProcessHeading } from '../render/window/utils/workProcess.mjs'
+import { buildTurnRows, projectWorkProcess, workProcessHeading } from '../render/window/utils/workProcess.mjs'
 import { buildConversationLayout } from '../render/window/utils/conversationViewport.js'
 
 function view(messages, active) {
@@ -53,4 +53,12 @@ test('elapsed work does not guess start when the first historical entry lacks a 
   assert.equal(workProcessHeading(noStart, null, 9999).elapsed, '')
   const mediaTail = view([tool(1, { startTime: 2000, endTime: 5000 }), user(2, { origin: 'view_image' }), user(3)]).rows[0]
   assert.equal(workProcessHeading(mediaTail, null, 9999).elapsed, '3 秒')
+})
+
+test('interjected cancellation keeps elapsed work and latest context usage without a cancel notice', () => {
+  const interrupted = ai(2, {status: 'cancelled', interjected: true, startTime: 1000, endTime: 4000, tokenUsage: {prompt_tokens: 153000, completion_tokens: 44}})
+  const result = view([user(1), interrupted])
+  assert.equal(workProcessHeading(result.rows[1], null, 9999).text, '工作过程')
+  assert.equal(workProcessHeading(result.rows[1], null, 9999).elapsed, '3 秒')
+  assert.equal(buildTurnRows(result.rows)[1].tokenUsage.prompt_tokens, 153000)
 })

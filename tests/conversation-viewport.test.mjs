@@ -59,11 +59,13 @@ const message = await readFile(
   new URL('../render/window/components/ChatMessage.vue', import.meta.url),
   'utf8'
 )
-assert.match(app, /v-for="\{ id, message, index, top \} in viewportRows"/)
+assert.match(app, /v-for="row in viewportRows" :key="row\.id" :ref="el => chatViewport\.setRow\(row\.id, el\)"/)
 assert.match(app, /await scrollToMessageByIndex\(index\)/)
 assert.match(app, /render\(null, source\)/)
 assert.match(message, /v-if="isToolDetailsOpen\(toolCall\)" class="tool-call-details"/)
-assert.match(message, /v-if="toolCall\.approvalStatus === 'choosing' && toolCall\.choiceData"/)
+assert.match(app, /v-if="pendingChoice && hiddenChoiceId !== pendingChoice.id"\s+class="work-choice-dialog"/)
+assert.match(app, /handleChoiceSubmit\(pendingChoice.id, payload\)/)
+assert.doesNotMatch(message, /<ChoiceCard\s/)
 console.log(
   `PASS 10,000 rows, at most ${peak} mounted with two pins; pagination anchor and tool detail guards`
 )

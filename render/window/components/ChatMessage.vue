@@ -1,11 +1,10 @@
 <script setup>
 import { computed, ref, nextTick, watch, onMounted, onBeforeUnmount } from 'vue';
-import { Bubble, Thinking, XMarkdown } from 'vue-element-plus-x';
+import { Bubble, XMarkdown } from 'vue-element-plus-x';
 import { ElTooltip, ElButton, ElInput, ElCollapse, ElCollapseItem, ElIcon, ElCheckbox, ElTag, ElMessage } from 'element-plus';
 import { DocumentCopy, Refresh, Delete, Document, CaretTop, CaretBottom, Edit, Check, Close, CloseBold, Picture } from '@element-plus/icons-vue';
 import 'katex/dist/katex.min.css';
 import DOMPurify from 'dompurify';
-import ChoiceCard from './ChoiceCard.vue';
 import ForkIcon from './ForkIcon.vue';
 import { classifyMessageLink, preserveAngleFileDestinations, preserveLocalFileLinks } from '../utils/messageLinks.js';
 
@@ -34,13 +33,17 @@ const props = defineProps({
   isCollapsed: Boolean,
   isDarkMode: Boolean,
   isAutoApprove: Boolean,
+  processMode: String,
+  joined: Boolean,
+  hideReasoning: Boolean,
+  isSelected: Boolean,
 });
 
-const emit = defineEmits(['copy-text', 're-ask', 'delete-message', 'toggle-collapse', 'avatar-click', 'edit-message', 'edit-message-requested', 'fork-message', 'edit-finished', 'cancel-tool-call', 'confirm-tool', 'reject-tool', 'update-auto-approve', 'submit-choice', 'restore-compact']);
+const emit = defineEmits(['copy-text', 're-ask', 'delete-message', 'toggle-collapse', 'avatar-click', 'edit-message', 'edit-message-requested', 'fork-message', 'edit-finished', 'cancel-tool-call', 'confirm-tool', 'reject-tool', 'update-auto-approve', 'restore-compact', 'select-message', 'paste-message']);
 const openedToolIds = ref(new Set());
-const isToolDetailsOpen = (tool) => showConversationToolDetails(tool, openedToolIds.value, props.isAutoApprove);
+const isToolDetailsOpen = (tool) => props.processMode ? openedToolIds.value.has(tool.id) : showConversationToolDetails(tool, openedToolIds.value, props.isAutoApprove);
 const updateToolDetails = (tool, names) => {
-  if (!props.isAutoApprove && hasInteractiveToolDetails(tool)) return;
+  if (!props.processMode && !props.isAutoApprove && hasInteractiveToolDetails(tool)) return;
   if (names.includes(tool.id)) openedToolIds.value.add(tool.id);
   else openedToolIds.value.delete(tool.id);
 };
@@ -55,15 +58,13 @@ const markdownRootRef = ref(null);
 watch(() => props.message?.expanded, (expanded) => {
   if (props.message?.role === 'compaction') {
     // undefined/null → 默认折叠；仅显式 true 才展开
-    isCompactionExpanded.value = expanded === true;
+    isCompactionExpanded.value = !props.processMode && expanded === true;
   }
 }, { immediate: true });
 
 const toggleCompactionExpanded = () => {
   isCompactionExpanded.value = !isCompactionExpanded.value;
-  if (props.message && typeof props.message === 'object') {
-    props.message.expanded = isCompactionExpanded.value;
-  }
+
 };
 
 const formatArchivedPreview = (message = {}) => {
@@ -174,7 +175,9 @@ const waitForScreenshotImages = async (container) => {
     }
 
     return new Promise((resolve) => {
+      const timer = setTimeout(() => done(), 1600);
       const done = () => {
+        clearTimeout(timer);
         img.onload = null;
         img.onerror = null;
         resolve();
@@ -205,7 +208,7 @@ const applyMessageScreenshotStyles = (clone, theme, role = 'assistant') => {
     }
   });
 
-  clone.querySelectorAll('.message-footer').forEach((footer) => footer.remove());
+  clone.querySelectorAll('.message-footer, .compaction-restore-btn').forEach((footer) => footer.remove());
   clone.querySelectorAll('.markdown-wrapper').forEach((markdownWrapper) => {
     markdownWrapper.style.height = 'auto';
     markdownWrapper.style.maxHeight = 'none';
@@ -453,7 +456,21 @@ const onCopyImage = async () => {
         background: ${theme.background};
       `;
 
-      const clone = messageWrapperRef.value.cloneNode(true);
+      // The collapsed compaction preview deliberately does not mount Markdown.
+      // Mount it for one clone operation, then restore exactly the previous state.
+      const captureCompaction = props.message.role === 'compaction' && !isCompactionExpanded.value;
+      const captureReasoning = props.processMode === 'reasoning' && !isThinkingExpanded.value;
+      let clone;
+      try {
+        if (captureCompaction) isCompactionExpanded.value = true;
+        if (captureReasoning) isThinkingExpanded.value = true;
+        if (captureCompaction || captureReasoning) await nextTick();
+        clone = messageWrapperRef.value?.cloneNode(true);
+      } finally {
+        if (captureCompaction) isCompactionExpanded.value = false;
+        if (captureReasoning) isThinkingExpanded.value = false;
+      }
+      if (!clone) throw new Error('message_snapshot_unavailable');
       applyMessageScreenshotStyles(clone, theme, role);
       forceScreenshotExportStyles(clone, theme);
       wrapper.appendChild(clone);
@@ -680,8 +697,9 @@ const formatMessageFile = (content) => {
 };
 
 const isEditable = computed(() => {
-  if (props.message.role === 'assistant' && isStreamingThisMessage.value) return false;
-  if (props.message.role === 'user') return props.message.origin !== 'view_image';
+  if (['compaction', 'tool'].includes(props.message.role) || (props.message.role === 'assistant' && isStreamingThisMessage.value)) return false;
+  if (props.message.role === 'user') return true;
+  if (props.message.role === 'assistant' && props.processMode === 'process' && props.message.tool_calls?.length) return true;
   const content = props.message.content;
   if (typeof content === 'string') return true;
   if (Array.isArray(content)) {
@@ -887,8 +905,8 @@ watch(() => props.message?.id, () => {
   isThinkingExpanded.value = false;
 });
 
-const collapseThinking = () => {
-  isThinkingExpanded.value = false;
+const toggleTool = (tool) => {
+  updateToolDetails(tool, isToolDetailsOpen(tool) ? [] : [tool.id]);
 };
 
 const hasContentToShow = computed(() => {
@@ -898,19 +916,64 @@ const hasContentToShow = computed(() => {
 });
 
 const shouldShowCollapseButton = computed(() => {
+  if (props.processMode) return false;
   if (!props.isLastMessage) return true;
   if (props.isLastMessage) return !props.isLoading;
   return false;
 });
 
 const onCopy = () => {
-  if (props.isLoading && props.isLastMessage) return;
-  emit('copy-text', formatMessageText(props.message.content), props.index);
+  const message = props.message;
+  const text = props.processMode === 'reasoning' ? reasoningContent.value
+    : message.role === 'compaction' ? message.summary || formatMessageText(message.content)
+    : [formatMessageText(message.content), ...(message.tool_calls || []).map(tool =>
+      [tool.name, tool.args && formatToolArgs(tool.args), tool.result && formatToolResult(tool.result)].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n');
+  emit('copy-text', text, props.index);
 };
 const onReAsk = () => emit('re-ask', props.message?.id);
 const onDelete = () => emit('delete-message', props.index);
 const onToggleCollapse = (event) => emit('toggle-collapse', props.index, event);
 const onAvatarClick = (role, event) => emit('avatar-click', role, event);
+const contextPosition = ref(null);
+const contextMenuRef = ref(null);
+const sourceAction = (name) => props.processMode === 'reasoning' ? name + '原消息' : name;
+const actions = computed(() => [
+  { name: '复制文本', icon: DocumentCopy, run: onCopy },
+  { name: '复制为图片', icon: Picture, run: onCopyImage },
+  { name: '粘贴到输入框', icon: Document, run: () => emit('paste-message') },
+  ...(isEditable.value ? [{ name: sourceAction('编辑'), icon: Edit, run: () => emit('edit-message-requested', props.index) }] : []),
+  { name: sourceAction('分叉'), icon: ForkIcon, run: () => emit('fork-message', props.index) },
+  ...(props.isLastMessage && props.processMode !== 'reasoning' && props.message.role === 'assistant' && !props.isLoading
+    ? [{ name: '重问', icon: Refresh, run: onReAsk }] : []),
+  { name: sourceAction('删除'), icon: Delete, run: onDelete },
+]);
+const showContextMenu = async (event) => {
+  if (event.target.closest('textarea, input, a')) return;
+  event.preventDefault();
+  contextPosition.value = {
+    left: Math.max(0, Math.min(event.clientX, window.innerWidth - 160)),
+    top: Math.max(0, Math.min(event.clientY, window.innerHeight - 240)),
+  };
+  emit('select-message');
+  await nextTick();
+  contextMenuRef.value?.querySelector('button')?.focus();
+};
+const runAction = (action) => {
+  contextPosition.value = null;
+  action.run();
+};
+watch(contextPosition, (position, _old, cleanup) => {
+  if (!position) return;
+  const close = event => {
+    if (!contextMenuRef.value?.contains(event.target)) contextPosition.value = null;
+  };
+  window.addEventListener('pointerdown', close, true);
+  cleanup(() => window.removeEventListener('pointerdown', close, true));
+});
+const selectMessage = (event) => {
+  if (!event.target.closest('a, button, input, textarea, video, audio, img, .inline-code-tag') &&
+    !window.getSelection()?.toString()) emit('select-message');
+};
 
 const messageLinkPlugins = [preserveLocalFileLinks];
 const linkFailureMessages = {
@@ -956,7 +1019,22 @@ const truncateFilename = (filename, maxLength = 30) => {
 </script>
 
 <template>
-  <div class="chat-message" v-if="message.role !== 'system'">
+  <div class="chat-message" v-if="message.role !== 'system'" :data-source-index="index"
+    :class="{ 'chat-message--process': processMode, 'chat-message--joined': joined || processMode, 'chat-message--selected': isSelected }"
+    @click="selectMessage" @contextmenu="showContextMenu">
+    <div v-if="isSelected && !contextPosition" class="message-side-actions" aria-label="消息操作">
+      <button v-for="action in actions" :key="action.name" type="button" :title="action.name" :aria-label="action.name"
+        @click.stop="runAction(action)"><el-icon><component :is="action.icon" /></el-icon></button>
+    </div>
+    <Teleport to="body">
+      <div v-if="contextPosition" ref="contextMenuRef" class="message-context-menu" aria-label="消息操作"
+        :style="{left: contextPosition.left + 'px', top: contextPosition.top + 'px'}"
+        @keydown.esc.stop="contextPosition = null">
+        <button v-for="action in actions" :key="action.name" type="button" @click.stop="runAction(action)">
+          <el-icon><component :is="action.icon" /></el-icon>{{ action.name }}
+        </button>
+      </div>
+    </Teleport>
 
     <!-- 压缩消息：样式对齐普通 AI 消息，默认折叠摘要，可展开；不可编辑 -->
     <div v-if="message.role === 'compaction'" class="message-wrapper ai-wrapper" ref="messageWrapperRef">
@@ -976,42 +1054,23 @@ const truncateFilename = (filename, maxLength = 30) => {
         </div>
       </div>
 
-      <Bubble class="ai-bubble" placement="start" shape="corner" maxWidth="100%">
-        <template #content>
-          <div ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': !isCompactionExpanded }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
-            <div class="compaction-inline-badge" @click.stop="toggleCompactionExpanded">上下文已压缩</div>
-            <XMarkdown :rehype-plugins-ahead="messageLinkPlugins"
-              :markdown="message.summary || (typeof message.content === 'string' ? message.content : '会话上下文已压缩为摘要。')"
-              :is-dark="isDarkMode"
-              :enable-latex="true"
-              :mermaid-config="mermaidConfig"
-              :default-theme-mode="isDarkMode ? 'dark' : 'light'"
-              :themes="{ light: 'one-light', dark: 'vesper' }"
-              :allow-html="true"
-            />
-          </div>
-        </template>
-        <template #footer>
-          <div class="message-footer compaction-footer">
-            <div class="compaction-footer-row">
-              <el-button size="small" circle @click="toggleCompactionExpanded">
-                <el-icon>
-                  <component :is="isCompactionExpanded ? CaretTop : CaretBottom" />
-                </el-icon>
-              </el-button>
-              <button
-                v-if="message.canRestore !== false"
-                type="button"
-                class="compaction-restore-btn"
-                @click="emit('restore-compact', message)"
-              >
-                <span class="compaction-restore-icon">↺</span>
-                <span>恢复压缩前</span>
-              </button>
-            </div>
-          </div>
-        </template>
-      </Bubble>
+      <div class="compaction-heading">
+        <button type="button" class="step-toggle compaction-inline-badge" :aria-expanded="isCompactionExpanded"
+          @click.stop="toggleCompactionExpanded">
+          <span class="step-arrow" aria-hidden="true"></span>上下文已压缩
+        </button>
+        <button v-if="message.canRestore !== false && (!processMode || isCompactionExpanded)"
+          type="button" class="compaction-restore-btn" @click.stop="emit('restore-compact', message)">
+          <span aria-hidden="true">↺</span>恢复压缩前
+        </button>
+      </div>
+      <div ref="markdownRootRef" class="markdown-wrapper" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
+        <XMarkdown v-if="isCompactionExpanded" :rehype-plugins-ahead="messageLinkPlugins"
+          :markdown="message.summary || (typeof message.content === 'string' ? message.content : '会话上下文已压缩为摘要。')"
+          :is-dark="isDarkMode" :enable-latex="true" :mermaid-config="mermaidConfig"
+          :default-theme-mode="isDarkMode ? 'dark' : 'light'"
+          :themes="{ light: 'one-light', dark: 'vesper' }" :allow-html="true" />
+      </div>
     </div>
 
     <!-- 用户消息 -->
@@ -1027,9 +1086,9 @@ const truncateFilename = (filename, maxLength = 30) => {
           class="chat-avatar-top user-avatar">
       </div>
 
-      <Bubble class="user-bubble" placement="end" shape="corner" maxWidth="100%">
+      <Bubble class="user-bubble" :placement="processMode ? 'start' : 'end'" shape="corner" maxWidth="100%">
         <template #content>
-          <div v-if="!isEditing" ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': isCollapsed }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
+          <div v-if="!isEditing" ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': !processMode && isCollapsed }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
             <XMarkdown :rehype-plugins-ahead="messageLinkPlugins" :markdown="renderedMarkdownContent" :is-dark="isDarkMode" :enable-latex="true"
               :mermaid-config="mermaidConfig" :default-theme-mode="isDarkMode ? 'dark' : 'light'"
               :themes="{ light: 'github-light', dark: 'github-dark-default' }" :allow-html="true" />
@@ -1047,20 +1106,9 @@ const truncateFilename = (filename, maxLength = 30) => {
         <template #footer>
           <div class="message-footer">
             <div class="footer-wrapper">
-              <div class="footer-actions">
-                <el-button :icon="DocumentCopy" @click="onCopy" size="small" circle />
-                <el-tooltip content="复制为图片" placement="top" :show-after="500">
-                  <el-button :icon="Picture" @click="onCopyImage" size="small" circle />
-                </el-tooltip>
-                <el-button v-if="isEditable" :icon="Edit" @click="emit('edit-message-requested', index)" size="small"
-                  circle />
-                <el-tooltip content="Fork 会话" placement="top" :show-after="500">
-                  <el-button :icon="ForkIcon" @click="emit('fork-message', index)" size="small" circle />
-                </el-tooltip>
+              <div class="footer-actions" :class="{ 'footer-actions--ordinary': !processMode }">
                 <el-button v-if="shouldShowCollapseButton" :icon="isCollapsed ? CaretBottom : CaretTop"
                   @click="onToggleCollapse($event)" size="small" circle />
-                <el-button v-if="isLastMessage" :icon="Refresh" @click="onReAsk" size="small" circle />
-                <el-button :icon="Delete" size="small" @click="onDelete" circle />
               </div>
               <div class="message-files-vertical-list" v-if="formatMessageFile(message.content).length > 0">
                 <el-tooltip v-for="(file_name, idx) in formatMessageFile(message.content)" :key="idx"
@@ -1074,6 +1122,12 @@ const truncateFilename = (filename, maxLength = 30) => {
           </div>
         </template>
       </Bubble>
+    </div>
+
+    <div v-if="message.role === 'tool'" class="message-wrapper ai-wrapper" ref="messageWrapperRef">
+      <details class="raw-tool-details"><summary>{{ message.name || '工具结果' }}</summary>
+        <pre>{{ formatMessageText(message.content) }}</pre>
+      </details>
     </div>
 
     <!-- AI 消息 -->
@@ -1094,24 +1148,17 @@ const truncateFilename = (filename, maxLength = 30) => {
         :class="{ 'no-content': !hasContentToShow }"
         :loading="showBubbleLoading">
         <template #header>
-          <Thinking v-if="hasReasoningContent" v-model="isThinkingExpanded" maxWidth="90%"
-            :content="reasoningContent" :status="message.status" class="message-thinking">
-            <template #content="{ content }">
-              <div class="thinking-panel">
-                <div class="thinking-panel-content">{{ content }}</div>
-                <div class="thinking-panel-actions">
-                  <el-button class="thinking-collapse-btn" size="small" @click.stop="collapseThinking">
-                    <el-icon><CaretTop /></el-icon>
-                    <span>收起思考内容</span>
-                  </el-button>
-                </div>
-              </div>
-            </template>
-          </Thinking>
+          <div v-if="!hideReasoning && hasReasoningContent" class="message-thinking">
+            <button type="button" class="step-toggle" :aria-expanded="isThinkingExpanded"
+              @click.stop="isThinkingExpanded = !isThinkingExpanded">
+              <span class="step-arrow" aria-hidden="true"></span>深度思考
+            </button>
+            <div v-if="isThinkingExpanded" class="thinking-panel-content">{{ reasoningContent }}</div>
+          </div>
         </template>
-        <template #content v-if="hasContentToShow || preparingStatusText">
+        <template #content v-if="processMode !== 'reasoning' && (hasContentToShow || preparingStatusText)">
           <div v-if="preparingStatusText" class="preparing-status-text">{{ preparingStatusText }}</div>
-          <div v-else-if="!isEditing" ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': isCollapsed }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
+          <div v-else-if="!isEditing" ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': !processMode && isCollapsed }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
             <XMarkdown :rehype-plugins-ahead="messageLinkPlugins" :markdown="renderedMarkdownContent" :is-dark="isDarkMode" :enable-latex="true"
               :mermaid-config="mermaidConfig" :default-theme-mode="isDarkMode ? 'dark' : 'light'"
               :themes="{ light: 'one-light', dark: 'vesper' }" :allow-html="true" />
@@ -1127,66 +1174,36 @@ const truncateFilename = (filename, maxLength = 30) => {
           </div>
           <div v-if="message.tool_calls && message.tool_calls.length > 0" class="tool-calls-container">
             <div v-for="toolCall in message.tool_calls" :key="toolCall.id" class="single-tool-wrapper">
-              <el-collapse class="tool-collapse"
-                :model-value="isToolDetailsOpen(toolCall) ? [toolCall.id] : []"
-                @update:model-value="names => updateToolDetails(toolCall, names)">
-                <el-collapse-item :name="toolCall.id">
-                  <template #title>
-                    <div class="tool-call-title">
-                      <el-icon class="tool-icon">
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                          stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                          <path d="m15 12-8.373 8.373a1 1 0 0 1-3-3L12 9"></path>
-                          <path d="m18 15 4-4"></path>
-                          <path
-                            d="m21.5 11.5-1.914-1.914A2 2 0 0 1 19 8.172V7l-2.26-2.26a6 6 0 0 0-4.202-1.756L9 2.96l.92.82A6.18 6.18 0 0 1 12 8.4V10l2 2h1.172a2 2 0 0 1 1.414.586L18.5 14.5">
-                          </path>
-                        </svg>
-                      </el-icon>
-                      <div class="tool-name-wrapper">
-                        <el-tooltip :content="toolCall.name" placement="top" :show-after="500">
-                          <span class="tool-name">{{ toolCall.name }}</span>
-                        </el-tooltip>
-                      </div>
-                      <div class="tool-header-right">
-                        <el-tag v-if="toolCall.approvalStatus === 'waiting'" type="warning" size="small" effect="light"
-                          round>等待批准</el-tag>
-                        <el-tag v-else-if="toolCall.approvalStatus === 'choosing'" type="warning" size="small"
-                          effect="light" round>待选择</el-tag>
-                        <el-tag v-else-if="toolCall.approvalStatus === 'executing'" type="primary" size="small"
-                          effect="light" round>执行中</el-tag>
-                        <el-tag v-else-if="toolCall.approvalStatus === 'rejected'" type="danger" size="small"
-                          effect="plain" round>已拒绝</el-tag>
-                        <el-tag v-else-if="toolCall.approvalStatus === 'finished'" type="success" size="small"
-                          effect="plain" round>完成</el-tag>
-                        <el-tooltip content="停止执行" placement="top" v-if="toolCall.approvalStatus === 'executing'">
-                          <div class="stop-btn-wrapper" @click.stop="$emit('cancel-tool-call', toolCall.id)">
-                            <el-icon>
-                              <CloseBold />
-                            </el-icon>
-                          </div>
-                        </el-tooltip>
-                      </div>
-                    </div>
-                  </template>
-                  <div v-if="isToolDetailsOpen(toolCall)" class="tool-call-details">
-                    <div class="tool-detail-section">
-                      <strong>参数:</strong>
-                      <pre class="custom-scrollbar"><code>{{ formatToolArgs(toolCall.args) }}</code></pre>
-                    </div>
-                    <div class="tool-detail-section"
-                      v-if="toolCall.result && toolCall.result !== '等待批准...' && toolCall.result !== '执行中...'">
-                      <strong>结果:</strong>
-                      <div class="tool-result-wrapper">
-                        <pre class="custom-scrollbar"><code>{{ formatToolResult(toolCall.result) }}</code></pre>
-                      </div>
-                    </div>
+              <div class="tool-call-title">
+                <button type="button" class="step-toggle tool-trigger" :aria-expanded="isToolDetailsOpen(toolCall)"
+                  @click.stop="toggleTool(toolCall)">
+                  <span class="step-arrow" aria-hidden="true"></span>
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="16" rx="4"/><path d="m7 9 3 3-3 3m6 0h4"/>
+                  </svg>
+                  <span class="tool-name" :title="toolCall.name">调用 {{ toolCall.name }}</span>
+                  <span v-if="toolCall.approvalStatus === 'waiting'">等待批准</span>
+                  <span v-else-if="toolCall.approvalStatus === 'choosing'">等待选择</span>
+                  <span v-else-if="toolCall.approvalStatus === 'executing'">执行中</span>
+                  <span v-else-if="toolCall.approvalStatus === 'rejected'">已拒绝</span>
+                </button>
+                <button type="button" v-if="toolCall.approvalStatus === 'executing'" class="stop-btn-wrapper"
+                  aria-label="停止执行" @click.stop="$emit('cancel-tool-call', toolCall.id)">
+                  <el-icon><CloseBold /></el-icon>
+                </button>
+              </div>
+              <div v-if="isToolDetailsOpen(toolCall)" class="tool-call-details">
+                <div class="tool-detail-section">
+                  <strong>参数:</strong>
+                  <pre class="custom-scrollbar"><code>{{ formatToolArgs(toolCall.args) }}</code></pre>
+                </div>
+                <div class="tool-detail-section"
+                  v-if="toolCall.result && toolCall.result !== '等待批准...' && toolCall.result !== '执行中...'">
+                  <strong>结果:</strong>
+                  <div class="tool-result-wrapper">
+                    <pre class="custom-scrollbar"><code>{{ formatToolResult(toolCall.result) }}</code></pre>
                   </div>
-                </el-collapse-item>
-              </el-collapse>
-              <div v-if="toolCall.approvalStatus === 'choosing' && toolCall.choiceData" class="tool-choice-wrapper">
-                <ChoiceCard :questions="toolCall.choiceData.questions || []"
-                  @submit="(payload) => $emit('submit-choice', toolCall.id, payload)" />
+                </div>
               </div>
               <div v-if="toolCall.approvalStatus === 'waiting'" class="tool-approval-actions">
                 <div class="actions-left">
@@ -1202,23 +1219,12 @@ const truncateFilename = (filename, maxLength = 30) => {
             </div>
           </div>
         </template>
-        <template #footer>
+        <template v-if="!processMode" #footer>
           <div class="message-footer">
-            <div class="footer-actions">
-              <el-button :icon="DocumentCopy" @click="onCopy" size="small" circle />
-              <el-tooltip content="复制为图片" placement="top" :show-after="500">
-                  <el-button :icon="Picture" @click="onCopyImage" size="small" circle />
-                </el-tooltip>
-              <el-button v-if="isEditable" :icon="Edit" @click="emit('edit-message-requested', index)" size="small"
-                circle />
-                <el-tooltip content="Fork 会话" placement="top" :show-after="500">
-                  <el-button :icon="ForkIcon" @click="emit('fork-message', index)" size="small" circle />
-                </el-tooltip>
-              <el-button v-if="shouldShowCollapseButton" :icon="isCollapsed ? CaretBottom : CaretTop"
+            <div class="footer-actions" :class="{ 'footer-actions--ordinary': !processMode }">
+                <el-button v-if="shouldShowCollapseButton" :icon="isCollapsed ? CaretBottom : CaretTop"
                 @click="onToggleCollapse($event)" size="small" circle />
-              <el-button v-if="isLastMessage" :icon="Refresh" @click="onReAsk" size="small" circle />
-              <el-button :icon="Delete" size="small" @click="onDelete" circle />
-            </div>
+              </div>
             <span v-if="tokenUsageDisplay" class="token-usage-row">{{ tokenUsageDisplay }}</span>
           </div>
         </template>
@@ -1230,6 +1236,7 @@ const truncateFilename = (filename, maxLength = 30) => {
 <style scoped lang="less">
 /* 使用与原文件相同的样式 */
 .chat-message {
+  position: relative;
   margin: 18px 0 0 0;
   display: flex;
   flex-direction: column;
@@ -1239,86 +1246,67 @@ const truncateFilename = (filename, maxLength = 30) => {
 }
 
 
-.compaction-inline-badge {
-  display: inline-flex;
-  align-self: flex-start;
-  margin-bottom: 8px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  color: #c2185b;
-  background: rgba(233, 30, 99, 0.12);
-  border: 1px solid rgba(233, 30, 99, 0.28);
-  cursor: pointer;
-  user-select: none;
+.chat-message--joined {
+  margin: 3px 0;
+  padding: 3px 0;
+  overflow: visible;
+  border-radius: 8px;
+  .message-meta-header { display: none; }
+  .message-wrapper { margin: 0; width: 100%; max-width: 100%; align-items: stretch; }
+  :deep(.el-bubble-content-wrapper), :deep(.el-bubble-content), .ai-bubble, .user-bubble { width: 100%; min-width: 0; box-sizing: border-box; }
+  :deep(.el-bubble-content-wrapper .el-bubble-content) {
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    padding: 0 !important;
+    border-radius: 0 !important;
+  }
+  :deep(.el-bubble-header:empty), :deep(.el-bubble-footer:empty) { display: none; }
+  .message-side-actions { right: -36px; }
 }
-
-html.dark .compaction-inline-badge {
-  color: #ff80ab;
-  background: rgba(233, 30, 99, 0.18);
-  border-color: rgba(255, 128, 171, 0.35);
+.chat-message--process {
+  &:hover, &:focus-within, &.chat-message--selected {
+    outline: 1px dashed var(--el-text-color-placeholder);
+    outline-offset: 4px;
+  }
 }
-
-.compaction-footer {
-  width: 100%;
-  margin-top: 4px;
+.chat-message--process .footer-actions { display: none; }
+.chat-message--process .message-files-vertical-list { display: flex; }
+.chat-message--selected { overflow: visible; }
+.chat-message--selected { z-index: 4; }
+.message-side-actions { box-shadow: var(--el-box-shadow-light); }
+@media (max-width: 540px) {
+  .chat-message--joined .message-side-actions { right: -18px; }
 }
+.message-side-actions { position: absolute; z-index: 3; top: 3px; right: 3px; display: flex; flex-direction: column; gap: 2px; padding: 3px; border-radius: 8px; border: 1px solid var(--el-border-color-light); background: var(--el-bg-color-overlay); }
+.message-side-actions button, .message-context-menu button { border: 0; background: transparent; color: var(--el-text-color-primary); cursor: pointer; border-radius: 4px; display: flex; gap: 7px; align-items: center; padding: 4px; }
+.message-side-actions button:hover, .message-context-menu button:hover, .message-context-menu button:focus-visible { background: var(--el-fill-color-light); }
+.message-context-menu { position: fixed; z-index: 2050; min-width: 150px; max-height: min(100vh, 240px); overflow: auto; padding: 4px; border-radius: 8px; border: 1px solid var(--el-border-color); background: var(--el-bg-color-overlay); box-shadow: var(--el-box-shadow); }
+.message-context-menu button { width: 100%; min-height: 29px; text-align: left; padding: 4px 8px; }
+.raw-tool-details pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-.compaction-footer-row {
-  width: 100%;
+.compaction-heading {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  width: 100%;
   gap: 8px;
+  white-space: nowrap;
 }
-
 .compaction-restore-btn {
-  flex: 1 1 auto;
-  width: auto;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 8px 14px;
-  border: 1px solid rgba(250, 173, 20, 0.45);
-  border-radius: 12px;
-  background: linear-gradient(180deg, rgba(255, 236, 179, 0.55) 0%, rgba(255, 214, 102, 0.28) 100%);
-  color: #8a6400;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  gap: 4px;
+  padding: 5px 0 5px 4px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  background: transparent;
+  border: none;
+  color: var(--el-text-color-secondary);
   cursor: pointer;
-  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease, background 0.15s ease;
-  box-shadow: 0 4px 14px rgba(250, 173, 20, 0.16);
-}
-
-.compaction-restore-btn:hover {
-  transform: translateY(-1px);
-  border-color: rgba(250, 173, 20, 0.7);
-  box-shadow: 0 8px 20px rgba(250, 173, 20, 0.24);
-  background: linear-gradient(180deg, rgba(255, 241, 194, 0.75) 0%, rgba(255, 214, 102, 0.4) 100%);
-}
-
-.compaction-restore-btn:active {
-  transform: translateY(0);
-  box-shadow: 0 2px 8px rgba(250, 173, 20, 0.18);
-}
-
-.compaction-restore-icon {
-  font-size: 15px;
-  line-height: 1;
-}
-
-html.dark .compaction-restore-btn {
-  border-color: rgba(255, 214, 102, 0.4);
-  background: linear-gradient(180deg, rgba(250, 173, 20, 0.28) 0%, rgba(250, 173, 20, 0.12) 100%);
-  color: #ffd666;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
-}
-
-html.dark .compaction-restore-btn:hover {
-  border-color: rgba(255, 214, 102, 0.65);
-  background: linear-gradient(180deg, rgba(250, 173, 20, 0.38) 0%, rgba(250, 173, 20, 0.18) 100%);
+  &:hover, &:focus-visible { color: var(--el-text-color-primary); }
 }
 
 .message-wrapper {
@@ -2100,7 +2088,9 @@ html.dark .chat-message .ai-bubble {
   }
 
   &.collapsed :deep(.elx-xmarkdown-container) {
-    max-height: 3.4em;
+    line-height: 1.6;
+    max-height: 4.8em;
+    max-height: 3lh;
     position: relative;
     overflow: hidden;
     -webkit-mask-image: linear-gradient(to bottom, black 60%, transparent 100%);
@@ -2368,303 +2358,58 @@ html.dark .user-name {
   padding: 2px 0;
 }
 
-.message-thinking {
-  display: block;
-}
-
-.ai-bubble :deep(.el-thinking .trigger) {
-  border-radius: 18px !important;
-  padding: 11px 14px !important;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.64), rgba(255, 255, 255, 0.38)) !important;
-  border: 1px solid rgba(255, 255, 255, 0.28) !important;
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.10) !important;
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  color: var(--el-text-color-primary, #1F2937) !important;
-  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
-}
-
-.ai-bubble :deep(.el-thinking .trigger:hover) {
-  transform: translateY(-1px);
-  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.14) !important;
-  border-color: rgba(255, 255, 255, 0.38) !important;
-}
-
-.ai-bubble :deep(.el-thinking .trigger .label),
-.ai-bubble :deep(.el-thinking .trigger .text) {
-  font-weight: 600;
-  letter-spacing: 0.01em;
-}
-
-.ai-bubble :deep(.el-thinking .el-icon) {
-  color: var(--el-text-color-secondary, #667085);
-}
-
-:deep(.el-thinking-popper) {
-  max-width: min(85vw, 880px) !important;
-  border-radius: 20px !important;
-  padding: 0 !important;
-  overflow: hidden !important;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.76), rgba(250, 250, 252, 0.70)) !important;
-  border: 1px solid rgba(255, 255, 255, 0.34) !important;
-  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.18) !important;
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-}
-
-:deep(.el-thinking-popper .el-popper__arrow::before) {
-  background: rgba(255, 255, 255, 0.74) !important;
-  border-color: rgba(255, 255, 255, 0.34) !important;
-}
-
-.thinking-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 16px 16px 12px;
-}
-
-.thinking-panel-content {
-  margin: 0;
-  color: var(--el-text-color-regular, #344054);
-  font-size: 13px;
-  line-height: 1.72;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: min(52vh, 460px);
-  overflow: auto;
-  padding-right: 4px;
-}
-
-.thinking-panel-content::-webkit-scrollbar {
-  width: 8px;
-}
-
-.thinking-panel-content::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.thinking-panel-content::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.46);
-  border-radius: 999px;
-}
-
-.thinking-panel-actions {
-  display: flex;
-  justify-content: flex-end;
-  padding-top: 10px;
-  border-top: 1px solid rgba(148, 163, 184, 0.16);
-}
-
-.thinking-collapse-btn {
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  background: rgba(255, 255, 255, 0.52);
-  color: var(--el-text-color-secondary, #475467);
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
-}
-
-.thinking-collapse-btn:hover {
-  color: var(--el-text-color-primary, #1F2937);
-  border-color: rgba(99, 102, 241, 0.20);
-  background: rgba(255, 255, 255, 0.72);
-}
-
-.thinking-collapse-btn :deep(.el-icon) {
-  margin-right: 4px;
-}
-
-.ai-bubble :deep(.el-thinking .content pre) {
-  border-radius: 14px !important;
+.step-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   max-width: 100%;
-  margin-bottom: 10px;
-  white-space: pre-wrap;
-  word-break: break-word;
-  box-sizing: border-box;
-  background: rgba(255, 255, 255, 0.36);
-  border: 1px solid rgba(148, 163, 184, 0.18);
-}
-
-html.dark .ai-bubble :deep(.el-thinking .trigger) {
-  background: linear-gradient(135deg, rgba(37, 43, 56, 0.82), rgba(24, 29, 39, 0.72)) !important;
-  color: var(--el-text-color-primary, #F5F7FA) !important;
-  border-color: rgba(148, 163, 184, 0.18) !important;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.28) !important;
-}
-
-html.dark .ai-bubble :deep(.el-thinking .trigger:hover) {
-  border-color: rgba(96, 165, 250, 0.24) !important;
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.32) !important;
-}
-
-html.dark .ai-bubble :deep(.el-thinking .el-icon) {
-  color: var(--el-text-color-secondary, #A0A5B1);
-}
-
-html.dark :deep(.el-thinking-popper) {
-  background: linear-gradient(180deg, rgba(24, 29, 39, 0.92), rgba(17, 24, 39, 0.86)) !important;
-  border-color: rgba(71, 85, 105, 0.34) !important;
-  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.34) !important;
-}
-
-html.dark :deep(.el-thinking-popper .el-popper__arrow::before) {
-  background: rgba(24, 29, 39, 0.92) !important;
-  border-color: rgba(71, 85, 105, 0.34) !important;
-}
-
-html.dark .thinking-panel-content {
-  color: var(--el-text-color-regular, #D0D5DD);
-}
-
-html.dark .thinking-panel-content::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.6);
-}
-
-html.dark .thinking-panel-actions {
-  border-top-color: rgba(71, 85, 105, 0.32);
-}
-
-html.dark .thinking-collapse-btn {
-  background: rgba(51, 65, 85, 0.52);
-  border-color: rgba(100, 116, 139, 0.28);
-  color: var(--el-text-color-secondary, #CBD5E1);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
-}
-
-html.dark .thinking-collapse-btn:hover {
-  background: rgba(71, 85, 105, 0.64);
-  color: var(--el-text-color-primary, #F8FAFC);
-  border-color: rgba(96, 165, 250, 0.28);
-}
-
-html.dark .ai-bubble :deep(.el-thinking .content pre) {
-  background: rgba(30, 41, 59, 0.62);
-  color: var(--el-text-color-regular, #E5E7EB);
-  border: 1px solid rgba(71, 85, 105, 0.36);
-}
-
-.tool-calls-container {
-  margin-top: 4px;
-  margin-bottom: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.single-tool-wrapper {
-  width: 100%;
-  max-width: 85vw;
-  min-width: 250px;
-  display: flex;
-  flex-direction: column;
-}
-
-.tool-collapse {
-  width: 100%;
+  min-height: 27px;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--chat-ink-secondary, var(--el-text-color-regular));
+  cursor: pointer;
+  background: none;
   border: none;
-  background: transparent;
-  --el-collapse-header-height: 38px;
-  --tool-outline: var(--chat-surface-edge-strong);
-
-  :deep(.el-collapse-item) {
-    border: none;
-  }
-
-  :deep(.el-collapse-item__header) {
-    background-color: var(--el-fill-color-light);
-    border: 1px solid var(--tool-outline);
-    border-radius: var(--bubble-radius);
-    padding: 0 12px;
-    font-size: 13px;
-    line-height: 1;
-    box-shadow: none;
-    background-clip: padding-box;
-    transition: border-color 0.2s ease, background-color 0.2s ease;
-  }
-
-  :deep(.el-collapse-item__arrow) {
-    margin-left: 10px;
-  }
-
-  :deep(.el-collapse-item__wrap) {
-    display: none;
-    background-color: transparent;
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
-    overflow: hidden;
-  }
-
-  :deep(.el-collapse-item__content) {
-    padding: 12px;
-  }
-
-  :deep(.el-collapse-item:not(.is-active) > .el-collapse-item__header),
-  :deep(.el-collapse-item__header:not(.is-active)) {
-    background-color: transparent !important;
-    border-bottom-left-radius: var(--bubble-radius) !important;
-    border-bottom-right-radius: var(--bubble-radius) !important;
-    border-bottom-color: var(--tool-outline) !important;
-  }
-
-  :deep(.el-collapse-item.is-active > .el-collapse-item__header),
-  :deep(.el-collapse-item__header.is-active) {
-    background-color: transparent !important;
-    border-bottom-left-radius: 0 !important;
-    border-bottom-right-radius: 0 !important;
-    border-bottom-color: transparent !important;
-  }
-
-  :deep(.el-collapse-item.is-active > .el-collapse-item__wrap) {
-    display: block;
-    background-color: color-mix(in srgb, var(--el-fill-color-lighter) 78%, transparent);
-    border: 1px solid var(--tool-outline);
-    border-top: none;
-    border-bottom-left-radius: var(--bubble-radius);
-    border-bottom-right-radius: var(--bubble-radius);
-  }
-}
-
-.tool-call-title {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  gap: 8px;
-}
-
-.tool-name-wrapper {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  overflow: hidden;
-}
-
-
-.tool-name {
-  font-weight: 500;
-  color: var(--el-text-color-primary);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: block;
-  width: 100%;
+  &:hover, &:focus-visible { color: var(--el-color-primary); }
 }
-
-.tool-icon {
-  color: var(--el-text-color-secondary);
-  flex-shrink: 0;
+.step-arrow {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  margin: 0 2px;
+  flex: none;
 }
-
-.tool-header-right {
-  margin-left: auto;
-  margin-right: 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
+[aria-expanded='true'] > .step-arrow { transform: rotate(45deg); }
+.thinking-panel-content {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--chat-ink-secondary, var(--el-text-color-regular));
+  margin: 5px 0 10px 4px;
+  padding-left: 12px;
+  border-left: 2px solid var(--el-border-color);
 }
-
+.tool-calls-container { margin-block: 2px; }
+.single-tool-wrapper { width: 100%; min-width: 0; }
+.tool-call-title { display: flex; align-items: center; gap: 8px; }
+.tool-trigger { min-width: 0; svg { flex: none; } }
+.tool-name { overflow: hidden; text-overflow: ellipsis; }
+.tool-call-details {
+  margin: 5px 0 9px 12px;
+  border-radius: 10px;
+  background-color: var(--el-fill-color-light);
+  padding: 10px 12px;
+  max-height: min(38vh, 360px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
 .stop-btn-wrapper {
   display: flex;
   align-items: center;
@@ -2759,8 +2504,7 @@ html.dark .stop-btn-wrapper {
       padding: 8px;
       border-radius: 6px;
       background-color: var(--el-fill-color-light);
-      max-height: 150px;
-      overflow: auto;
+      line-height: 1.6;
       font-size: 12px;
       white-space: pre-wrap;
       word-break: break-all;
@@ -2774,7 +2518,8 @@ html.dark .stop-btn-wrapper {
 }
 
 .tool-call-details .tool-detail-section pre {
-    border-radius: var(--bubble-radius);
+    border-radius: 6px;
+    padding: 0;
 }
 
 .tool-result-wrapper {
@@ -2784,14 +2529,6 @@ html.dark .stop-btn-wrapper {
 
 .tool-result-wrapper pre {
   flex-grow: 1;
-}
-
-html.dark .tool-collapse {
-  --tool-outline: rgba(255, 255, 255, 0.08);
-
-  :deep(.el-collapse-item__header) {
-    background-color: var(--el-fill-color-darker);
-  }
 }
 
 html.dark .stop-btn-wrapper:hover {

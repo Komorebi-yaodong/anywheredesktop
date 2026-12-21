@@ -57,6 +57,23 @@ for (const content of ['中😀完整\n'.repeat(200000), '\\"\n'.repeat(200000)]
   assert.ok(Buffer.byteLength(JSON.stringify(result)) < 32 * 1024 * 1024)
 }
 
+// A long synthetic media message must not look like an authentic user interjection
+// during read-only preview or while its full content is loaded on demand.
+const largeToolMedia = {
+  ...payload('compressed placeholder fixture '.repeat(15000)), origin: 'view_pdf',
+  sourceToolCallId: 'tool-fixture', startTime: 1000, endTime: 2000
+}
+const largeToolPage = pager.page({
+  messages: [{uiMessageId: 'ui-long-tool-media', role: 'user', order: 1, payload: largeToolMedia}],
+  tasks: [], page: {hasMore: false}
+}, deviceId, conversationId)
+const mediaPlaceholder = largeToolPage.messages[0].payload
+assert.ok(mediaPlaceholder.fullPayload)
+assert.equal(mediaPlaceholder.origin, 'view_pdf')
+assert.equal(mediaPlaceholder.sourceToolCallId, 'tool-fixture')
+assert.equal(mediaPlaceholder.startTime, 1000)
+assert.equal(mediaPlaceholder.endTime, 2000)
+
 session.close()
 const root = await fs.mkdtemp(path.join(os.tmpdir(), 'anywhere-history-media-'))
 try {

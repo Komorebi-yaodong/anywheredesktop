@@ -36,7 +36,8 @@ for (const filename of process.argv.slice(2).length ? process.argv.slice(2) : [n
 }
 const message = await fs.readFile(new URL('../render/window/components/ChatMessage.vue', import.meta.url), 'utf8')
 const forkIcon = await fs.readFile(new URL('../render/window/components/ForkIcon.vue', import.meta.url), 'utf8')
-assert.equal((message.match(/:icon="ForkIcon"/g) || []).length, 2, 'both user and assistant actions use fork, never a share glyph')
+assert.match(message, /name: sourceAction\('分叉'\), icon: ForkIcon, run: \(\) => emit\('fork-message', props.index\)/, 'shared message actions fork the original row, never share the whole projection')
+assert.equal((message.match(/:is="action.icon"/g) || []).length, 2, 'the action icon is used in the side bar and context menu')
 assert.doesNotMatch(message, /:icon="Share"/)
 assert.equal((forkIcon.match(/<circle /g) || []).length, 3)
 

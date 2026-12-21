@@ -102,10 +102,11 @@ export function useConversationViewport({
   watch(
     entries,
     (current, previous) => {
-      const currentIds = new Set(current.map(({ message }) => message.id))
+      const currentIds = new Set(current.map(({ viewportId, message }) => viewportId ?? message.id))
       let removed = false
-      for (const { message } of previous) {
-        if (!currentIds.has(message.id) && heights.delete(message.id)) removed = true
+      for (const { viewportId, message } of previous) {
+        const id = viewportId ?? message.id
+        if (!currentIds.has(id) && heights.delete(id)) removed = true
       }
       if (removed) measuredVersion.value++
     },

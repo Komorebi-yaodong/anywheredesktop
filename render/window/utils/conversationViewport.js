@@ -10,12 +10,14 @@ export function buildConversationLayout(entries, measured = new Map()) {
   let total = 0
   const positions = new Map()
   const rows = []
-  for (const { message, index } of entries) {
+  for (const entry of entries) {
+    const { message, index, viewportId, kind } = entry
     if (message?.role === 'system') continue
-    const id = message.id
-    const height = measured.get(id) ?? estimatedHeight(message)
-    const row = { id, index, message, top: total, height, position: rows.length }
+    const id = viewportId ?? message.id
+    const height = measured.get(id) ?? (kind === 'work' && !entry.reply ? 96 : estimatedHeight(message))
+    const row = { ...entry, id, index, message, top: total, height, position: rows.length }
     positions.set(id, row)
+    if (kind === 'work' && entry.reply) positions.set(entry.reply.message.id, row)
     rows.push(row)
     total += height
   }

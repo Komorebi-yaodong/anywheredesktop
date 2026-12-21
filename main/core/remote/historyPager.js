@@ -22,7 +22,11 @@ export function createHistoryPager() {
     }
     refs.get(key).expires = Date.now() + TTL_MS
     prune()
-    return {...message, payload: {content: '[正在完整加载长消息…]', reasoningContent: '', summary: '', summaryPrefix: '', timestamp: message.payload.timestamp || '', completedTimestamp: message.payload.completedTimestamp || '', aiName: message.payload.aiName || '', voiceName: '', status: message.payload.status || '', toolCalls: [],
+    // This placeholder is also a transcript row. Keep only the already sanitized,
+    // bounded presentation metadata needed to classify it before hydration.
+    const {origin, sourceToolCallId, answerStage, startTime, endTime, responseStartedAt, compaction} = message.payload
+    return {...message, payload: {origin, sourceToolCallId, answerStage, startTime, endTime, responseStartedAt, compaction,
+      content: '[正在完整加载长消息…]', reasoningContent: '', summary: '', summaryPrefix: '', timestamp: message.payload.timestamp || '', completedTimestamp: message.payload.completedTimestamp || '', aiName: message.payload.aiName || '', voiceName: '', status: message.payload.status || '', toolCalls: [],
       fullPayload: {id: key, totalChars: text.length, sha256}}}
   }
   function page(value, deviceId, conversationId) {

@@ -46,6 +46,7 @@ for (const responseMessage of [
     let aggregatedContent = 'delta';
     let aggregatedReasoningContent = 'thinking';
     const aggregatedMedia = [];
+    const aggregatedToolCalls = [];
     let lastUpdateTime = 0;
     const isTurnAborted = () => false;
     const turnRemoteCommand = {};
@@ -221,6 +222,7 @@ context.throwIfTurnAborted = () => {
   if (boundaryCommand.__remoteCancelled) throw new Error('fixture-aborted')
 }
 context.turnMeta = {controller: new AbortController()}
+context.currentBubble = {}
 context.drainBufferIntoHistory = async ({toolBoundaryTurn}) => { assert.equal(toolBoundaryTurn, context.turnMeta); actions.push('local-buffer-boundary') }
 let nextModelInput = []
 context.maybeAutoCompactBeforeNextRequest = async () => {nextModelInput = structuredClone(appendedMessages)}

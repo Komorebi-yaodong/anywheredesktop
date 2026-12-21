@@ -189,7 +189,10 @@ try {
   assert.ok(await evaluate(`document.querySelector('.chat-virtual-row:last-child .turn-surface').getBoundingClientRect().width > document.querySelector('.chat-virtual-row:nth-child(2) .turn-surface').getBoundingClientRect().width + 100`), 'Long content should expand the bubble beyond the compact width')
   assert.match(await evaluate(`getComputedStyle(document.querySelector('.turn-surface')).backdropFilter`), /blur/)
   await wait('document.body.innerText.includes("当前上下文 153K · 输出 44")', 'Latest context usage is missing from the bubble footer')
-  await click('.chat-virtual-row:last-child .footer-actions--ordinary button')
+  assert.ok(await evaluate(`(() => { const b = document.querySelector('.chat-virtual-row:last-child .turn-surface').getBoundingClientRect(); const f = document.querySelector('.chat-virtual-row:last-child .turn-footer').getBoundingClientRect(); return f.top >= b.bottom - 1; })()`), 'Footer must sit below the bubble')
+  await evaluate(`document.querySelector('.timeline-node-wrapper:last-child').click()`)
+  await wait(`document.querySelector('.timeline-node-wrapper:last-child .timeline-node').classList.contains('active')`, 'AI navigation node did not jump')
+  await click('.chat-virtual-row:last-child .turn-footer button')
   const lineRatio = await wait(`(() => {
     const e = document.querySelector('.chat-virtual-row:last-child .markdown-wrapper.collapsed .elx-xmarkdown-container');
     if (!e) return null;
@@ -197,7 +200,7 @@ try {
     return parseFloat(css.maxHeight) / parseFloat(css.lineHeight);
   })()`, 'Final reply did not collapse')
   assert.ok(Math.abs(lineRatio - 3) < 0.05, 'Collapsed final reply must display three lines')
-  await click('.chat-virtual-row:last-child .footer-actions--ordinary button')
+  await click('.chat-virtual-row:last-child .turn-footer button')
   await click('.work-process-toggle')
   await wait('document.querySelector(".work-process")?.innerText.includes("Fixture process text")', 'Opening process did not show body')
   assert.equal(await evaluate('document.querySelectorAll(".work-process .footer-actions--ordinary").length'), 0)
@@ -211,6 +214,7 @@ try {
   await wait('document.querySelector(".work-process .thinking-panel-content")?.innerText.includes("Fixture visible reasoning summary")', 'Thought panel did not expand')
   await click('.work-process .tool-trigger')
   await wait('document.querySelector(".work-process .tool-call-details")?.innerText.includes("Fixture tool result")', 'Opening nested tool did not render the result')
+  assert.ok(await evaluate(`(() => { const sections = [...document.querySelectorAll('.work-process .tool-detail-section')]; return sections.length === 2 && sections.every(e => Math.abs(e.getBoundingClientRect().height - 140) < 1); })()`), 'Tool argument and result panels should keep a fixed height')
   await click('.work-process .compaction-inline-badge')
   await wait('document.querySelector(".work-process")?.innerText.includes("Fixture compaction summary")', 'Compression summary cannot be independently opened')
   assert.equal(await evaluate(`(() => {

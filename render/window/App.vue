@@ -5,7 +5,7 @@ import { buildRuntimeInstructions, withRuntimeInstructions } from '../../shared/
 import { DEFAULT_SUMMARY_PREFIX, buildNamingInstructions, buildScheduledMessage } from '../../shared/prompts/tasks.js';
 import { ref, shallowRef, onMounted, onBeforeUnmount, nextTick, watch, h, computed, defineAsyncComponent, getCurrentInstance, render } from 'vue';
 import { ElContainer, ElMain, ElDialog, ElImageViewer, ElMessage, ElMessageBox, ElInput, ElButton, ElCheckbox, ElButtonGroup, ElTag, ElTooltip, ElIcon, ElAvatar, ElSwitch, ElSelect, ElOption } from 'element-plus';
-import { DocumentCopy, QuestionFilled, Download, Search, Tools, CaretRight, Collection, Warning, Cpu, ArrowUp, ArrowDown, Refresh } from '@element-plus/icons-vue';
+import { DocumentCopy, QuestionFilled, Download, Search, Tools, CaretRight, CaretTop, CaretBottom, Collection, Warning, Cpu, ArrowUp, ArrowDown, Refresh } from '@element-plus/icons-vue';
 
 import TitleBar from './components/TitleBar.vue';
 import ChatHeader from './components/ChatHeader.vue';
@@ -410,6 +410,9 @@ const jumpingToConversationStart = ref(false);
 const messageRefs = new Map();
 const focusedMessageIndex = ref(null);
 const navTimelineScrollerRef = ref(null);
+
+const turnTokenUsageText = (row) => formatTokenUsageText(row?.reply?.message?.tokenUsage || row?.tokenUsage);
+const canCollapseTurn = (row) => Boolean(row?.reply) && !(row.reply.index === chat_show.value.length - 1 && loading.value);
 
 const getLastNavigableMessageIndex = () => {
   const rows = timelineEntries.value || [];
@@ -5882,7 +5885,7 @@ const handleShowSystemPrompt = () => {
   systemPromptDialogVisible.value = true;
 };
 const handleToggleCollapse = async (index, event) => {
-  const messageElement = event.currentTarget?.closest('.chat-message');
+  const messageElement = event.currentTarget?.closest('.chat-message') || event.currentTarget?.closest('.assistant-turn')?.querySelector('.chat-message--joined');
   if (!messageElement) return;
 
   const isExpanding = isCollapsed(index);
@@ -12119,9 +12122,10 @@ const navMessages = computed(() => timelineEntries.value
   })
   .map(row => {
     const message = row.reply?.message || row.message;
+    const rowId = row.viewportId ?? row.reply?.message?.id ?? row.message?.id;
     return {
-      id: row.id,
-      rowId: row.id,
+      id: rowId,
+      rowId,
       rowKind: row.kind,
       role: message.role,
       message,
@@ -12350,7 +12354,13 @@ const scrollToMessageByIndex = async (index) => {
               @avatar-click="onAvatarClick" @fork-message="onForkMessage" @edit-message-requested="handleEditStart" @edit-finished="handleEditEnd"
               @edit-message="handleEditMessage" @cancel-tool-call="handleCancelToolCall"
               @restore-compact="handleRestoreCompact" />
-              <div v-if="row.kind === 'work' && row.tokenUsage && !row.reply?.message.tokenUsage" class="turn-token-usage">{{ formatTokenUsageText(row.tokenUsage) }}</div>
+              </div>
+              <div v-if="row.kind === 'work'" class="turn-footer">
+                <el-button v-if="row.reply && canCollapseTurn(row)" class="turn-collapse-btn" size="small" circle
+                  :aria-label="isCollapsed(row.reply.index) ? '展开消息' : '折叠消息'"
+                  :icon="isCollapsed(row.reply.index) ? CaretBottom : CaretTop"
+                  @click="handleToggleCollapse(row.reply.index, $event)" />
+                <span v-if="turnTokenUsageText(row)" class="turn-token-usage">{{ turnTokenUsageText(row) }}</span>
               </div>
             </div>
             </div>
@@ -14078,13 +14088,28 @@ html.dark .turn-surface {
   border-color: rgba(255, 255, 255, 0.1);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 12px 32px rgba(0, 0, 0, 0.22);
 }
+.turn-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  padding: 0 2px;
+}
+.turn-collapse-btn.el-button.is-circle {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  background: transparent;
+  color: var(--chat-ink-secondary, var(--el-text-color-secondary));
+  box-shadow: none;
+  &:hover, &:focus-visible { color: var(--chat-ink, var(--el-text-color-primary)); background: var(--chat-action-hover, var(--el-fill-color-light)); }
+}
 .turn-token-usage {
   font-size: 11px;
   line-height: 1.2;
   color: var(--chat-ink-secondary, var(--el-text-color-secondary));
   white-space: nowrap;
   user-select: none;
-  padding-top: 6px;
 }
 .work-process-toggle {
   display: flex;

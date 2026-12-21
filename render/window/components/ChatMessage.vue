@@ -1096,25 +1096,23 @@ const truncateFilename = (filename, maxLength = 30) => {
             </div>
           </div>
         </template>
-        <template #footer>
-          <div class="message-footer">
-            <div class="footer-wrapper">
-              <div class="footer-actions" :class="{ 'footer-actions--ordinary': !processMode }">
-                <el-button v-if="shouldShowCollapseButton" :icon="isCollapsed ? CaretBottom : CaretTop"
-                  @click="onToggleCollapse($event)" size="small" circle />
-              </div>
-              <div class="message-files-vertical-list" v-if="formatMessageFile(message.content).length > 0">
-                <el-tooltip v-for="(file_name, idx) in formatMessageFile(message.content)" :key="idx"
-                  :content="file_name" placement="top" :disabled="file_name.length < 30"
-                  :popper-style="{ maxWidth: '30vw', wordBreak: 'break-all' }">
-                  <el-button class="file-button" type="info" plain size="small" :icon="Document">{{
-                    truncateFilename(file_name, 20) }}</el-button>
-                </el-tooltip>
-              </div>
-            </div>
-          </div>
-        </template>
       </Bubble>
+      <div v-if="!processMode" class="message-footer message-footer--outside">
+        <div class="footer-wrapper">
+          <div class="footer-actions" :class="{ 'footer-actions--ordinary': !processMode }">
+            <el-button v-if="shouldShowCollapseButton" :icon="isCollapsed ? CaretBottom : CaretTop"
+              @click="onToggleCollapse($event)" size="small" circle />
+          </div>
+          <div class="message-files-vertical-list" v-if="formatMessageFile(message.content).length > 0">
+            <el-tooltip v-for="(file_name, idx) in formatMessageFile(message.content)" :key="idx"
+              :content="file_name" placement="top" :disabled="file_name.length < 30"
+              :popper-style="{ maxWidth: '30vw', wordBreak: 'break-all' }">
+              <el-button class="file-button" type="info" plain size="small" :icon="Document">{{
+                truncateFilename(file_name, 20) }}</el-button>
+            </el-tooltip>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div v-if="message.role === 'tool'" class="message-wrapper ai-wrapper" ref="messageWrapperRef">
@@ -1218,16 +1216,14 @@ const truncateFilename = (filename, maxLength = 30) => {
             </div>
           </div>
         </template>
-        <template v-if="!processMode" #footer>
-          <div class="message-footer">
-            <div class="footer-actions" :class="{ 'footer-actions--ordinary': !processMode }">
-                <el-button v-if="shouldShowCollapseButton" :icon="isCollapsed ? CaretBottom : CaretTop"
-                @click="onToggleCollapse($event)" size="small" circle />
-              </div>
-            <span v-if="tokenUsageDisplay" class="token-usage-row">{{ tokenUsageDisplay }}</span>
-          </div>
-        </template>
       </Bubble>
+      <div v-if="!processMode && !joined" class="message-footer message-footer--outside">
+        <div class="footer-actions" :class="{ 'footer-actions--ordinary': !processMode }">
+          <el-button v-if="shouldShowCollapseButton" :icon="isCollapsed ? CaretBottom : CaretTop"
+            @click="onToggleCollapse($event)" size="small" circle />
+        </div>
+        <span v-if="tokenUsageDisplay" class="token-usage-row">{{ tokenUsageDisplay }}</span>
+      </div>
     </div>
   </div>
 </template>
@@ -2286,12 +2282,16 @@ html.dark .user-name {
   align-items: center;
   width: 100%;
 }
-
-.ai-bubble .message-footer {
-  justify-content: flex-start;
+.message-footer--outside {
+  width: auto;
+  max-width: 100%;
+  margin-top: 6px;
+  padding: 0 2px;
   gap: 10px;
   flex-wrap: wrap;
 }
+.ai-wrapper .message-footer--outside { justify-content: flex-start; }
+.user-wrapper .message-footer--outside { justify-content: flex-end; }
 
 .footer-actions .el-button.is-circle {
   --el-button-text-color: var(--chat-ink);
@@ -2402,131 +2402,72 @@ html.dark .user-name {
 .tool-trigger { min-width: 0; svg { flex: none; } }
 .tool-name { overflow: hidden; text-overflow: ellipsis; }
 .tool-call-details {
-  margin: 5px 0 9px 12px;
-  border-radius: 10px;
-  background-color: var(--el-fill-color-light);
-  padding: 10px 12px;
-  max-height: min(38vh, 360px);
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-.stop-btn-wrapper {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  background-color: var(--el-text-color-primary);
-  color: var(--el-bg-color);
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
-
-  &:hover {
-    opacity: 0.85;
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
-  }
-
-  &:active {
-    transform: scale(0.95);
-  }
-}
-
-html.dark .stop-btn-wrapper {
-  background-color: #E5EAF3;
-  color: #141414;
-
-  &:hover {
-    background-color: #ffffff;
-  }
-}
-
-.tool-approval-actions {
-  margin-top: -2px;
-  margin-left: 1px;
-  margin-right: 1px;
-  padding: 8px 12px;
-  background-color: var(--el-fill-color-lighter);
-  border: 1px solid var(--el-border-color-lighter);
-  border-top: 1px dashed var(--el-border-color-lighter);
-  border-bottom-left-radius: 8px;
-  border-bottom-right-radius: 8px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  animation: slide-in 0.2s ease-out;
-}
-
-@keyframes slide-in {
-  from {
-    opacity: 0;
-    transform: translateY(-5px);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.actions-left {
-  display: flex;
-  gap: 10px;
-}
-
-.actions-right {
-  margin-left: auto;
-
-  :deep(.el-checkbox__label) {
-    font-size: 12px;
-    color: var(--el-text-color-secondary);
-  }
-}
-
-.tool-call-details {
   display: flex;
   flex-direction: column;
   gap: 8px;
   margin: 5px 0 9px 12px;
+  overflow: visible;
   .tool-detail-section {
-    min-width: 0;
-    padding: 10px 12px;
-    border: 1px solid color-mix(in srgb, var(--el-border-color) 72%, transparent);
+    height: 140px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--el-border-color) 76%, transparent);
     border-radius: 10px;
-    background: color-mix(in srgb, var(--el-fill-color-light) 72%, transparent);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    background: var(--el-fill-color-light);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
   }
   .tool-detail-label {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 6px;
-    margin-bottom: 7px;
+    height: 30px;
+    padding: 0 11px;
+    border-bottom: 1px solid color-mix(in srgb, var(--el-border-color) 64%, transparent);
+    background: color-mix(in srgb, var(--el-fill-color) 78%, transparent);
     font-size: 11px;
     font-weight: 600;
     letter-spacing: 0.06em;
     color: var(--el-text-color-secondary);
-    &::before { content: ''; width: 4px; height: 4px; border-radius: 50%; background: currentColor; opacity: 0.7; }
+    &::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: 0.65; }
+  }
+  .tool-detail-section > pre,
+  .tool-arg-list,
+  .tool-result-wrapper {
+    flex: 1 1 auto;
+    min-height: 0;
+    margin: 0;
+    padding: 10px 12px;
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--el-text-color-secondary) 42%, transparent) transparent;
   }
   pre {
     margin: 0;
     padding: 0;
     border: 0;
     background: transparent;
-    max-height: 190px;
-    overflow: auto;
     font-size: 12px;
     line-height: 1.65;
     white-space: pre-wrap;
     word-break: break-word;
     code { font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, Courier, monospace; color: var(--el-text-color-primary); }
   }
+  .tool-detail-section > pre::-webkit-scrollbar,
+  .tool-arg-list::-webkit-scrollbar,
+  .tool-result-wrapper::-webkit-scrollbar { width: 8px; height: 8px; }
+  .tool-detail-section > pre::-webkit-scrollbar-thumb,
+  .tool-arg-list::-webkit-scrollbar-thumb,
+  .tool-result-wrapper::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--el-text-color-secondary) 36%, transparent); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
 }
 .tool-arg-list { display: flex; flex-direction: column; gap: 8px; }
-.tool-arg-row { display: flex; flex-direction: column; gap: 3px; }
+.tool-arg-row { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .tool-arg-key { font-size: 11px; font-weight: 600; color: var(--el-text-color-secondary); }
+.tool-arg-row pre { max-height: none; overflow: visible; }
 .tool-result-wrapper { display: flex; align-items: flex-start; }
-.tool-result-wrapper pre { flex-grow: 1; }
+.tool-result-wrapper pre { flex: 1 1 auto; min-width: 0; max-height: none; overflow: visible; }
 
 html.dark .stop-btn-wrapper:hover {
   background-color: rgba(245, 108, 108, 0.2);
@@ -2541,6 +2482,7 @@ html.dark .tool-approval-actions {
 
 html.dark .tool-call-details {
   .tool-detail-section { background: rgba(255, 255, 255, 0.055); border-color: rgba(255, 255, 255, 0.1); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05); }
+  .tool-detail-label { background: rgba(255, 255, 255, 0.045); border-bottom-color: rgba(255, 255, 255, 0.08); }
 }
 
 :deep(.markdown-wrapper) {

@@ -36,7 +36,7 @@ test('reasoning references the same source but does not capture navigation away 
   assert.equal(result.rows[1].items[1].mode, 'reasoning')
   assert.equal(result.rows[2].hideReasoning, true)
   assert.equal(result.parents.has(3), false)
-  assert.deepEqual(workProcessHeading(result.rows[1], null, 99), { text: '工作过程', active: false, elapsed: '7 秒' })
+  assert.deepEqual(workProcessHeading(result.rows[1], null, 99), { text: '工作了', active: false, elapsed: '7 秒' })
 })
 
 test('the active stream title reflects thinking, text, approval and tool phases without inventing historic timings', () => {
@@ -58,7 +58,15 @@ test('elapsed work does not guess start when the first historical entry lacks a 
 test('interjected cancellation keeps elapsed work and latest context usage without a cancel notice', () => {
   const interrupted = ai(2, {status: 'cancelled', interjected: true, startTime: 1000, endTime: 4000, tokenUsage: {prompt_tokens: 153000, completion_tokens: 44}})
   const result = view([user(1), interrupted])
-  assert.equal(workProcessHeading(result.rows[1], null, 9999).text, '工作过程')
+  assert.equal(workProcessHeading(result.rows[1], null, 9999).text, '工作了')
   assert.equal(workProcessHeading(result.rows[1], null, 9999).elapsed, '3 秒')
   assert.equal(buildTurnRows(result.rows)[1].tokenUsage.prompt_tokens, 153000)
+})
+
+test('unified worked duration includes hours and interrupted legacy timestamp clocks', () => {
+  const timed = ai(1, {status: 'cancelled', interjected: true, timestamp: '2026-12-10 01:14:00', completedTimestamp: '2026-12-10 01:31:10'})
+  const result = view([user(0), timed])
+  assert.deepEqual(workProcessHeading(result.rows[1], null, 0), { text: '工作了', active: false, elapsed: '17 分 10 秒' })
+  const long = view([tool(1, {startTime: 1000, endTime: 3723000})]).rows[0]
+  assert.equal(workProcessHeading(long, null, 0).elapsed, '1 小时 2 分 2 秒')
 })

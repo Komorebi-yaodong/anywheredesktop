@@ -2393,8 +2393,15 @@ html.dark .user-name {
   line-height: 1.8;
   color: var(--chat-ink-secondary, var(--el-text-color-regular));
   margin: 5px 0 10px 4px;
-  padding-left: 12px;
+  padding: 0 8px 0 12px;
   border-left: 2px solid var(--el-border-color);
+  max-height: 180px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--el-text-color-secondary) 36%, transparent) transparent;
+  &::-webkit-scrollbar { width: 8px; }
+  &::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--el-text-color-secondary) 36%, transparent); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
 }
 .tool-calls-container { margin-block: 2px; }
 .single-tool-wrapper { width: 100%; min-width: 0; }

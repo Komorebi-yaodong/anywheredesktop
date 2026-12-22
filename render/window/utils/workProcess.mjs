@@ -4,7 +4,12 @@ export function isToolAttachment(message) {
 }
 
 function numericTime(value) {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value.trim().replace(' ', 'T'))
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return null
 }
 
 function hasText(message) {
@@ -22,9 +27,9 @@ export function projectWorkProcess(entries, activeId) {
       group = { ...entry, viewportId: 'work:' + entry.message.id, kind: 'work', items: [] }
       rows.push(group)
     }
-    if (group.items.length === 0) group.startedAt = numericTime(entry.message.startTime)
+    if (group.items.length === 0) group.startedAt = numericTime(entry.message.startTime ?? entry.message.timestamp)
     group.items.push({ ...entry, mode })
-    const endedAt = numericTime(entry.message.endTime)
+    const endedAt = numericTime(entry.message.endTime ?? entry.message.completedTimestamp)
     if (endedAt !== null) group.endedAt = Math.max(group.endedAt ?? 0, endedAt)
     if (mode !== 'reasoning') parents.set(entry.message.id, group.viewportId)
   }
@@ -46,7 +51,8 @@ export function projectWorkProcess(entries, activeId) {
       const hasReasoning = typeof message.reasoning_content === 'string' && !!message.reasoning_content.trim()
       if (hasReasoning) add(entry, 'reasoning')
       if (group) group.finalStart = hasReasoning
-        ? numericTime(message.responseStartedAt) ?? numericTime(message.endTime) : numericTime(message.startTime)
+        ? numericTime(message.responseStartedAt) ?? numericTime(message.endTime) ?? numericTime(message.completedTimestamp)
+        : numericTime(message.startTime ?? message.timestamp)
       group = null
       rows.push({ ...entry, kind: 'message', hideReasoning: hasReasoning })
       continue
@@ -101,7 +107,8 @@ export function workProcessHeading(row, activeId, now) {
   const end = active ? now : row.finalStart ?? row.endedAt ?? null
   const seconds = start !== null && end !== null && end >= start ? Math.floor((end - start) / 1000) : null
   const elapsed = seconds === null ? '' : seconds >= 3600
-    ? Math.floor(seconds / 3600) + ' 小时 ' + Math.floor(seconds % 3600 / 60) + ' 分钟'
+    ? Math.floor(seconds / 3600) + ' 小时 ' + Math.floor(seconds % 3600 / 60) + ' 分 ' + seconds % 60 + ' 秒'
     : seconds >= 60 ? Math.floor(seconds / 60) + ' 分 ' + seconds % 60 + ' 秒' : seconds + ' 秒'
+  if (!active && elapsed && !(row.items.length === 1 && last?.role === 'compaction')) text = '工作了'
   return { text: text.slice(0, 320).replace(/\s+/g, ' ').trim(), active, elapsed }
 }

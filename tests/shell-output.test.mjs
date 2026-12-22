@@ -58,6 +58,7 @@ const context = {
   callParentShell: async () => 'Parent background response',
   stripTerminalControlSequences: (value) => value,
   appendBgLog() {},
+  notifyBackgroundShellWaiters() {},
   execSync() {},
   spawn: (shell, args, options) => {
     spawned.push({ shell, args, options })

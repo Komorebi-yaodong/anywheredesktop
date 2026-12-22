@@ -34,6 +34,7 @@ let bashCwd = os.homedir();
 
 const backgroundShells = new Map();
 const MAX_BG_LOG_SIZE = 1024 * 1024; // 1MB 日志上限
+const MAX_BACKGROUND_WAIT_SECONDS = 600;
 
 const COLORLESS_COMMAND_ENV = {
     NO_COLOR: '1',
@@ -57,6 +58,13 @@ const stripTerminalControlSequences = (text = '') => {
         .replace(/\u0008/g, '');
 };
 
+function notifyBackgroundShellWaiters(proc) {
+    if (!proc?.waiters?.size) return;
+    for (const wake of [...proc.waiters]) {
+        try { wake(); } catch (e) { }
+    }
+}
+
 function appendBgLog(id, text) {
     const proc = backgroundShells.get(id);
     if (!proc) return;
@@ -64,6 +72,46 @@ function appendBgLog(id, text) {
     if (proc.logs.length > MAX_BG_LOG_SIZE) {
         proc.logs = "[...Logs Truncated...]\n" + proc.logs.slice(proc.logs.length - (MAX_BG_LOG_SIZE / 2));
     }
+    notifyBackgroundShellWaiters(proc);
+}
+
+function waitForBackgroundShellChange(proc, waitMs, signal) {
+    if (waitMs <= 0 || !proc.active) return Promise.resolve();
+    if (signal?.aborted) {
+        const error = new Error('Background shell read interrupted by active turn cancellation.');
+        error.name = 'AbortError';
+        return Promise.reject(error);
+    }
+    return new Promise((resolve, reject) => {
+        const baselineLogs = proc.logs;
+        let settled = false;
+        const cleanup = () => {
+            clearTimeout(timer);
+            proc.waiters?.delete(onChange);
+            signal?.removeEventListener('abort', onAbort);
+        };
+        const finish = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            resolve();
+        };
+        const onAbort = () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            const error = new Error('Background shell read interrupted by active turn cancellation.');
+            error.name = 'AbortError';
+            reject(error);
+        };
+        const onChange = () => {
+            if (!proc.active || proc.logs !== baselineLogs) finish();
+        };
+        const timer = setTimeout(finish, waitMs);
+        proc.waiters ||= new Set();
+        proc.waiters.add(onChange);
+        signal?.addEventListener('abort', onAbort, { once: true });
+    });
 }
 
 function isChildWindow() {
@@ -1155,7 +1203,7 @@ IMPORTANT:
 1. The underlying shell is **${currentOS}**:**${isWin ? "PowerShell" : "Bash"}**. Adjust syntax accordingly.
 2. Each command starts a new shell process. A standalone foreground 'cd <path>' updates the shell tool's shared current directory (initially the home directory); it is not a workspace or permission grant. Prefer explicit paths. For a command that needs a directory, put the directory change and the command on separate lines in the same call. Environment changes in one process do not carry over.
 3. **Long-running processes**: For servers (e.g. 'npm run dev', 'python server.py') or tasks taking >15s, YOU MUST set 'background': true.
-4. When 'background': true, you will receive a 'shell_id' immediately. Use 'read_background_shell_output' to check logs and 'kill_background_shell' to stop it.`,
+4. When 'background': true, you will receive a 'shell_id' immediately. Use 'read_background_shell_output' to check logs (it waits for new output by default) and 'kill_background_shell' to stop it.`,
             inputSchema: {
                 type: "object",
                 properties: {
@@ -1196,13 +1244,14 @@ IMPORTANT:
         },
         {
             name: "read_background_shell_output",
-            description: "Read stdout/stderr logs from a background shell process. Supports pagination.",
+            description: "Read stdout/stderr logs from a background shell process. Supports pagination. If no new output is available, waits up to wait_seconds for output or process exit; returns early when output arrives, or an empty result on timeout.",
             inputSchema: {
                 type: "object",
                 properties: {
                     shell_id: { type: "string", description: "The ID returned when starting the background task." },
                     offset: { type: "integer", description: "Character offset to start reading from (for scrolling logs).", default: 0 },
-                    length: { type: "integer", description: `Number of characters to read. Defaults to ${MAX_READ}, hard cap ${MAX_READ_HARD}.`, default: MAX_READ }
+                    length: { type: "integer", description: `Number of characters to read. Defaults to ${MAX_READ}, hard cap ${MAX_READ_HARD}.`, default: MAX_READ },
+                    wait_seconds: { type: "integer", minimum: 0, maximum: MAX_BACKGROUND_WAIT_SECONDS, description: `Seconds to wait for new output or process exit. Defaults to 10; set 0 to return immediately. Maximum ${MAX_BACKGROUND_WAIT_SECONDS}.`, default: 10 }
                 },
                 required: ["shell_id"]
             }
@@ -3088,6 +3137,7 @@ if (Get-Variable -Name PSStyle -ErrorAction SilentlyContinue) { $PSStyle.OutputR
                             proc.active = false;
                             // Keep the readable transcript, not the child and its stream listeners.
                             proc.process = null;
+                            notifyBackgroundShellWaiters(proc);
                         }
                         cleanupTempFile();
                     });
@@ -3214,24 +3264,34 @@ if (Get-Variable -Name PSStyle -ErrorAction SilentlyContinue) { $PSStyle.OutputR
         return output;
     },
 
-    read_background_shell_output: async ({ shell_id, offset = 0, length = MAX_READ }) => {
-        if (isChildWindow()) return await callParentShell('read', { shell_id, offset, length });
+    read_background_shell_output: async ({ shell_id, offset = 0, length = MAX_READ, wait_seconds = 10 }, context, signal) => {
+        if (isChildWindow()) return await callParentShell('read', { shell_id, offset, length, wait_seconds }, signal);
 
         const proc = backgroundShells.get(shell_id);
         if (!proc) return `Error: Shell ID '${shell_id}' not found.`;
 
-        const fullLogs = proc.logs;
-        const totalLength = fullLogs.length;
         const safeOffset = Math.max(0, offset);
         const requested = Number(length);
         const safeLength = Math.min(
             Number.isFinite(requested) && requested > 0 ? requested : MAX_READ,
             MAX_READ_HARD
         );
+        const requestedWait = Number(wait_seconds);
+        const waitSeconds = Number.isFinite(requestedWait)
+            ? Math.min(Math.max(requestedWait, 0), MAX_BACKGROUND_WAIT_SECONDS)
+            : 10;
 
+        const hasInitialChunk = proc.logs.substring(safeOffset, safeOffset + safeLength).length > 0;
+        if (!hasInitialChunk && proc.active && waitSeconds > 0) {
+            await waitForBackgroundShellChange(proc, waitSeconds * 1000, signal);
+        }
+
+        const fullLogs = proc.logs;
+        const totalLength = fullLogs.length;
         const rawChunk = fullLogs.substring(safeOffset, safeOffset + safeLength);
         const chunk = stripTerminalControlSequences(rawChunk);
         const nextOffset = safeOffset + rawChunk.length;
+        if (!rawChunk && waitSeconds > 0) return '';
 
         let statusInfo = `[Process State: ${proc.active ? 'Running' : 'Exited'}]`;
         let footer = "";

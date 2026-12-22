@@ -245,19 +245,21 @@ onBeforeUnmount(() => {
   max-height: 60vh;
   display: flex;
   flex-direction: column;
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
-  background-color: rgba(255, 255, 255, 0.55);
-  backdrop-filter: blur(14px) saturate(120%);
-  -webkit-backdrop-filter: blur(14px) saturate(120%);
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+  background-color: rgba(250, 250, 250, 0.52);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.66) 0%, rgba(250, 250, 250, 0.4) 100%);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  box-shadow: 0 18px 44px rgba(17, 24, 39, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.62);
 }
 
 html.dark .task-panel {
-  background-color: rgba(32, 32, 32, 0.5);
-  border-color: rgba(255, 255, 255, 0.1);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
+  background-color: rgba(24, 26, 32, 0.58);
+  background: linear-gradient(145deg, rgba(42, 45, 55, 0.7) 0%, rgba(18, 20, 26, 0.48) 100%);
+  border-color: rgba(255, 255, 255, 0.13);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 .task-panel-header {
@@ -267,8 +269,10 @@ html.dark .task-panel {
   padding: 8px 10px 8px 12px;
   cursor: grab;
   user-select: none;
-  border-bottom: 1px solid var(--el-border-color-lighter);
+  background: transparent;
+  border-bottom: 1px solid color-mix(in srgb, var(--el-border-color) 62%, transparent);
 }
+html.dark .task-panel-header { border-bottom-color: rgba(255, 255, 255, 0.09); }
 
 .task-panel-header:active {
   cursor: grabbing;

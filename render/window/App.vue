@@ -4285,12 +4285,18 @@ const finalizeCancelledAssistantTurn = (turnMeta = activeAssistantTurnMeta) => {
     if (missingToolMessages.length > 0) {
       appendFullHistory(...missingToolMessages);
     }
-    appendFullHistory({
-      role: 'assistant',
-      storageId: currentBubble.storageId || createConversationStorageId(),
-      content: finalContent,
-      reasoning_content: finalReasoningContent || null
-    });
+    const hasAssistantOutput = normalizeAssistantMessageContent(finalContent).length > 0 || !!finalReasoningContent.trim();
+    if (!interjected || hasAssistantOutput) {
+      appendFullHistory({
+        role: 'assistant',
+        storageId: currentBubble.storageId || createConversationStorageId(),
+        content: finalContent,
+        reasoning_content: finalReasoningContent || null
+      });
+    } else if (!fullHistory.value.some(message => message?.storageId && message.storageId === currentBubble.storageId)) {
+      const uiIndex = chat_show.value.indexOf(currentBubble);
+      if (uiIndex >= 0) chat_show.value.splice(uiIndex, 1);
+    }
     turnMeta.cancellationRecorded = true;
   }
 
@@ -5908,10 +5914,8 @@ const handleSubmit = () => {
   }
   if (loading.value || isPreparingSend.value) {
     if (!enqueueInputToBuffer()) return;
-    // Keep the draft in the existing durable queue and abort through the normal
-    // turn owner. The queue resumes only after the previous execution releases.
-    if (canInterruptAssistantTurn()) cancelAskAI({ interjection: true });
-    else showDismissibleMessage.info('消息已排队，将在本轮结束后发送');
+    // Keep the follow-up in the durable FIFO; the current turn finishes first.
+    showDismissibleMessage.info('消息已排队，将在本轮结束后发送');
     return;
   }
   askAI(false);
@@ -7813,6 +7817,11 @@ const findProjectIdByFilename = (projectsData, filename) => {
   return project?.id || '';
 };
 
+const findProjectIdByConversation = (projectsData, conversationId) => {
+  if (!conversationId) return '';
+  return (projectsData?.projects || []).find((p) => (p.conversationIds || []).includes(conversationId))?.id || '';
+};
+
 const renderProjectSelectRow = ({ projects, selectedProjectId }) => h(
   'div',
   { class: 'filename-project-row' },
@@ -8489,7 +8498,7 @@ const saveSessionToCloud = async () => {
   const inputValue = ref(defaultBasename);
   const isAutoNaming = ref(false);
   const projectsData = await loadProjectsForScope('cloud');
-  const selectedProjectId = ref(findProjectIdByFilename(projectsData, `${defaultBasename}.json`));
+  const selectedProjectId = ref(findProjectIdByConversation(projectsData, currentConversationStorage.value?.conversationId) || findProjectIdByFilename(projectsData, defaultBasename));
   const handleManualAutoNaming = createManualAutoNamingHandler({
     inputValue,
     isAutoNaming,
@@ -8508,7 +8517,7 @@ const saveSessionToCloud = async () => {
         h(ElInput, {
           modelValue: inputValue.value,
           'onUpdate:modelValue': (val) => { inputValue.value = val; },
-          placeholder: '文件名',
+          placeholder: '会话名称',
           ref: (elInputInstance) => {
             if (elInputInstance) {
               setTimeout(() => elInputInstance.focus(), 100);
@@ -8520,16 +8529,14 @@ const saveSessionToCloud = async () => {
               document.querySelector('.filename-prompt-dialog .el-message-box__btns .el-button--primary')?.click();
             }
           }
-        },
-          { append: () => h('div', { class: 'input-suffix-display' }, '.json') }),
+        }),
         renderProjectSelectRow({ projects: projectsData.projects, selectedProjectId })]),
       showCancelButton: true, confirmButtonText: '确认', cancelButtonText: '取消', customClass: 'filename-prompt-dialog',
       beforeClose: async (action, instance, done) => {
         if (action === 'confirm') {
           let finalBasename = inputValue.value.trim();
-          if (!finalBasename) { showDismissibleMessage.error('文件名不能为空'); return; }
+          if (!finalBasename) { showDismissibleMessage.error('会话名称不能为空'); return; }
           if (finalBasename.toLowerCase().endsWith('.json')) finalBasename = finalBasename.slice(0, -5);
-          const filename = finalBasename + '.json';
           instance.confirmButtonLoading = true;
           showDismissibleMessage.info('正在保存到云端...');
           try {
@@ -9119,7 +9126,8 @@ const saveSessionAsJson = async () => {
   const inputValue = ref(defaultBasename);
   const isAutoNaming = ref(false);
   const projectsData = await loadProjectsForScope('local');
-  const selectedProjectId = ref(findProjectIdByFilename(projectsData, `${defaultBasename}.json`));
+  const originalProjectId = findProjectIdByConversation(projectsData, currentConversationStorage.value?.conversationId);
+  const selectedProjectId = ref(originalProjectId || findProjectIdByFilename(projectsData, defaultBasename));
   const handleManualAutoNaming = createManualAutoNamingHandler({
     inputValue,
     isAutoNaming,
@@ -9131,14 +9139,14 @@ const saveSessionAsJson = async () => {
       title: '保存到本地',
       message: () => h('div', null, [
         renderFilenamePromptTitleRow({
-          text: '请输入文件名。',
+          text: '请输入会话名称。',
           isAutoNaming,
           onClick: handleManualAutoNaming
         }),
         h(ElInput, {
           modelValue: inputValue.value,
           'onUpdate:modelValue': (val) => { inputValue.value = val; },
-          placeholder: '文件名',
+          placeholder: '会话名称',
           ref: (elInputInstance) => {
             if (elInputInstance) {
               setTimeout(() => elInputInstance.focus(), 100);
@@ -9150,16 +9158,14 @@ const saveSessionAsJson = async () => {
               document.querySelector('.filename-prompt-dialog .el-message-box__btns .el-button--primary')?.click();
             }
           }
-        },
-          { append: () => h('div', { class: 'input-suffix-display' }, '.json') }),
+        }),
         renderProjectSelectRow({ projects: projectsData.projects, selectedProjectId })]),
       showCancelButton: true, confirmButtonText: '保存', cancelButtonText: '取消', customClass: 'filename-prompt-dialog',
       beforeClose: async (action, instance, done) => {
         if (action === 'confirm') {
           let finalBasename = inputValue.value.trim();
-          if (!finalBasename) { showDismissibleMessage.error('文件名不能为空'); return; }
+          if (!finalBasename) { showDismissibleMessage.error('会话名称不能为空'); return; }
           if (finalBasename.toLowerCase().endsWith('.json')) finalBasename = finalBasename.slice(0, -5);
-          const finalFilename = finalBasename + '.json';
           instance.confirmButtonLoading = true;
           try {
             const localChatPath = currentConfig.value.webdav?.localChatPath;
@@ -9170,7 +9176,10 @@ const saveSessionAsJson = async () => {
               if (currentConversationStorage.value?.conversationId) {
                 if (!ensureLocalConversationWriteAccess(true)) return;
                 const storage = currentConversationStorage.value;
-                await renameOwnedConversation({dirPath: storage.dirPath || localChatPath, conversationId: storage.conversationId, title: finalBasename});
+                const projectChanged = selectedProjectId.value !== originalProjectId;
+                await renameOwnedConversation({dirPath: storage.dirPath || localChatPath, conversationId: storage.conversationId,
+                  ...(finalBasename !== storage.title ? {title: finalBasename} : {}),
+                  ...(projectChanged ? {projectId: selectedProjectId.value} : {})});
                 await executeAutoSaveRequest({ reason: 'manual-save', force: true, version: ++sessionMutationVersion });
               } else {
                 const created = await window.api.createConversation({
@@ -9197,7 +9206,7 @@ const saveSessionAsJson = async () => {
               const jsonString = JSON.stringify(sessionData, null, 2);
               await window.api.saveFile({
                 title: '导出旧版 JSON 会话',
-                defaultPath: finalFilename,
+                defaultPath: finalBasename + '.json',
                 buttonLabel: '导出',
                 filters: [{ name: 'JSON 文件', extensions: ['json'] }, { name: '所有文件', extensions: ['*'] }],
                 fileContent: jsonString

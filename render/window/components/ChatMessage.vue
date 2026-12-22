@@ -1,8 +1,8 @@
 <script setup>
 import { computed, ref, nextTick, watch, onMounted, onBeforeUnmount } from 'vue';
 import { Bubble, XMarkdown } from 'vue-element-plus-x';
-import { ElTooltip, ElButton, ElInput, ElCollapse, ElCollapseItem, ElIcon, ElCheckbox, ElTag, ElMessage } from 'element-plus';
-import { DocumentCopy, Refresh, Delete, Document, CaretTop, CaretBottom, Edit, Check, Close, CloseBold, Picture } from '@element-plus/icons-vue';
+import { ElTooltip, ElButton, ElInput, ElCollapse, ElCollapseItem, ElIcon, ElTag, ElMessage } from 'element-plus';
+import { DocumentCopy, Refresh, Delete, Document, CaretTop, CaretBottom, Edit, Check, Close, Picture } from '@element-plus/icons-vue';
 import 'katex/dist/katex.min.css';
 import DOMPurify from 'dompurify';
 import ForkIcon from './ForkIcon.vue';
@@ -39,7 +39,7 @@ const props = defineProps({
   isSelected: Boolean,
 });
 
-const emit = defineEmits(['copy-text', 're-ask', 'delete-message', 'toggle-collapse', 'avatar-click', 'edit-message', 'edit-message-requested', 'fork-message', 'edit-finished', 'cancel-tool-call', 'confirm-tool', 'reject-tool', 'update-auto-approve', 'restore-compact', 'select-message']);
+const emit = defineEmits(['copy-text', 're-ask', 'delete-message', 'toggle-collapse', 'avatar-click', 'edit-message', 'edit-message-requested', 'fork-message', 'edit-finished', 'cancel-tool-call', 'restore-compact', 'select-message']);
 const openedToolIds = ref(new Set());
 const isToolDetailsOpen = (tool) => props.processMode ? openedToolIds.value.has(tool.id) : showConversationToolDetails(tool, openedToolIds.value, props.isAutoApprove);
 const updateToolDetails = (tool, names) => {
@@ -1180,7 +1180,9 @@ const truncateFilename = (filename, maxLength = 30) => {
                 </button>
                 <button type="button" v-if="toolCall.approvalStatus === 'executing'" class="stop-btn-wrapper"
                   aria-label="停止执行" @click.stop="$emit('cancel-tool-call', toolCall.id)">
-                  <el-icon><CloseBold /></el-icon>
+                  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                    <rect x="2" y="2" width="8" height="8" rx="2" fill="currentColor" />
+                  </svg>停止
                 </button>
               </div>
               <div v-if="isToolDetailsOpen(toolCall)" class="tool-call-details">
@@ -1200,17 +1202,6 @@ const truncateFilename = (filename, maxLength = 30) => {
                   <div class="tool-result-wrapper">
                     <pre class="custom-scrollbar"><code>{{ formatToolResult(toolCall.result) }}</code></pre>
                   </div>
-                </div>
-              </div>
-              <div v-if="toolCall.approvalStatus === 'waiting'" class="tool-approval-actions">
-                <div class="actions-left">
-                  <el-button type="primary" size="small" :icon="Check"
-                    @click="$emit('confirm-tool', toolCall.id, true)">确认</el-button>
-                  <el-button size="small" :icon="Close" @click="$emit('reject-tool', toolCall.id, false)">取消</el-button>
-                </div>
-                <div class="actions-right">
-                  <el-checkbox :model-value="isAutoApprove" @change="(val) => $emit('update-auto-approve', val)"
-                    label="自动批准后续调用" size="small" />
                 </div>
               </div>
             </div>
@@ -1263,7 +1254,7 @@ const truncateFilename = (filename, maxLength = 30) => {
 .chat-message--process {
   &:hover, &:focus-within, &.chat-message--selected {
     outline: 1px dashed var(--el-text-color-placeholder);
-    outline-offset: 4px;
+    outline-offset: 0px;
   }
 }
 .chat-message--process .footer-actions { display: none; }
@@ -2476,15 +2467,20 @@ html.dark .user-name {
 .tool-result-wrapper { display: flex; align-items: flex-start; }
 .tool-result-wrapper pre { flex: 1 1 auto; min-width: 0; max-height: none; overflow: visible; }
 
-html.dark .stop-btn-wrapper:hover {
-  background-color: rgba(245, 108, 108, 0.2);
-  color: #F56C6C;
-}
-
-html.dark .tool-approval-actions {
-  background-color: var(--el-fill-color-dark);
-  border-color: var(--el-border-color-dark);
-  border-top-color: var(--el-border-color-dark);
+.stop-btn-wrapper {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--el-color-danger) 25%, transparent);
+  background: color-mix(in srgb, var(--el-color-danger) 8%, transparent);
+  color: var(--el-color-danger);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  &:hover, &:focus-visible { background: color-mix(in srgb, var(--el-color-danger) 17%, transparent); }
 }
 
 html.dark .tool-call-details {

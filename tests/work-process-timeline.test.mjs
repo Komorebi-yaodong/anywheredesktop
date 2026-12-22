@@ -41,8 +41,8 @@ test('reasoning references the same source but does not capture navigation away 
 
 test('the active stream title reflects thinking, text, approval and tool phases without inventing historic timings', () => {
   const heading = (message, active = true) => workProcessHeading(view([message], active ? message.id : null).rows[0], active ? message.id : null, 5100)
-  assert.deepEqual(heading(ai(1, { status: 'thinking', startTime: 1000 })), { text: '正在思考', active: true, elapsed: '4 秒' })
-  assert.equal(heading(ai(1)).text, 'body')
+  assert.deepEqual(heading(ai(1, { status: 'thinking', content: '', startTime: 1000 })), { text: '正在思考', active: true, elapsed: '4 秒' })
+  assert.equal(view([ai(1)], 1).rows[0].kind, 'message')
   assert.equal(heading(ai(1, { streamToolName: 'inspect' })).text, '调用 inspect')
   assert.equal(heading(tool(1, { tool_calls: [{ approvalStatus: 'choosing' }] })).text, '等待你的选择')
   assert.equal(heading(tool(1, { startTime: 1000 }), false).elapsed, '')
@@ -69,4 +69,12 @@ test('unified worked duration includes hours and interrupted legacy timestamp cl
   assert.deepEqual(workProcessHeading(result.rows[1], null, 0), { text: '工作了', active: false, elapsed: '17 分 10 秒' })
   const long = view([tool(1, {startTime: 1000, endTime: 3723000})]).rows[0]
   assert.equal(workProcessHeading(long, null, 0).elapsed, '1 小时 2 分 2 秒')
+})
+
+test('active content stays in the body until a tool call moves it into work', () => {
+  const content = ai(1, { answerStage: 'process', content: 'draft answer' })
+  assert.equal(view([content], 1).rows[0].kind, 'message')
+  assert.equal(view([{ ...content, streamHasToolCall: true }], 1).rows[0].kind, 'work')
+  assert.equal(view([{ ...content, streamToolName: 'inspect' }], 1).rows[0].kind, 'work')
+  assert.equal(view([{ ...content, tool_calls: [{ id: 't1', name: 'inspect' }] }], 1).rows[0].kind, 'work')
 })

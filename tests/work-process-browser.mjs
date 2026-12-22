@@ -95,6 +95,13 @@ try {
           // transformed fixture never ships; the real UI, handlers and projection aren't mocked.
           return code.replace('</script>', `
             onMounted(() => {
+              window.fixtureState.review = () => {
+                window.fixtureState.decisions = [];
+                for (const name of ['first_tool', 'second_tool']) {
+                  pendingToolApprovals.value.set(name, {id: name, name, args: '{"path":"fixture.txt"}',
+                    resolve: value => window.fixtureState.decisions.push([name, value])});
+                }
+              };
               window.fixtureState.ask = () => {
                 const call = {id: 'fixture-choice', name: 'ask_user_choice', args: '{}'};
                 const row = {id: 8, role: 'assistant', answerStage: 'process', startTime: Date.now() - 3000, tool_calls: [call]};
@@ -266,6 +273,18 @@ try {
   assert.doesNotMatch(copied, /Fixture tool attachment|Fixture final reply/)
   await wait(`document.querySelector('${messageSelector} .message-side-actions')`, 'Missing selected actions')
   await click('.work-process-toggle')
+  await evaluate('window.fixtureState.review(); void 0')
+  await wait(`document.querySelector('.approval-name')?.innerText.includes('first_tool')`, 'No standalone approval')
+  assert.match(await evaluate(`document.querySelector('.approval-args').innerText`), /fixture.txt/)
+  await click('.approval-heading button')
+  await wait(`document.querySelector('.approval-launcher')`, 'No pending approval launcher')
+  assert.deepEqual(await evaluate('window.fixtureState.decisions'), [])
+  await click('.approval-launcher')
+  await wait(`document.querySelector('.approval-actions')`, 'Approval did not reopen')
+  await clickText('.approval-actions button', '拒绝')
+  await wait(`document.querySelector('.approval-name')?.innerText.includes('second_tool')`, 'Approval queue lost second tool')
+  await clickText('.approval-actions button', '允许本次')
+  assert.deepEqual(await evaluate('window.fixtureState.decisions'), [['first_tool', false], ['second_tool', true]])
   await evaluate('window.fixtureState.ask(); void 0')
   await wait('document.querySelector(".work-choice-dialog")?.innerText.includes("Fixture live question")', 'Pending question is not visible independently of collapsed work process')
   assert.equal(await evaluate('document.querySelectorAll(".work-choice-dialog").length'), 1)

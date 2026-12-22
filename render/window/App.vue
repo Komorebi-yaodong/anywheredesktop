@@ -1650,7 +1650,7 @@ const splitFullHistoryPrefixAndTail = async (
     if (isUserAuthoredMessage(message) && index > 0) userStartIndexes.push(index);
   });
   if (userStartIndexes.length === 0 || !Number.isFinite(Number(maxPrefixTokens)) || maxPrefixTokens <= 0) {
-    return { insertIndex: list.length, prefix: [], tail: windowMessages, prefixTokens: 0, tailTokens: await estimateCompactHistoryTokens([...systemMessages, ...windowMessages]), maxPrefixTokens: Math.max(0, Number(maxPrefixTokens) || 0), tailStartUserOrdinal: 0 };
+    return { insertIndex: list.length, prefix: [], tail: windowMessages, prefixTokens: 0, tailTokens: await estimateCompactHistoryTokens([...systemMessages, ...windowMessages]), maxPrefixTokens: Math.max(0, Number(maxPrefixTokens) || 0) };
   }
 
   const budget = Math.floor(Number(maxPrefixTokens));
@@ -1670,7 +1670,7 @@ const splitFullHistoryPrefixAndTail = async (
     }
   }
   if (bestCandidate < 0) {
-    return { insertIndex: list.length, prefix: [], tail: windowMessages, prefixTokens: 0, tailTokens: await estimateCompactHistoryTokens([...systemMessages, ...windowMessages]), maxPrefixTokens: budget, tailStartUserOrdinal: 0 };
+    return { insertIndex: list.length, prefix: [], tail: windowMessages, prefixTokens: 0, tailTokens: await estimateCompactHistoryTokens([...systemMessages, ...windowMessages]), maxPrefixTokens: budget };
   }
 
   const thresholdCutIndex = userStartIndexes[bestCandidate];
@@ -1692,8 +1692,7 @@ const splitFullHistoryPrefixAndTail = async (
     tail,
     prefixTokens: await estimateCompactHistoryTokens([...systemMessages, ...prefix]),
     tailTokens: await estimateCompactHistoryTokens([...systemMessages, ...tail]),
-    maxPrefixTokens: budget,
-    tailStartUserOrdinal: Math.max(0, userStartIndexes.indexOf(cutIndex))
+    maxPrefixTokens: budget
   };
 };
 
@@ -1997,29 +1996,19 @@ const findAiWindowStartIndex = (list = []) => {
  * 在「AI 可见窗口」内切 prefix/tail。
  * UI 不删除 prefix，只在 prefix 后插入 summary。
  */
-const splitAiWindowPrefixAndTail = (messages = [], tailStartUserOrdinal = 0) => {
-  const list = Array.isArray(messages) ? messages : [];
-  if (list.length === 0) return { windowStart: 0, insertIndex: 0, prefix: [], tail: [] };
-
-  const windowStart = findAiWindowStartIndex(list);
-  const windowMsgs = list.slice(windowStart);
-  const userStartIndexes = [];
-  windowMsgs.forEach((message, index) => {
-    if (isUserAuthoredMessage(message) && index > 0) userStartIndexes.push(index);
-  });
-  if (userStartIndexes.length === 0) return { windowStart, insertIndex: list.length, prefix: [], tail: windowMsgs };
-
-  const safeOrdinal = Math.min(
-    Math.max(0, Math.floor(Number(tailStartUserOrdinal) || 0)),
-    userStartIndexes.length - 1
-  );
-  const cutInWindow = userStartIndexes[safeOrdinal];
-  return {
-    windowStart,
-    insertIndex: windowStart + cutInWindow,
-    prefix: windowMsgs.slice(0, cutInWindow),
-    tail: windowMsgs.slice(cutInWindow)
-  };
+const splitAiWindowPrefixAndTail = (messages, fullInsertIndex) => {
+  const target = fullHistory.value[fullInsertIndex];
+  const windowStart = findAiWindowStartIndex(messages);
+  const matches = [];
+  for (let index = windowStart; index < messages.length; index++) {
+    const ui = messages[index];
+    if (!isUserAuthoredMessage(ui)) continue;
+    if (target?.storageId && ui.storageId && ui.storageId !== target.storageId) continue;
+    if (resolveLiveConversationMutationTarget(index) === fullInsertIndex) matches.push(index);
+  }
+  if (matches.length !== 1) throw new Error('无法唯一定位保留消息，已停止压缩以保护会话历史');
+  const insertIndex = matches[0];
+  return { insertIndex, prefix: messages.slice(windowStart, insertIndex) };
 };
 
 // UI：在 insertIndex 插入一条压缩消息；压缩前消息全部保留可见。
@@ -2225,12 +2214,7 @@ const runConversationCompact = async ({
         maxPrefixTokens,
         keepRecentRounds: compactConfig.value.keepRecentRounds
       });
-      const {
-        insertIndex: fullInsertIndex,
-        prefix,
-        tailStartUserOrdinal
-      } = fullSplit;
-      const uiSplit = splitAiWindowPrefixAndTail(chat_show.value, tailStartUserOrdinal);
+      const { insertIndex: fullInsertIndex, prefix } = fullSplit;
       if (!prefix.length) {
         if (manual && steps === 1 && !quiet) {
           showDismissibleMessage.info('可压缩前缀不足，已跳过');
@@ -2240,6 +2224,8 @@ const runConversationCompact = async ({
         break;
       }
 
+      const uiSplit = splitAiWindowPrefixAndTail(chat_show.value, fullInsertIndex);
+      const retainedMessage = fullHistory.value[fullInsertIndex];
       // 无限级联：进度按步渐进，上限 96%，避免依赖固定层数
       const progressBase = Math.min(88, 4 + (steps - 1) * 6);
       const progressSpan = 8;
@@ -2282,6 +2268,10 @@ const runConversationCompact = async ({
         summaryPrefix: result.summaryPrefix
       };
       // UI keeps the original messages; fullHistory receives the checkpoint at the same logical cut.
+      if (retainedMessage !== fullHistory.value[fullInsertIndex] ||
+          splitAiWindowPrefixAndTail(chat_show.value, fullInsertIndex).insertIndex !== uiSplit.insertIndex) {
+        throw new Error('压缩期间消息边界发生变化，请重试');
+      }
       applyCascadeCompactStep(marker, uiSplit.insertIndex, uiSplit.prefix, fullInsertIndex);
       hasUnpersistedCompaction = true;
       expectedSnapshotId = fullHistory.value[fullInsertIndex]?.snapshotId || '';
@@ -3877,6 +3867,17 @@ const tempSessionMcpServerIds = ref([]);
 
 const isAutoApproveTools = ref(true);
 const pendingToolApprovals = ref(new Map());
+const approvalMinimized = ref(false);
+const pendingApproval = computed(() => {
+  if (mobileControlActive.value || controlTransferPending.value || conversationLeasePending.value) return null;
+  return pendingToolApprovals.value.values().next().value ?? null;
+});
+watch(pendingApproval, () => { approvalMinimized.value = false; });
+const approvalArguments = computed(() => {
+  const args = pendingApproval.value?.args ?? '{}';
+  try { return JSON.stringify(JSON.parse(args), null, 2); }
+  catch { return String(args); }
+});
 const pendingChoices = ref(new Map());
 const hiddenChoiceId = ref(null);
 const pendingChoice = computed(() => {
@@ -4686,7 +4687,7 @@ const rerunSubAgentFromInput = async (subagentId) => {
 
 
 const resolvePendingToolApprovals = (isApproved = false) => {
-  pendingToolApprovals.value.forEach((resolve) => {
+  pendingToolApprovals.value.forEach(({resolve}) => {
     try {
       resolve(isApproved);
     } catch {
@@ -4698,9 +4699,9 @@ const resolvePendingToolApprovals = (isApproved = false) => {
 
 const handleToolApproval = (toolCallId, isApproved, remote = false) => {
   if (!remote && !ensureLocalConversationWriteAccess(false)) return;
-  const resolver = pendingToolApprovals.value.get(toolCallId);
-  if (resolver) {
-    resolver(isApproved);
+  const approval = pendingToolApprovals.value.get(toolCallId);
+  if (approval) {
+    approval.resolve(isApproved);
     pendingToolApprovals.value.delete(toolCallId);
     const execution = activeRemoteCommand.value || activeAssistantTurnMeta?.remoteCommand;
     if (execution) emitRemoteRendererEvent('conversation.choice.resolved', execution, {toolCallId});
@@ -4845,25 +4846,6 @@ const handleBetterWorkTool = async (toolCall, args, uiToolCall, onToolUpdate = (
     return text;
   }
   return '';
-};
-
-const handleToggleAutoApprove = (val) => {
-  if (!ensureLocalConversationWriteAccess(false)) return;
-  isAutoApproveTools.value = val;
-
-  if (val) {
-    resolvePendingToolApprovals(true);
-
-    chat_show.value.forEach(msg => {
-      if (msg.tool_calls) {
-        msg.tool_calls.forEach(tc => {
-          if (tc.approvalStatus === 'waiting') {
-            tc.approvalStatus = 'approved';
-          }
-        });
-      }
-    });
-  }
 };
 
 const isMcpDialogVisible = ref(false);
@@ -10870,6 +10852,7 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
           streamingBubble.content = currentDisplayContent;
           if (currentDisplayContent.length && !streamingBubble.responseStartedAt) streamingBubble.responseStartedAt = Date.now();
           streamingBubble.streamToolName = aggregatedToolCalls.findLast(tool => tool?.function?.name)?.function.name || '';
+          streamingBubble.streamHasToolCall = aggregatedToolCalls.length > 0;
           if (aggregatedReasoningContent) {
             streamingBubble.reasoning_content = aggregatedReasoningContent;
           }
@@ -11202,6 +11185,7 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
       if (responseMessage.tool_calls && responseMessage.tool_calls.length > 0) {
         tool_calls_count++;
         delete currentBubble.streamToolName;
+        delete currentBubble.streamHasToolCall;
         turnMeta.inToolBatch = true;
         currentBubble.answerStage = 'process';
         currentBubble.tool_calls = responseMessage.tool_calls.map(tc => ({
@@ -11254,7 +11238,10 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
             if (!autoApproveThisTurn()) {
               try {
                 const isApproved = await new Promise((resolve) => {
-                  pendingToolApprovals.value.set(toolCall.id, resolve);
+                  if (!toolCall.id || pendingToolApprovals.value.has(toolCall.id)) return resolve(false);
+                  pendingToolApprovals.value.set(toolCall.id, {
+                    id: toolCall.id, name: toolCall.function.name, args: toolCall.function.arguments, resolve
+                  });
                   if (turnRemoteCommand) emitRemoteRendererEvent('conversation.choice.required', turnRemoteCommand, {
                     toolCallId: toolCall.id, questions: [{question: `是否允许执行工具 ${toolCall.function.name}？`, options: [{label: '允许执行'}, {label: '拒绝执行'}]}]
                   });
@@ -11273,7 +11260,9 @@ const askAI = async (forceSend = false, remoteCommand = null, admittedBuffer = f
                     content: requestSignal.aborted ? '[System Note]: Tool call was aborted by user.' : 'User denied this tool execution.'
                   };
                 }
-              } catch (e) {
+              } catch (error) {
+                pendingToolApprovals.value.delete(toolCall.id);
+                throw error;
               }
             }
 
@@ -12336,15 +12325,13 @@ const scrollToMessageByIndex = async (index) => {
                   :user-avatar="UserAvart" :user-nickname="userNickname" :ai-avatar="AIAvart"
                   :is-selected="selectedTimelineMessageId === message.id && selectedTimelineMode === mode"
                   @select-message="selectTimelineMessage(message.id, mode)"
-                  @update-auto-approve="handleToggleAutoApprove" @confirm-tool="handleToolApproval" @reject-tool="handleToolApproval"
                   @delete-message="handleDeleteMessage" @copy-text="handleCopyText" @re-ask="handleReAsk"
                   @fork-message="onForkMessage" @edit-message-requested="handleEditStart" @edit-finished="handleEditEnd"
                   @edit-message="handleEditMessage" @cancel-tool-call="handleCancelToolCall" @restore-compact="handleRestoreCompact" />
                 </div>
               </section>
               <ChatMessage v-if="row.reply" :key="row.reply.message.id" :joined="row.kind === 'work'" :is-auto-approve="isAutoApproveTools"
-              @update-auto-approve="handleToggleAutoApprove" @confirm-tool="handleToolApproval"
-              @reject-tool="handleToolApproval" :ref="el => setMessageRef(el, row.reply.message.id)" :message="row.reply.message"
+              :ref="el => setMessageRef(el, row.reply.message.id)" :message="row.reply.message"
               :index="row.reply.index" :is-last-message="row.reply.index === chat_show.length - 1" :is-loading="loading"
               :user-avatar="UserAvart" :user-nickname="userNickname" :ai-avatar="AIAvart" :is-collapsed="isCollapsed(row.reply.index)"
               :hide-reasoning="row.reply.hideReasoning" :is-selected="selectedTimelineMessageId === row.reply.message.id && !selectedTimelineMode"
@@ -12471,7 +12458,29 @@ const scrollToMessageByIndex = async (index) => {
     </el-container>
   </main>
 
+  <el-dialog v-if="pendingApproval && !approvalMinimized" :key="pendingApproval.id"
+    :model-value="true" class="chat-glass tool-approval-dialog" modal-class="chat-glass-overlay"
+    append-to-body :show-close="false" :lock-scroll="false" :close-on-click-modal="false"
+    title="工具调用审批" width="min(460px, calc(100vw - 32px))" @close="approvalMinimized = true">
+    <template #header>
+      <div class="approval-heading">
+        <strong>工具调用审批</strong>
+        <span v-if="pendingToolApprovals.size > 1">{{ pendingToolApprovals.size }} 项待审批</span>
+        <button type="button" @click="approvalMinimized = true">稍后处理</button>
+      </div>
+    </template>
+    <div class="approval-name"><el-icon><Tools /></el-icon><bdi>{{ pendingApproval.name }}</bdi></div>
+    <pre class="approval-args custom-scrollbar" tabindex="0" aria-label="调用参数">{{ approvalArguments }}</pre>
+    <template #footer>
+      <div class="approval-actions">
+        <button type="button" @click="handleToolApproval(pendingApproval.id, false)">拒绝</button>
+        <button type="button" class="approve-once" @click="handleToolApproval(pendingApproval.id, true)">允许本次</button>
+      </div>
+    </template>
+  </el-dialog>
   <Teleport to="body">
+    <button v-if="pendingApproval && approvalMinimized" type="button" class="approval-launcher chat-glass"
+      @click="approvalMinimized = false">待审批工具 · {{ pendingToolApprovals.size }}</button>
     <aside v-if="pendingChoice && hiddenChoiceId !== pendingChoice.id"
       class="work-choice-dialog" role="dialog" aria-label="需要你的选择">
       <header><strong>需要你的选择</strong><button type="button" @click="hiddenChoiceId = pendingChoice.id">暂时收起</button></header>
@@ -14133,6 +14142,52 @@ html.dark .turn-surface {
 .work-process-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .work-steps { padding: 1px 0 5px 14px; }
 .work-process:has(.work-steps) + .chat-message { border-top: 1px solid var(--el-border-color-lighter); padding-top: 10px; }
+.tool-approval-dialog.el-dialog {
+  margin-top: max(12px, 12vh);
+  max-height: 84vh;
+  overflow: auto;
+  border-radius: 22px;
+  padding: 20px;
+  box-shadow: 0 22px 64px rgba(10,16,28,.22), inset 0 1px rgba(255,255,255,.18);
+  color: var(--el-text-color-primary);
+}
+.approval-heading, .approval-name, .approval-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.approval-heading { font-size: 16px; flex-wrap: wrap; }
+.approval-heading span, .approval-heading button { font-size: 12px; color: var(--el-text-color-regular); }
+.approval-heading button { border: 0; background: none; margin-left: auto; cursor: pointer; }
+.approval-name { font-weight: 600; overflow-wrap: anywhere; }
+.approval-name .el-icon { color: var(--el-color-primary); }
+.approval-args {
+  margin: 12px 0 0;
+  padding: 14px;
+  max-height: 38vh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 13px;
+  background: var(--chat-glass-card);
+  border: 1px solid var(--chat-glass-edge);
+  font: 13px/1.6 Consolas, monospace;
+  user-select: text;
+}
+.approval-actions { justify-content: flex-end; }
+.approval-actions button, .approval-launcher {
+  border: 1px solid var(--chat-glass-edge);
+  border-radius: 18px;
+  background: var(--chat-glass-card);
+  padding: 9px 20px;
+  cursor: pointer;
+  font: inherit;
+  color: var(--el-text-color-primary);
+}
+.approval-actions .approve-once { background: var(--el-color-primary); color: var(--el-color-white); }
+.approval-actions button:hover { filter: brightness(1.1); }
+.approval-launcher { position: fixed; z-index: 2001; top: 90px; right: 24px; box-shadow: var(--el-box-shadow-light); }
 .work-choice-dialog { position: fixed; right: 24px; bottom: 100px; width: min(430px, calc(100vw - 48px)); max-height: min(70vh, 550px); overflow: auto; z-index: 2000; border-radius: 15px; padding: 14px; border: 1px solid var(--el-border-color-light); background: var(--el-bg-color-overlay); color: var(--el-text-color-primary); box-shadow: var(--el-box-shadow-dark); }
 .work-choice-dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .work-choice-dialog header button, .work-choice-launcher { color: var(--el-text-color-primary); border: 1px solid var(--el-border-color); border-radius: 8px; background: var(--el-bg-color); padding: 6px 10px; cursor: pointer; }

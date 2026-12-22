@@ -1442,6 +1442,78 @@ function preserveUnloadedUiLinks(db, fullHistory, chatShow, prepared, lowerBound
   }
 }
 
+// Older builds counted user rows independently. Rotate only the UI marker
+// across verified links, reusing the existing integer slots (including gaps).
+// Ambiguous links and adjacent checkpoints must never be crossed.
+function checkpointMoves(db, latestOnly) {
+  const markers = db.prepare(`
+    SELECT ui.ui_order, ui.ui_uuid, ui.message_uuid, ui.role_code, ui.payload_json, m.ordinal
+    FROM ui_messages ui JOIN messages m USING(message_uuid)
+    JOIN compaction_summaries c USING(message_uuid)
+    WHERE ui.role_code = 'compaction' AND m.role_code = 'compaction' AND c.is_active = 1
+    ORDER BY m.ordinal DESC ${latestOnly ? 'LIMIT 1' : ''}
+  `).all()
+  if (!markers.length) return []
+  const next = db.prepare(`SELECT message_uuid, role_code FROM messages
+    WHERE ordinal > ? AND role_code NOT IN ('system','tool') ORDER BY ordinal LIMIT 1`)
+  const linked = db.prepare('SELECT * FROM ui_messages WHERE message_uuid = ? LIMIT 2')
+  const span = db.prepare(`SELECT u.ui_uuid, u.ui_order, u.role_code, m.ordinal, m.role_code AS canonical_role
+    FROM ui_messages u LEFT JOIN messages m USING(message_uuid)
+    WHERE u.ui_order BETWEEN ? AND ? ORDER BY u.ui_order`)
+  const moves = []
+  for (const marker of markers) {
+    const tail = next.get(marker.ordinal)
+    if (tail?.role_code !== 'user') continue
+    const targets = linked.all(tail.message_uuid)
+    if (targets.length !== 1) continue
+    const target = targets[0]
+    if (target.ui_order === marker.ui_order + 1) continue
+    if (!resolveValidatedUiMessageStorageId(db, marker) || !resolveValidatedUiMessageStorageId(db, target)) continue
+    const early = marker.ui_order < target.ui_order
+    const rows = early ? span.all(marker.ui_order, target.ui_order - 1) : span.all(target.ui_order, marker.ui_order)
+    if (rows.length < 2) continue
+    const crossed = early ? rows.slice(1) : rows.slice(0, -1)
+    if (crossed.some(row => row.role_code === 'compaction' || row.role_code !== row.canonical_role ||
+      row.ordinal == null || (row.ordinal < marker.ordinal) !== early)) continue
+    const ordered = early ? [...crossed, marker] : [marker, ...crossed]
+    const move = ordered.map((row, index) => ({id: row.ui_uuid, order: rows[index].ui_order}))
+    // Free the marker slot first, then slide neighbours into that gap.
+    moves.push(early ? move : move.reverse())
+  }
+  return moves
+}
+
+// Connection-local read projection. Apply before LIMIT and cursor filtering,
+// so a moved summary cannot disappear or appear twice on Mobile.
+function projectCheckpointOrder(db, latestOnly) {
+  const moves = checkpointMoves(db, latestOnly)
+  if (!moves.length) return
+  db.exec('CREATE TEMP TABLE checkpoint_order (ui_uuid TEXT PRIMARY KEY, slot INTEGER UNIQUE)')
+  const add = db.prepare('INSERT INTO checkpoint_order VALUES (?, ?)')
+  for (const move of moves) for (const {id, order} of move) add.run(id, order)
+  db.exec(`CREATE TEMP VIEW ui_messages AS
+    SELECT u.ui_order, u.ui_uuid, u.message_uuid, u.role_code, u.payload_json
+    FROM main.ui_messages u WHERE NOT EXISTS (SELECT 1 FROM checkpoint_order o WHERE o.slot = u.ui_order)
+    UNION ALL
+    SELECT o.slot, u.ui_uuid, u.message_uuid, u.role_code, u.payload_json
+    FROM checkpoint_order o JOIN main.ui_messages u ON u.ui_uuid = o.ui_uuid`)
+}
+
+// Only during an existing write transaction. Align the stored cutoff before
+// the incremental sync can mistake covered rows for deletions in the active tail.
+function alignStoredCheckpoints(db) {
+  const moves = checkpointMoves(db, false)
+  if (!moves.length) return
+  const spare = db.prepare('SELECT MIN(ui_order) - 1 AS slot FROM ui_messages').get().slot
+  const update = db.prepare('UPDATE ui_messages SET ui_order = ? WHERE ui_uuid = ?')
+  for (const move of moves) {
+    const marker = move.pop()
+    update.run(spare, marker.id)
+    for (const row of move) update.run(row.order, row.id)
+    update.run(marker.order, marker.id)
+  }
+}
+
 function loadUiMessages(db, { activeOnly = true, limit = 0 } = {}) {
   let rows
   if (activeOnly) {
@@ -1646,6 +1718,7 @@ export async function openConversation({ dirPath, reference, activeOnly = true, 
   try {
     const row = getConversationRow(db)
     const state = loadState(db)
+    projectCheckpointOrder(db, activeOnly)
     const activeStart = activeOnly ? getActiveMessageStart(db) : 0
     const shouldPage = activeStart === 0 && Number(pageSize) > 0
     let fullHistory = loadMessages(db, { activeOnly, limit: shouldPage ? pageSize : 0 })
@@ -1754,6 +1827,7 @@ export async function loadConversationPage({ dirPath, conversationId, beforeOrdi
   if (!descriptor) throw new Error('conversation_not_found')
   const db = openDatabase(resolveDatabasePath(dirPath, descriptor.dbFile), { readOnly: true })
   try {
+    projectCheckpointOrder(db, false)
     let messages = loadMessages(db, { activeOnly: false, limit: pageSize, beforeOrdinal })
     const safeUiBefore = beforeUiOrder !== null && beforeUiOrder !== undefined && beforeUiOrder !== '' && Number.isFinite(Number(beforeUiOrder))
       ? Number(beforeUiOrder)
@@ -1821,6 +1895,7 @@ export async function loadRemoteConversationPage({
       && Number.isFinite(Number(beforeUiOrder))
       ? Number(beforeUiOrder)
       : null
+    projectCheckpointOrder(db, true)
     // Use persisted compaction boundaries, never infer them from role alone.
     const lastCompactUi = Number(db.prepare("SELECT MAX(ui_order) AS value FROM ui_messages WHERE role_code = 'compaction'").get()?.value) || 0
     const compactOrdinal = getActiveMessageStart(db)
@@ -1931,6 +2006,7 @@ export async function saveConversationSnapshot({ dirPath, conversationId, sessio
 
 
       const activeStart = getActiveMessageStart(db)
+      if (activeStart) alignStoredCheckpoints(db)
       const pagingState = state?.conversationStorage && typeof state.conversationStorage === 'object'
         ? state.conversationStorage
         : {}
@@ -2014,6 +2090,7 @@ export async function saveConversationState({ dirPath, conversationId, state = {
 
       writeState(db, state)
       if (Array.isArray(uiMessages)) {
+        alignStoredCheckpoints(db)
         const compactOrder = db.prepare("SELECT ui_order FROM ui_messages WHERE role_code = 'compaction' ORDER BY ui_order DESC LIMIT 1").get()?.ui_order || 0
         if (compactOrder > 0) db.prepare('DELETE FROM ui_messages WHERE ui_order >= ?').run(compactOrder)
         else db.exec('DELETE FROM ui_messages')
@@ -2225,6 +2302,7 @@ export async function restoreConversationCompaction({
       // UI snapshots can lag a completed cascade/autosave. SQLite ordinal is authoritative:
       // restore the current outermost marker rather than rejecting an otherwise valid user action.
       const restoredSnapshotId = outermost.summary_id
+      alignStoredCheckpoints(db)
 
       const uiRows = db.prepare(`
         SELECT ui_uuid, message_uuid, payload_json

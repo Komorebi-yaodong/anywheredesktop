@@ -41,9 +41,12 @@ export function projectWorkProcess(entries, activeId) {
       continue
     }
     if (message.role === 'assistant') {
-      const final = (message.answerStage === 'final' && hasText(message)) || (!message.answerStage && message.id !== activeId &&
-        !message.tool_calls?.length && !['cancelled', 'error', 'thinking', 'preparing', 'requesting', 'waiting-output', 'compacting', 'retrying'].includes(message.status) &&
-        hasText(message))
+      const hasTools = Boolean(message.tool_calls?.length || message.streamToolName || message.streamHasToolCall)
+      const activeStreamingBody = message.id === activeId && hasText(message) && !hasTools &&
+        !['cancelled', 'error', 'preparing', 'requesting', 'compacting', 'retrying'].includes(message.status)
+      const final = !hasTools && hasText(message) && (message.answerStage === 'final' || activeStreamingBody ||
+        (!message.answerStage && message.id !== activeId &&
+        !['cancelled', 'error', 'thinking', 'preparing', 'requesting', 'waiting-output', 'compacting', 'retrying'].includes(message.status)))
       if (!final) {
         add(entry)
         continue

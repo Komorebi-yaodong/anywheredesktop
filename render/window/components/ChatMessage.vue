@@ -1417,7 +1417,7 @@ html.dark .message-side-actions button:hover, html.dark .message-context-menu bu
   :deep(.el-bubble-content-wrapper .el-bubble-content) {
     border-radius: var(--bubble-radius);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.58) 0%, rgba(248, 246, 241, 0.42) 100%);
-    border: 1px solid var(--chat-surface-edge-strong);
+    border: none;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
     backdrop-filter: blur(8px) saturate(118%);
     -webkit-backdrop-filter: blur(8px) saturate(118%);
@@ -1434,7 +1434,7 @@ html.dark .message-side-actions button:hover, html.dark .message-context-menu bu
   :deep(.el-bubble-content-wrapper .el-bubble-content) {
     border-radius: calc(var(--bubble-radius) + 2px);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.18) 100%);
-    border: 1px solid var(--chat-surface-edge);
+    border: none;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     backdrop-filter: blur(8px) saturate(118%);
     -webkit-backdrop-filter: blur(8px) saturate(118%);
@@ -1531,7 +1531,6 @@ html.dark .chat-message .chat-avatar-top {
 html.dark .chat-message .user-bubble {
   :deep(.el-bubble-content-wrapper .el-bubble-content) {
     background: linear-gradient(180deg, rgba(52, 56, 64, 0.6) 0%, rgba(31, 34, 40, 0.48) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.1);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
 }
@@ -1539,7 +1538,6 @@ html.dark .chat-message .user-bubble {
 html.dark .chat-message .ai-bubble {
   :deep(.el-bubble-content-wrapper .el-bubble-content) {
     background: linear-gradient(180deg, rgba(29, 31, 36, 0.5) 0%, rgba(17, 18, 22, 0.36) 100%);
-    border: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
 }

@@ -195,6 +195,8 @@ try {
   assert.ok(await evaluate(`(() => { const b = document.querySelector('.turn-surface').getBoundingClientRect(); const r = document.querySelector('.chat-virtual-row').getBoundingClientRect(); return b.width < r.width - 40 && b.width >= 400; })()`), 'Bubble should fit its content without becoming cramped')
   assert.ok(await evaluate(`document.querySelector('.chat-virtual-row:last-child .turn-surface').getBoundingClientRect().width > document.querySelector('.chat-virtual-row:nth-child(2) .turn-surface').getBoundingClientRect().width + 100`), 'Long content should expand the bubble beyond the compact width')
   assert.match(await evaluate(`getComputedStyle(document.querySelector('.turn-surface')).backdropFilter`), /blur/)
+  const bubbleBorders = await evaluate(`['.turn-surface', '.ai-bubble .el-bubble-content', '.user-bubble .el-bubble-content', '.chat-input-area-vertical'].map(selector => {const style = getComputedStyle(document.querySelector(selector)); return [style.borderTopStyle, style.borderTopWidth]})`)
+  assert.ok(bubbleBorders.every(border => border[0] === 'none' && border[1] === '0px'), JSON.stringify(bubbleBorders))
   await wait('document.body.innerText.includes("当前上下文 153K · 输出 44")', 'Latest context usage is missing from the bubble footer')
   assert.ok(await evaluate(`(() => { const b = document.querySelector('.chat-virtual-row:last-child .turn-surface').getBoundingClientRect(); const f = document.querySelector('.chat-virtual-row:last-child .turn-footer').getBoundingClientRect(); return f.top >= b.bottom - 1; })()`), 'Footer must sit below the bubble')
   await evaluate(`document.querySelector('.timeline-node-wrapper:last-child').click()`)
@@ -283,6 +285,17 @@ try {
   await wait(`document.querySelector('.approval-actions')`, 'Approval did not reopen')
   await clickText('.approval-actions button', '拒绝')
   await wait(`document.querySelector('.approval-name')?.innerText.includes('second_tool')`, 'Approval queue lost second tool')
+  for (const dark of [false, true]) {
+    await evaluate(`document.documentElement.classList.toggle('dark', ${dark}); void 0`)
+    const [fill, ink] = await evaluate(`['background-color','color'].map(property => {
+      const style = getComputedStyle(document.querySelector('.approve-once'));
+      return property === 'background-color' ? style.backgroundColor : style.color;
+    })`)
+    const lum = color => color.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => {v/=255;return v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4}).reduce((a,v,i)=>a+v*[0.2126,0.7152,0.0722][i],0)
+    const [hi, lo] = [lum(fill), lum(ink)].sort((a,b)=>b-a)
+    assert.ok((hi + 0.05) / (lo + 0.05) >= 4.5, `Approval contrast failed in ${dark ? 'dark' : 'light'} mode: ${fill} / ${ink}`)
+  }
+  await evaluate('document.documentElement.classList.remove("dark"); void 0')
   await clickText('.approval-actions button', '允许本次')
   assert.deepEqual(await evaluate('window.fixtureState.decisions'), [['first_tool', false], ['second_tool', true]])
   await evaluate('window.fixtureState.ask(); void 0')

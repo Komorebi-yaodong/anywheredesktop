@@ -2626,7 +2626,7 @@ html.dark .el-divider--vertical {
     background: rgba(255, 255, 255, 0.12);
     border-radius: 24px;
     padding: 12px 14px;
-    border: 1px solid var(--chat-surface-edge-strong);
+    border: none;
     position: relative;
     box-shadow: inset 0 1px 0 var(--chat-highlight);
     backdrop-filter: blur(10px) saturate(120%);

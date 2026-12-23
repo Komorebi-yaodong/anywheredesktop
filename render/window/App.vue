@@ -14004,7 +14004,6 @@ body .app-container.has-bg {
 
 .app-container :deep(.chat-input-area-vertical) {
   background: rgba(255, 255, 255, 0.12) !important;
-  border: 1px solid var(--chat-surface-edge-strong) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   backdrop-filter: blur(10px) saturate(120%) !important;
   -webkit-backdrop-filter: blur(10px) saturate(120%) !important;
@@ -14012,7 +14011,6 @@ body .app-container.has-bg {
 
 html.dark .app-container :deep(.chat-input-area-vertical) {
   background: rgba(19, 20, 24, 0.26) !important;
-  border-color: rgba(255, 255, 255, 0.08) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
@@ -14094,7 +14092,7 @@ html.dark .app-container :deep(.el-thinking .trigger) {
   max-width: 100%;
   box-sizing: border-box;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.58) 0%, rgba(255, 255, 255, 0.34) 100%);
-  border: 1px solid var(--chat-surface-edge, var(--el-border-color-light));
+  border: none;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 10px 28px rgba(31, 35, 45, 0.08);
   backdrop-filter: blur(16px) saturate(135%);
   -webkit-backdrop-filter: blur(16px) saturate(135%);
@@ -14103,7 +14101,6 @@ html.dark .app-container :deep(.el-thinking .trigger) {
 }
 html.dark .turn-surface {
   background: linear-gradient(180deg, rgba(34, 37, 45, 0.7) 0%, rgba(17, 18, 22, 0.52) 100%);
-  border-color: rgba(255, 255, 255, 0.1);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 12px 32px rgba(0, 0, 0, 0.22);
 }
 .turn-footer {
@@ -14194,7 +14191,10 @@ html.dark .turn-surface {
   font: inherit;
   color: var(--el-text-color-primary);
 }
-.approval-actions .approve-once { background: var(--el-color-primary); color: var(--el-color-white); }
+.approval-actions .approve-once {
+  background: var(--el-color-primary);
+  color: var(--chat-control-on-ink);
+}
 .approval-actions button:hover { filter: brightness(1.1); }
 .approval-launcher { position: fixed; z-index: 2001; top: 90px; right: 24px; box-shadow: var(--el-box-shadow-light); }
 .work-choice-dialog { position: fixed; right: 24px; bottom: 100px; width: min(430px, calc(100vw - 48px)); max-height: min(70vh, 550px); overflow: auto; z-index: 2000; border-radius: 15px; padding: 14px; border: 1px solid var(--el-border-color-light); background: var(--el-bg-color-overlay); color: var(--el-text-color-primary); box-shadow: var(--el-box-shadow-dark); }

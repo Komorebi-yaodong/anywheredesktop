@@ -14147,7 +14147,7 @@ html.dark .turn-surface {
 .work-process-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .work-process-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .work-steps { padding: 1px 0 5px 14px; }
-.work-process:has(.work-steps) + .chat-message { border-top: 1px solid var(--el-border-color-lighter); padding-top: 10px; }
+.work-process:has(.work-steps) + .chat-message { padding-top: 10px; }
 .tool-approval-dialog.el-dialog {
   margin-top: max(12px, 12vh);
   max-height: 84vh;

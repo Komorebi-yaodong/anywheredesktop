@@ -95,6 +95,38 @@ try {
           // transformed fixture never ships; the real UI, handlers and projection aren't mocked.
           return code.replace('</script>', `
             onMounted(() => {
+              window.fixtureState.attach = () => {
+                const landscape = document.createElement('canvas');
+                landscape.width = 480;
+                landscape.height = 270;
+                const ctx = landscape.getContext('2d');
+                const sky = ctx.createLinearGradient(0, 0, 0, 240);
+                sky.addColorStop(0, '#5765ac');
+                sky.addColorStop(1, '#ffc077');
+                ctx.fillStyle = sky;
+                ctx.fillRect(0, 0, 480, 270);
+                ctx.fillStyle = '#ffdf9d';
+                ctx.beginPath();
+                ctx.arc(295, 128, 42, 0, 2 * Math.PI);
+                ctx.fill();
+                ctx.fillStyle = '#233756';
+                ctx.fill(new Path2D('M0 168L120 110L240 196L355 142L480 210V270H0Z'));
+                const files = [
+                  { name: '山间日落.png', type: 'image/png', url: landscape.toDataURL() },
+                  { name: '访谈记录.wav', type: 'audio/wav', url: 'data:audio/wav;base64,UklGRg==' },
+                  { name: '研究报告（修订版）.pdf' },
+                  ...Array.from({length: 6}, (_, i) => ({ name: 'project-notes-final-' + i + '.txt' }))
+                ].map(file => ({...file, size: 4096}));
+                const parts = [{type:'image_url', image_url:{url:files[0].url}},
+                  {type:'input_audio', input_audio:{data:'UklGRg==',format:'wav'}},
+                  {type:'file',file:{filename:files[2].name}},
+                  ...files.slice(3).map(file => ({type:'text',text:'file name:' + file.name + '\\nfile content:\\nprivate fixture text\\nfile end'}))];
+                fileList.value = files;
+                chat_show.value = [
+                  {id: 21, role:'user', content:[{type:'text',text:'请整理这些资料。'}, ...parts], attachmentMeta:files.map(({name,size})=>({name,size}))},
+                  {id: 22, role:'user', content:[parts[2]]}
+                ];
+              };
               window.fixtureState.review = () => {
                 window.fixtureState.decisions = [];
                 for (const name of ['first_tool', 'second_tool']) {
@@ -257,6 +289,12 @@ try {
   })()`, 'Hover does not identify the source message at ' + JSON.stringify(point))
   await click(messageSelector)
   await wait(`document.querySelector('${messageSelector} .message-side-actions')`, 'Click did not focus the original process message')
+  const actionLayout = await evaluate(`(() => {
+    const host = document.querySelector('${messageSelector}'), actions = host.querySelector('.message-side-actions');
+    const h = host.getBoundingClientRect(), a = actions.getBoundingClientRect(), style = getComputedStyle(actions);
+    return {direction:style.flexDirection, inside:a.top >= h.top && a.left >= h.left && a.right <= h.right + 1 && a.bottom <= h.bottom + 1, horizontal:a.width > a.height};
+  })()`)
+  assert.deepEqual(actionLayout, {direction:'row', inside:true, horizontal:true})
   await evaluate(`document.querySelector('${messageSelector}').dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, clientX: 160, clientY: 180, button: 2}))`)
   await wait('document.querySelector(".message-context-menu")', 'Right-click did not open message menu')
   const actions = await evaluate('[...document.querySelectorAll(".message-context-menu button")].map(e => e.innerText)')
@@ -316,6 +354,80 @@ try {
   await click(messageSelector + ' .message-side-actions [aria-label="复制为图片"]')
   const signature = await wait('window.fixtureState.images.at(-1)', 'Copy as image did not pass a PNG to the desktop preload', 35000)
   assert.deepEqual(signature, [137, 80, 78, 71, 13, 10, 26, 10])
+  await evaluate('window.fixtureState.attach(); void 0')
+  await wait(`document.querySelectorAll('.user-wrapper .custom-file-card').length === 10`, 'Missing sent attachments')
+  assert.equal(await evaluate(`document.querySelectorAll('.is-draft .custom-file-card').length`), 9)
+  assert.equal(await evaluate(`document.querySelectorAll('.user-bubble').length`), 1, 'No empty attachment-only bubble')
+  assert.equal(await evaluate(`document.querySelectorAll('.user-bubble img, .user-bubble audio').length`), 0)
+  assert.equal(await evaluate(`document.querySelectorAll('.user-wrapper audio').length`), 0)
+  assert.doesNotMatch(await evaluate(`document.body.innerText`), /private fixture text/)
+  const checkGrids = async () => {
+    const grids = await evaluate(`Array.from(document.querySelectorAll('.file-card-container'), grid => {
+      const parent = grid.closest('.user-wrapper, .input-footer')
+      const cards = Array.from(grid.children, card => card.getBoundingClientRect())
+      return {draft:grid.classList.contains('is-draft'), width: grid.clientWidth, limit: parent.clientWidth,
+        overflow: grid.scrollWidth - grid.clientWidth, wrap:getComputedStyle(grid).flexWrap,
+        rows: new Set(cards.map(card => card.top)).size, count: cards.length, square: cards.every(card => Math.abs(card.height - card.width) < 1), fits: grid.scrollHeight <= grid.clientHeight + 1}
+    })`)
+    assert.equal(grids.length, 3)
+    for (const grid of grids) {
+      assert.ok(grid.square && grid.fits, JSON.stringify(grid))
+      if (grid.draft) assert.ok(grid.wrap === 'nowrap' && grid.rows === 1 && grid.width >= grid.limit * 0.89, JSON.stringify(grid))
+      else assert.ok(grid.wrap === 'wrap' && grid.width <= grid.limit / 2 + 1 && grid.overflow <= 1 && (grid.count === 1 || grid.rows > 1), JSON.stringify(grid))
+    }
+  }
+  await checkGrids()
+  await evaluate(`document.querySelector('.chat-main').scrollTop = 0`)
+  await new Promise(resolve => setTimeout(resolve, 350))
+  const cardPoint = await evaluate(`(() => {
+    const card = document.querySelector('.user-wrapper .custom-file-card:nth-child(4)')
+
+    const rect = card.getBoundingClientRect()
+    return {x:rect.left + 12, y:rect.top + 18}
+  })()`)
+  await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...cardPoint})
+  await wait(`[...document.querySelectorAll('.el-popper')].some(p => p.innerText.includes('project-notes-final-0.txt') && p.offsetWidth)`, 'No full name over card icon')
+  if (process.env.WORK_PREVIEW) {
+    const {writeFile} = await import('node:fs/promises')
+    const shot = await call('Page.captureScreenshot', {format:'png'})
+    await writeFile(process.env.WORK_PREVIEW + '.cards.png', Buffer.from(shot.data, 'base64'))
+  }
+  await click('.user-wrapper .audio-card')
+  await wait(`document.querySelector('.el-dialog audio')?.controls`, 'Audio preview failed')
+  await click('.el-dialog:has(audio) .el-dialog__headerbtn')
+  await wait(`!document.querySelector('.el-dialog audio')`, 'Audio not released on close')
+  await click('.is-draft .card-face')
+  await wait(`document.querySelector('.el-image-viewer__wrapper img')?.naturalWidth === 480`, 'Draft thumbnail did not open')
+  await click('.el-image-viewer__close')
+  await wait(`!document.querySelector('.el-image-viewer__wrapper')`, 'Draft preview did not close')
+  await click('.is-draft .remove-file')
+  await wait(`document.querySelectorAll('.is-draft .custom-file-card').length === 8`, 'Draft removal failed')
+  await call('Emulation.setDeviceMetricsOverride', {width: 460, height: 820, deviceScaleFactor: 1, mobile: false})
+  await evaluate(`document.documentElement.classList.add('dark'); void 0`)
+  await wait(`document.querySelector('.user-wrapper .file-card-container').clientWidth < 460`, 'Grid did not resize')
+  assert.ok(await evaluate(`[...document.querySelectorAll('.file-card-container')].every(el => el.getBoundingClientRect().right <= innerWidth && el.getBoundingClientRect().left >= 0)`))
+  await checkGrids()
+  const draftOverflow = await evaluate(`(() => {
+    const grid = document.querySelector('.file-card-container.is-draft')
+    const before = grid.scrollLeft
+    grid.dispatchEvent(new WheelEvent('wheel', {deltaY:100, bubbles:true, cancelable:true}))
+    return [grid.scrollWidth - grid.clientWidth, grid.scrollLeft - before, getComputedStyle(grid).overflowX]
+  })()`)
+  assert.ok(draftOverflow[0] > 1 && draftOverflow[1] > 0 && draftOverflow[2] === 'auto', JSON.stringify(draftOverflow))
+  await evaluate(`document.querySelector('.file-card-container.is-draft').scrollLeft = 0`)
+  await evaluate(`document.querySelector('.chat-main').scrollTop = 0`)
+  if (process.env.WORK_PREVIEW) {
+    const {writeFile} = await import('node:fs/promises')
+    await new Promise(resolve => setTimeout(resolve, 350))
+    const shot = await call('Page.captureScreenshot', {format:'png'})
+    await writeFile(process.env.WORK_PREVIEW + '.dark.png', Buffer.from(shot.data, 'base64'))
+  }
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+  assert.equal(await evaluate(`document.querySelector('.sent-image img').naturalWidth`), 480)
+  assert.equal(await evaluate(`document.querySelector('.user-wrapper .custom-file-card:nth-child(4) .file-name span:last-child').textContent`), 'l-0.txt')
+  await click('.user-wrapper .sent-image .file-name')
+  await wait(`document.querySelector('.el-image-viewer__wrapper')`, 'Image preview did not open')
+  await wait(`document.querySelector('.el-image-viewer__wrapper img')?.naturalWidth === 480`, 'Viewer did not load original image')
   console.log('Desktop work-process browser smoke passed (actual Vue App; synthetic preload/history/tool trigger).')
 } finally {
   cdp?.close()

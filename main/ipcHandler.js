@@ -306,7 +306,7 @@ export function registerIpcHandlers({
       base64: attachment.base64
     })
     if (!content) throw new Error('remote_attachment_parse_failed')
-    return { uploadId: attachment.uploadId, content }
+    return { uploadId: attachment.uploadId, content, name: path.basename(String(attachment.name || '')), size: attachment.size }
   })
 
 

@@ -782,7 +782,8 @@ const handleAppendMessageEvent = async (data, options = {}) => {
       shouldAutoSend = false;
     } else {
       const imageContent = [{ type: "image_url", image_url: { url: imageAttachment.url } }];
-      appendLinkedUserMessage({ historyContent: imageContent, uiContent: imageContent, timestamp: nowTime });
+      appendLinkedUserMessage({ historyContent: imageContent, uiContent: imageContent,
+        uiExtras: { attachmentMeta: [{ name: imageAttachment.name, size: imageAttachment.size }] }, timestamp: nowTime });
       if (normalizedUserText) {
         prompt.value = normalizedUserText;
       }
@@ -2723,19 +2724,22 @@ const drainRemoteAppendBuffer = async (command, beforeAppend = () => {}) => {
     let appended = false;
     try {
       const content = [];
+      const attachmentMeta = [];
       if (item.text?.trim()) content.push({type: 'text', text: item.text});
       for (const uploadId of item.uploadIds || []) {
         if (command.__remoteCancelled || isClosingWindow.value || desktopTakeoverPending.value || !ensureConversationWriteAccess(false)) throw new Error('remote_request_cancelled');
         const attachment = await window.api.consumeRemoteUpload({requestId: item.requestId, uploadId});
         if (!attachment?.content) throw new Error('remote_attachment_parse_failed');
         content.push(attachment.content);
+        attachmentMeta.push({name: attachment.name, size: attachment.size});
       }
       if ((activeRemoteCommand.value !== command && activeAssistantTurnMeta?.remoteCommand !== command) || command.__remoteCancelled || isClosingWindow.value || desktopTakeoverPending.value || !ensureConversationWriteAccess(false)) throw new Error('remote_request_cancelled');
       if (!content.length) throw new Error('remote_message_invalid');
       beforeAppend();
       appendLinkedUserMessage({
         historyContent: content.length === 1 && content[0].type === 'text' ? content[0].text : content,
-        uiContent: content, timestamp: new Date().toLocaleString('sv-SE')
+        uiContent: content, timestamp: new Date().toLocaleString('sv-SE'),
+        uiExtras: { attachmentMeta }
       });
       appended = true;
       if (!await persistRemoteTranscript('remote-buffered-user-message')) throw new Error('remote_conversation_save_failed');
@@ -3443,6 +3447,7 @@ const runRemoteConversationCommand = async (input = {}) => {
     let attachmentsPrepared = command.uploadIds.length === 0;
     try {
       const userContentList = [];
+      const attachmentMeta = [];
       if (text.trim()) userContentList.push({ type: 'text', text });
       for (const uploadId of command.uploadIds) {
         if (command.__remoteCancelled) throw new Error('remote_request_cancelled');
@@ -3450,6 +3455,7 @@ const runRemoteConversationCommand = async (input = {}) => {
         if (command.__remoteCancelled) throw new Error('remote_request_cancelled');
         if (!attachment?.content) throw new Error('remote_attachment_parse_failed');
         userContentList.push(attachment.content);
+        attachmentMeta.push({name: attachment.name, size: attachment.size});
       }
       attachmentsPrepared = true;
       if (command.__remoteCancelled) throw new Error('remote_request_cancelled');
@@ -3460,6 +3466,7 @@ const runRemoteConversationCommand = async (input = {}) => {
       appendLinkedUserMessage({
         historyContent: contentForHistory,
         uiContent: userContentList,
+        uiExtras: { attachmentMeta },
         timestamp: new Date().toLocaleString('sv-SE')
       });
       const userSaved = await persistRemoteTranscript('remote-user-message');
@@ -5586,15 +5593,15 @@ const handleMainClick = async (event) => {
   const target = event.target;
   if (!target.closest('.chat-message')) selectedTimelineMessageId.value = null;
   // 1. 处理图片点击
-  const img = target.closest('img');
-  if (img && img.closest('.markdown-wrapper')) {
+  const img = target.closest('.sent-image')?.querySelector('.attachment-preview') || target.closest('.markdown-wrapper img');
+  if (img) {
     event.preventDefault();
     event.stopPropagation();
     if (img.src) {
       // The gallery must include offscreen structured attachments as well as
       // rendered Markdown images. The viewport alone is not the conversation.
       const mountedImages = new Map(viewportRows.value.flatMap(row => (row.kind === 'work' ? row.items.concat(row.reply || []) : [row]).map(entry => [entry.message.id,
-        Array.from(getMessageElementByIndex(entry.index)?.querySelectorAll('.markdown-wrapper img') || [], element => element.src).filter(Boolean)])));
+        Array.from(getMessageElementByIndex(entry.index)?.querySelectorAll('.markdown-wrapper img, .attachment-preview') || [], element => element.src).filter(Boolean)])));
       const validSrcList = [];
       for (const {message} of renderedChatMessages.value) {
         const mounted = mountedImages.get(message.id);
@@ -6940,7 +6947,8 @@ onMounted(async () => {
         if (isClosingWindow.value) return;
         if (directSendConfig.image) {
           const imageContent = [{ type: "image_url", image_url: { url: imageAttachment.url } }];
-          appendLinkedUserMessage({ historyContent: imageContent, uiContent: imageContent });
+          appendLinkedUserMessage({ historyContent: imageContent, uiContent: imageContent,
+            uiExtras: { attachmentMeta: [{ name: imageAttachment.name, size: imageAttachment.size }] } });
           if (normalizedUserText) {
             prompt.value = normalizedUserText;
           }
@@ -10000,7 +10008,7 @@ const file2fileList = async (file, idx, sourcePath = '') => {
   const appendDraftFile = async (fileUrl) => {
     const draftFiles = fileList.value;
     const attachment = await prepareDraftImageAttachment({
-      uid: idx, name: file.name, size: file.size, type: mimeType, url: fileUrl, path
+      uid: idx, name: file.name, originalName: file.name, size: file.size, type: mimeType, url: fileUrl, path
     });
     try {
       await validateDraftFileBeforeAppend({ name: attachment.name, url: attachment.url });
@@ -10107,6 +10115,11 @@ const processFilePath = async (filePath) => {
 const sendFile = async () => {
   const historyParts = [];
   const uiParts = [];
+  const attachmentMeta = [];
+  const addCard = (part, file) => {
+    uiParts.push(part);
+    attachmentMeta.push({ name: String(file.originalName || file.name || '').split(/[/\\]/).pop(), size: file.size });
+  };
   const includePaths = fileOperationsEnabled();
   if (!includePaths && fileList.value.some(file => file.pathOnly)) {
     showDismissibleMessage.warning('请先开启 File Operations，或移除仅路径附件后再发送。');
@@ -10120,7 +10133,7 @@ const sendFile = async () => {
         return null;
       }
       historyParts.push(pathPart);
-      uiParts.push(attachmentPathPart(currentFile, false));
+      addCard(attachmentPathPart(currentFile, false), currentFile);
       continue;
     }
     try {
@@ -10131,12 +10144,12 @@ const sendFile = async () => {
       if (processedContent) {
         historyParts.push(processedContent);
         if (pathPart) historyParts.push(pathPart);
-        uiParts.push(processedContent);
+        addCard(processedContent, currentFile);
       }
     } catch (error) {
       if (pathPart && error?.message?.includes('不支持的文件类型')) {
         historyParts.push(pathPart);
-        uiParts.push(attachmentPathPart(currentFile, false));
+        addCard(attachmentPathPart(currentFile, false), currentFile);
       } else {
         showDismissibleMessage.error(`处理文件 ${currentFile.name} 失败: ${error.message}`);
       }
@@ -10148,7 +10161,7 @@ const sendFile = async () => {
     return null;
   }
   fileList.value = [];
-  return { historyParts, uiParts };
+  return { historyParts, uiParts, attachmentMeta };
 };
 
 const buildAgentToolContentList = async ({ text, filePaths, source = 'agent_tool' } = {}) => {
@@ -10493,6 +10506,7 @@ const appendCurrentInputToHistory = async () => {
   appendLinkedUserMessage({
     historyContent: contentForHistory,
     uiContent: [...promptParts.map(part => ({ ...part })), ...attachments.uiParts],
+    uiExtras: { attachmentMeta: attachments.attachmentMeta },
     timestamp: userTimestamp
   });
   prompt.value = "";

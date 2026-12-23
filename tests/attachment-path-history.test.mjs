@@ -13,7 +13,7 @@ const appUrl = isDesktop ? desktop : new URL('../src/App.vue', import.meta.url)
 const app = await fs.readFile(appUrl, 'utf8')
 const helper = await fs.readFile(new URL('./utils/attachmentPathContext.js', appUrl), 'utf8')
 const linkedSource = await fs.readFile(new URL('./utils/linkedUserMessage.js', appUrl), 'utf8')
-const chat = await fs.readFile(new URL('./components/ChatMessage.vue', appUrl), 'utf8')
+const {userAttachments} = await import(new URL('./utils/userAttachments.js', appUrl))
 const ref = (value) => ({ value })
 const messages = []
 const warnings = []
@@ -31,6 +31,8 @@ const context = vm.createContext({
     api: {
       parseFileObject: async ({ name }) => {
         parseCalls++
+        if (name === 'small.jpg') return {type: 'image_url', image_url: {url:'data:image/jpeg;base64,AQID'}}
+        if (name === 'speech.wav') return {type: 'input_audio', input_audio: {data:'AQID',format:'wav'}}
         if (name === 'unknown.blob') throw new Error('不支持的文件类型')
         return { type: 'text', text: `file name:${name}\nfile content:\nhello fixture\nfile end` }
       }
@@ -57,16 +59,14 @@ const sendFile = app.match(/const sendFile = async \(\) => \{[\s\S]*?\n\};/)?.[0
 const append = app.match(/const appendCurrentInputToHistory = async \(\) => \{[\s\S]*?\n\};/)?.[0]
 assert.ok(sendFile && append)
 const appFunctions = extract('const fileOperationsEnabled', 'const file2fileList')
-const bubbleFiles = chat.match(/const formatMessageFile = \(content\) => \{[\s\S]*?\n\};/)?.[0]
-assert.ok(bubbleFiles)
+context.formatMessageFile = content => userAttachments(content).map(card => card.name)
 vm.runInContext(
   `${helper.replaceAll('export function', 'function')}
 ${linkedSource.replaceAll('export function', 'function')}
 ${appFunctions}
 ${sendFile}
 ${append}
-${bubbleFiles}
-Object.assign(globalThis, {appendCurrentInputToHistory, attachmentPathPart, appendPathOnlyDraft, linked: createLinkedUserMessagePair, formatMessageFile});`,
+Object.assign(globalThis, {appendCurrentInputToHistory, attachmentPathPart, appendPathOnlyDraft, linked: createLinkedUserMessagePair});`,
   context
 )
 
@@ -118,6 +118,13 @@ assert.equal(messages[3].historyMessage.content.length, 1)
 assert.doesNotMatch(JSON.stringify(messages[3]), /fixture private/)
 assert.equal(warnings.length, 1)
 
+context.fileList.value = [
+  {name:'small.jpg', originalName:'original-image.png', url:'synthetic', size:42},
+  {name:'speech.wav', url:'synthetic', size:100}
+]
+assert.equal(await context.appendCurrentInputToHistory(), true)
+const media = messages.at(-1)
+assert.doesNotMatch(JSON.stringify(media.historyMessage), /attachmentMeta|original-image|speech.wav/)
 const storeUrl = isDesktop
   ? new URL('../main/core/conversationStore.js', import.meta.url)
   : new URL('../../backend/src/conversationStore.js', import.meta.url)
@@ -127,8 +134,8 @@ const dirPath = await fs.mkdtemp(path.join(os.tmpdir(), 'anywhere-file-path-fixt
 try {
   const input = JSON.parse(
     JSON.stringify({
-      fullHistory: [pathOnly.historyMessage, normal.historyMessage],
-      chat_show: [pathOnly.uiMessage, normal.uiMessage]
+      fullHistory: [pathOnly.historyMessage, normal.historyMessage, media.historyMessage],
+      chat_show: [pathOnly.uiMessage, normal.uiMessage, media.uiMessage]
     })
   )
   const created = await store.createConversation({
@@ -140,6 +147,11 @@ try {
   const opened = await store.openConversation({ dirPath, reference: conversationId })
   assert.match(JSON.stringify(opened.sessionData.fullHistory), /fixture private/)
   assert.doesNotMatch(JSON.stringify(opened.sessionData.chat_show), /fixture private/)
+  const restored = opened.sessionData.chat_show.at(-1)
+  const cards = userAttachments(restored.content, restored.attachmentMeta)
+  assert.deepEqual(cards.map(card => card.name), ['original-image.png', 'speech.wav'])
+  assert.match(cards[0].image, /^data:image/)
+  assert.match(cards[1].audio, /^data:audio/)
   const outbound = await store.getConversationRequestMessages({ dirPath, conversationId })
   assert.match(JSON.stringify(outbound.messages), /fixture private/)
   assert.match(JSON.stringify(outbound.messages), /path with spaces/)

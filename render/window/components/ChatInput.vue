@@ -1,14 +1,17 @@
 <script setup>
 import { ref, h, onMounted, onBeforeUnmount, nextTick, watch, computed } from 'vue';
-import { ElFooter, ElRow, ElCol, ElText, ElDivider, ElButton, ElInput, ElMessage, ElMessageBox, ElTag, ElTooltip, ElScrollbar, ElIcon, ElImage, ElDialog, ElSwitch, ElSelect, ElOption, ElInputNumber, ElForm, ElFormItem } from 'element-plus';
-import { Close, Check, Document, DocumentCopy, Delete, Collection, Picture, ChatLineRound, Fold, RefreshRight, InfoFilled, ArrowDown, ArrowRight } from '@element-plus/icons-vue';
+import { ElFooter, ElRow, ElCol, ElText, ElDivider, ElButton, ElInput, ElMessage, ElMessageBox, ElTag, ElTooltip, ElScrollbar, ElIcon, ElDialog, ElSwitch, ElSelect, ElOption, ElInputNumber, ElForm, ElFormItem } from 'element-plus';
+import { Close, Check, DocumentCopy, Collection, ChatLineRound, Fold, RefreshRight, InfoFilled, ArrowDown, ArrowRight } from '@element-plus/icons-vue';
 
+import AttachmentGrid from './AttachmentGrid.vue';
+import { draftCard } from '../utils/userAttachments.js';
 import { formatConversationReference, localConversationId } from '../../../shared/conversationReference.js';
 import { useConversationQuickSelect } from '../utils/useConversationQuickSelect.js';
 
 // --- Props and Emits ---
 const prompt = defineModel('prompt');
 const fileList = defineModel('fileList');
+const draftCards = computed(() => (fileList.value || []).map(draftCard));
 const selectedVoice = defineModel('selectedVoice');
 const tempReasoningEffort = defineModel('tempReasoningEffort');
 
@@ -363,12 +366,6 @@ const reasoningEffortValues = new Set(reasoningEffortOptions.map((option) => opt
 const normalizeReasoningEffort = (value) => reasoningEffortValues.has(value) ? value : 'default';
 const currentReasoningOption = computed(() => reasoningEffortOptions.find((option) => option.value === normalizeReasoningEffort(tempReasoningEffort.value)) || reasoningEffortOptions[1]);
 const reasoningTooltipContent = computed(() => `思维深度: ${currentReasoningOption.value.label}`);
-
-const isImage = (file) => {
-    if (file.type && file.type.startsWith('image/')) return true;
-    if (file.name && /\.(png|jpg|jpeg|gif|webp|bmp|ico|svg)$/i.test(file.name)) return true;
-    return false;
-};
 
 // 过滤后的 MCP 列表逻辑
 const filteredMcpList = computed(() => {
@@ -954,45 +951,7 @@ defineExpose({ focus, senderRef, isRecording });
             </el-col>
         </el-row>
 
-        <!-- 文件列表 -->
-        <el-row v-if="fileList.length > 0 && !isRecording">
-            <el-col :span="0" />
-            <el-col :span="24">
-                <div class="file-card-container">
-                    <div v-for="(file, index) in fileList" :key="index" class="custom-file-card">
-                        <div class="file-icon">
-                            <el-image
-                                v-if="isImage(file)"
-                                style="width: 32px; height: 32px; border-radius: 4px; display: block;"
-                                :src="file.url"
-                                :preview-src-list="[file.url]"
-                                :initial-index="0"
-                                fit="cover"
-                                preview-teleported
-                                hide-on-click-modal
-                                @click.stop
-                            >
-                                <template #error>
-                                    <el-icon :size="20" style="display: flex; justify-content: center; align-items: center; width: 100%; height: 100%;"><Picture /></el-icon>
-                                </template>
-                            </el-image>
-                            <!-- 非图片文件显示默认图标 -->
-                            <el-icon v-else :size="20">
-                                <Document />
-                            </el-icon>
-                        </div>
-                        <div class="file-info">
-                            <div class="file-name" :title="file.name">{{ file.name }}</div>
-                            <div class="file-size">{{ (file.size / 1024).toFixed(1) }} KB</div>
-                        </div>
-                        <div class="file-actions">
-                            <el-button type="danger" link :icon="Delete" size="small" @click="onRemoveFile(index)" />
-                        </div>
-                    </div>
-                </div>
-            </el-col>
-            <el-col :span="0" />
-        </el-row>
+        <AttachmentGrid v-if="fileList.length && !isRecording" :files="draftCards" draft @remove="onRemoveFile" />
 
         <!-- 录音波形 -->
         <el-row v-show="isRecording" class="waveform-row">
@@ -2308,123 +2267,6 @@ html.dark .mcp-tag.type-tag {
     white-space: nowrap;
     display: block;
     padding-top: 1px;
-}
-
-/* --- 文件卡片容器样式 (原有) --- */
-.file-card-container {
-    margin-bottom: 4px;
-    display: flex;
-    flex-wrap: nowrap;
-    gap: 8px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding-block: 0;
-    max-height: 70px;
-}
-
-/* 自定义文件卡片样式 */
-.custom-file-card {
-    display: flex;
-    align-items: center;
-    background-color: var(--el-fill-color-light);
-    border: 1px solid var(--el-border-color-light);
-    border-radius: 6px;
-    padding: 0 10px;
-    margin-right: 0;
-    /* gap已处理间距 */
-    min-width: 140px;
-    max-width: 220px;
-    height: 48px;
-    box-sizing: border-box;
-    transition: all 0.2s;
-    flex-shrink: 0;
-}
-
-.custom-file-card:hover {
-    border-color: var(--el-color-primary-light-5);
-    background-color: var(--el-fill-color);
-}
-
-.file-icon {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin-right: 10px;
-    color: var(--el-text-color-secondary);
-}
-
-.file-info {
-    display: flex;
-    flex-direction: column;
-    flex: 1;
-    overflow: hidden;
-    line-height: 1.2;
-    min-width: 0;
-    /* 修复 flex 子项截断问题 */
-}
-
-.file-name {
-    font-size: 12px;
-    color: var(--el-text-color-primary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    font-weight: 500;
-}
-
-.file-size {
-    font-size: 10px;
-    color: var(--el-text-color-secondary);
-    margin-top: 2px;
-}
-
-.file-actions {
-    margin-left: 8px;
-    display: flex;
-    align-items: center;
-    opacity: 0.6;
-    transition: opacity 0.2s;
-}
-
-.custom-file-card:hover .file-actions {
-    opacity: 1;
-}
-
-/* 深色模式下的文件卡片适配 */
-html.dark .custom-file-card {
-    background-color: #2c2c2c;
-    border-color: #4c4c4c;
-}
-
-html.dark .custom-file-card:hover {
-    background-color: #363636;
-    border-color: #5c5c5c;
-}
-
-/* 滚动条样式 */
-.file-card-container::-webkit-scrollbar {
-    height: 6px;
-}
-
-.file-card-container::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-.file-card-container::-webkit-scrollbar-thumb {
-    background-color: var(--el-border-color);
-    border-radius: 3px;
-}
-
-.file-card-container::-webkit-scrollbar-thumb:hover {
-    background-color: var(--el-text-color-secondary);
-}
-
-html.dark .file-card-container::-webkit-scrollbar-thumb {
-    background-color: #4c4c4c;
-}
-
-html.dark .file-card-container::-webkit-scrollbar-thumb:hover {
-    background-color: #6b6b6b;
 }
 
 /* --- Waveform Display Area Styles --- */

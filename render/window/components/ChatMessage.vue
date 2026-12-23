@@ -1,15 +1,18 @@
 <script setup>
 import { computed, ref, nextTick, watch, onMounted, onBeforeUnmount } from 'vue';
 import { Bubble, XMarkdown } from 'vue-element-plus-x';
-import { ElTooltip, ElButton, ElInput, ElCollapse, ElCollapseItem, ElIcon, ElTag, ElMessage } from 'element-plus';
-import { DocumentCopy, Refresh, Delete, Document, CaretTop, CaretBottom, Edit, Check, Close, Picture } from '@element-plus/icons-vue';
+import { ElButton, ElInput, ElCollapse, ElCollapseItem, ElIcon, ElTag, ElMessage } from 'element-plus';
+import { DocumentCopy, Refresh, Delete, CaretTop, CaretBottom, Edit, Check, Close, Picture } from '@element-plus/icons-vue';
 import 'katex/dist/katex.min.css';
 import DOMPurify from 'dompurify';
+import AttachmentGrid from './AttachmentGrid.vue';
+import { userAttachments } from '../utils/userAttachments.js';
+import { isToolAttachment } from '../utils/workProcess.mjs';
 import ForkIcon from './ForkIcon.vue';
 import { classifyMessageLink, preserveAngleFileDestinations, preserveLocalFileLinks } from '../utils/messageLinks.js';
 
 import { formatTimestamp, formatMessageText, formatTokenUsageText, sanitizeToolArgs, formatToolResult } from '../utils/formatters.js';
-import { getConversationEditableText } from '../utils/conversationEditableText.js';
+import { getConversationEditableText, isExtractedFileText } from '../utils/conversationEditableText.js';
 import { hasInteractiveToolDetails, showConversationToolDetails } from '../utils/conversationViewport.js';
 
 let html2canvasPromise = null;
@@ -675,20 +678,11 @@ const formatMessageContent = (content, role) => {
   return markdownString;
 };
 
-const formatMessageFile = (content) => {
-  let files = [];
-  if (!Array.isArray(content)) {
-    if (String(content).toLowerCase().startsWith('file name:') && String(content).toLowerCase().endsWith('file end')) files.push(String(content).split('\n')[0].replace('file name:', '').trim());
-    else return [];
-  } else {
-    content.forEach(part => {
-      if (part.type === 'text' && part.text && part.text.toLowerCase().startsWith('file name:') && part.text.toLowerCase().endsWith('file end')) files.push(part.text.split('\n')[0].replace('file name:', '').trim());
-      else if (part.type === "input_file" && part.filename) files.push(part.filename);
-      else if (part.type === "file" && part.file.filename) files.push(part.file.filename);
-    });
-  }
-  return files;
-};
+const userCards = computed(() => {
+  const message = props.message;
+  if (message.role !== 'user' || isToolAttachment(message)) return [];
+  return userAttachments(message.content, message.attachmentMeta);
+});
 
 const isEditable = computed(() => {
   if (['compaction', 'tool'].includes(props.message.role) || (props.message.role === 'assistant' && isStreamingThisMessage.value)) return false;
@@ -738,7 +732,13 @@ const handleEditKeyDown = (event) => {
 const renderedMarkdownContent = computed(() => {
   const content = props.message.role ? props.message.content : props.message;
   const role = props.message.role ? props.message.role : 'user';
-  let formattedContent = normalizeWindowsLocalMarkdownImagePaths(formatMessageContent(content, role));
+  const body = userCards.value.length
+    ? (Array.isArray(content) ? content : [content]).map(part => {
+        const text = typeof part === 'string' ? part : part?.type === 'text' ? part.text : '';
+        return isExtractedFileText(text) ? '' : text;
+      }).join('')
+    : formatMessageContent(content, role);
+  let formattedContent = normalizeWindowsLocalMarkdownImagePaths(body);
   formattedContent = preprocessKatex(formattedContent);
 
   const protectedMap = new Map();
@@ -964,7 +964,7 @@ watch(contextPosition, (position, _old, cleanup) => {
   cleanup(() => window.removeEventListener('pointerdown', close, true));
 });
 const selectMessage = (event) => {
-  if (!event.target.closest('a, button, input, textarea, video, audio, img, .inline-code-tag') &&
+  if (!event.target.closest('a, button, input, textarea, video, audio, img, .inline-code-tag, .sent-image') &&
     !window.getSelection()?.toString()) emit('select-message');
 };
 
@@ -998,17 +998,6 @@ const handleMarkdownLinkClick = async (event) => {
   }
 };
 
-const truncateFilename = (filename, maxLength = 30) => {
-  if (typeof filename !== 'string' || filename.length <= maxLength) return filename;
-  const ellipsis = '...';
-  const lastDotIndex = filename.lastIndexOf('.');
-  if (lastDotIndex === -1 || lastDotIndex < 10) return filename.substring(0, maxLength - ellipsis.length) + ellipsis;
-  const nameWithoutExt = filename.substring(0, lastDotIndex);
-  const extension = filename.substring(lastDotIndex);
-  const charsToKeep = maxLength - extension.length - ellipsis.length;
-  if (charsToKeep < 1) return ellipsis + extension;
-  return nameWithoutExt.substring(0, charsToKeep) + ellipsis + extension;
-};
 </script>
 
 <template>
@@ -1079,7 +1068,7 @@ const truncateFilename = (filename, maxLength = 30) => {
           class="chat-avatar-top user-avatar">
       </div>
 
-      <Bubble class="user-bubble" :placement="processMode ? 'start' : 'end'" shape="corner" maxWidth="100%">
+      <Bubble v-if="isEditing || !userCards.length || renderedMarkdownContent.trim()" class="user-bubble" :placement="processMode ? 'start' : 'end'" shape="corner" maxWidth="100%">
         <template #content>
           <div v-if="!isEditing" ref="markdownRootRef" class="markdown-wrapper" :class="{ 'collapsed': !processMode && isCollapsed }" @click.capture="handleMarkdownLinkClick" @auxclick.capture="handleMarkdownLinkClick">
             <XMarkdown :rehype-plugins-ahead="messageLinkPlugins" :markdown="renderedMarkdownContent" :is-dark="isDarkMode" :enable-latex="true"
@@ -1098,19 +1087,9 @@ const truncateFilename = (filename, maxLength = 30) => {
         </template>
       </Bubble>
       <div v-if="!processMode" class="message-footer message-footer--outside">
-        <div class="footer-wrapper">
-          <div class="footer-actions" :class="{ 'footer-actions--ordinary': !processMode }">
-            <el-button v-if="shouldShowCollapseButton" :icon="isCollapsed ? CaretBottom : CaretTop"
-              @click="onToggleCollapse($event)" size="small" circle />
-          </div>
-          <div class="message-files-vertical-list" v-if="formatMessageFile(message.content).length > 0">
-            <el-tooltip v-for="(file_name, idx) in formatMessageFile(message.content)" :key="idx"
-              :content="file_name" placement="top" :disabled="file_name.length < 30"
-              :popper-style="{ maxWidth: '30vw', wordBreak: 'break-all' }">
-              <el-button class="file-button" type="info" plain size="small" :icon="Document">{{
-                truncateFilename(file_name, 20) }}</el-button>
-            </el-tooltip>
-          </div>
+        <AttachmentGrid v-if="userCards.length" :files="userCards" />
+        <div v-if="shouldShowCollapseButton && renderedMarkdownContent.trim()" class="footer-actions footer-actions--ordinary">
+          <el-button :icon="isCollapsed ? CaretBottom : CaretTop" @click="onToggleCollapse($event)" size="small" circle />
         </div>
       </div>
     </div>
@@ -1249,7 +1228,6 @@ const truncateFilename = (filename, maxLength = 30) => {
     border-radius: 0 !important;
   }
   :deep(.el-bubble-header:empty), :deep(.el-bubble-footer:empty) { display: none; }
-  .message-side-actions { right: -36px; }
 }
 .chat-message--process {
   &:hover, &:focus-within, &.chat-message--selected {
@@ -1258,13 +1236,9 @@ const truncateFilename = (filename, maxLength = 30) => {
   }
 }
 .chat-message--process .footer-actions { display: none; }
-.chat-message--process .message-files-vertical-list { display: flex; }
 .chat-message--selected { overflow: visible; }
 .chat-message--selected { z-index: 4; }
-@media (max-width: 540px) {
-  .chat-message--joined .message-side-actions { right: -18px; }
-}
-.message-side-actions { position: absolute; z-index: 3; top: 3px; right: 3px; display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--el-border-color) 68%, transparent); background: linear-gradient(145deg, color-mix(in srgb, var(--el-bg-color-overlay) 76%, transparent), color-mix(in srgb, var(--el-bg-color-overlay) 54%, transparent)); backdrop-filter: blur(20px) saturate(145%); -webkit-backdrop-filter: blur(20px) saturate(145%); box-shadow: 0 12px 32px rgba(17, 24, 39, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+.message-side-actions { position: absolute; z-index: 3; top: auto; right: 4px; bottom: 4px; display: flex; flex-direction: row; align-items: center; gap: 2px; padding: 4px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--el-border-color) 68%, transparent); background: linear-gradient(145deg, color-mix(in srgb, var(--el-bg-color-overlay) 76%, transparent), color-mix(in srgb, var(--el-bg-color-overlay) 54%, transparent)); backdrop-filter: blur(20px) saturate(145%); -webkit-backdrop-filter: blur(20px) saturate(145%); box-shadow: 0 12px 32px rgba(17, 24, 39, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
 .message-side-actions button, .message-context-menu button { border: 0; background: transparent; color: var(--el-text-color-primary); cursor: pointer; border-radius: 9px; display: flex; gap: 9px; align-items: center; padding: 7px; font-size: 13px; transition: background 0.16s ease, color 0.16s ease; }
 .message-side-actions button:hover, .message-context-menu button:hover, .message-context-menu button:focus-visible { background: color-mix(in srgb, var(--el-color-primary) 10%, transparent); color: var(--el-text-color-primary); }
 .message-context-menu { position: fixed; z-index: 2050; min-width: 168px; max-height: min(100vh, 260px); overflow: auto; padding: 6px; border-radius: 16px; border: 1px solid color-mix(in srgb, var(--el-border-color) 68%, transparent); background-color: var(--el-bg-color-overlay); background: linear-gradient(145deg, color-mix(in srgb, var(--el-bg-color-overlay) 76%, transparent), color-mix(in srgb, var(--el-bg-color-overlay) 54%, transparent)); backdrop-filter: blur(22px) saturate(145%); -webkit-backdrop-filter: blur(22px) saturate(145%); box-shadow: 0 18px 46px rgba(17, 24, 39, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.58); }
@@ -2166,79 +2140,6 @@ html.dark .editing-wrapper {
   }
 }
 
-.message-files-vertical-list {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-  padding-right: 5px;
-  max-height: 150px;
-  overflow-y: auto;
-
-  &::-webkit-scrollbar {
-    width: 8px !important;
-    height: 8px !important;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: transparent;
-    border-radius: 4px;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background: var(--el-text-color-disabled, #c0c4cc);
-    border-radius: 4px;
-    border: 2px solid transparent;
-    background-clip: content-box;
-  }
-
-  &::-webkit-scrollbar-thumb:hover {
-    background: var(--el-text-color-secondary, #909399);
-    background-clip: content-box;
-  }
-
-  .file-button {
-    width: auto;
-    justify-content: flex-start;
-    border: none;
-    background-color: var(--el-fill-color-light);
-    color: var(--el-color-info);
-  }
-
-  .file-button:hover {
-    border: none;
-    background-color: var(--el-fill-color-lighter);
-    color: var(--el-color-info);
-  }
-}
-
-html.dark .message-files-vertical-list {
-  &::-webkit-scrollbar {
-    width: 8px !important;
-    height: 8px !important;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background: #6b6b6b;
-    border-radius: 4px;
-    border: 2px solid transparent;
-    background-clip: content-box;
-  }
-
-  &::-webkit-scrollbar-thumb:hover {
-    background: #999;
-  }
-
-  .file-button {
-    background-color: var(--el-fill-color-dark);
-    color: var(--el-text-color-regular);
-  }
-
-  .file-button:hover {
-    background-color: var(--el-fill-color-darker);
-    color: var(--el-text-color-regular);
-  }
-}
 
 .ai-name {
   font-weight: 600;
@@ -2280,7 +2181,26 @@ html.dark .user-name {
   flex-wrap: wrap;
 }
 .ai-wrapper .message-footer--outside { justify-content: flex-start; }
-.user-wrapper .message-footer--outside { justify-content: flex-end; }
+.user-wrapper:has(.file-card-container) {
+  width: 90%;
+  .message-footer--outside {
+    width: 50%;
+    padding: 0;
+    position: relative;
+  }
+  .footer-actions {
+    position: absolute;
+    right: calc(100% + 8px);
+    top: 0;
+  }
+}
+.user-wrapper .message-footer--outside {
+  box-sizing: border-box;
+  min-width: 0;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  .footer-actions { flex: none; }
+}
 
 .footer-actions .el-button.is-circle {
   --el-button-text-color: var(--chat-ink);
@@ -2314,17 +2234,6 @@ html.dark .user-name {
   display: flex;
   align-items: center;
   gap: 0px;
-}
-
-.footer-wrapper {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-}
-
-.user-bubble .footer-actions {
-  margin-left: auto;
 }
 
 .ai-bubble .footer-actions {

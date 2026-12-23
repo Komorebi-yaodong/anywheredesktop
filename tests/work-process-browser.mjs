@@ -124,7 +124,8 @@ try {
                 fileList.value = files;
                 chat_show.value = [
                   {id: 21, role:'user', content:[{type:'text',text:'请整理这些资料。'}, ...parts], attachmentMeta:files.map(({name,size})=>({name,size}))},
-                  {id: 22, role:'user', content:[parts[2]]}
+                  {id: 22, role:'user', content:[parts[2]]},
+                  {id: 23, role:'user', content:[{type:'text',text:'这是最新用户消息。'}]}
                 ];
               };
               window.fixtureState.review = () => {
@@ -360,7 +361,8 @@ try {
   await evaluate('window.fixtureState.attach(); void 0')
   await wait(`document.querySelectorAll('.user-wrapper .custom-file-card').length === 10`, 'Missing sent attachments')
   assert.equal(await evaluate(`document.querySelectorAll('.is-draft .custom-file-card').length`), 9)
-  assert.equal(await evaluate(`document.querySelectorAll('.user-bubble').length`), 1, 'No empty attachment-only bubble')
+  assert.equal(await evaluate(`document.querySelectorAll('.user-bubble').length`), 2, 'No empty attachment-only bubble')
+  assert.equal(await evaluate(`document.querySelectorAll('.user-wrapper').length`), 3)
   assert.equal(await evaluate(`document.querySelectorAll('.user-bubble img, .user-bubble audio').length`), 0)
   assert.equal(await evaluate(`document.querySelectorAll('.user-wrapper audio').length`), 0)
   assert.doesNotMatch(await evaluate(`document.body.innerText`), /private fixture text/)
@@ -431,6 +433,12 @@ try {
   await click('.user-wrapper .sent-image .file-name')
   await wait(`document.querySelector('.el-image-viewer__wrapper')`, 'Image preview did not open')
   await wait(`document.querySelector('.el-image-viewer__wrapper img')?.naturalWidth === 480`, 'Viewer did not load original image')
+  await click('.el-image-viewer__close')
+  await wait(`!document.querySelector('.el-image-viewer__wrapper')`, 'Image preview did not close')
+  await evaluate(`document.querySelector('.chat-main').scrollTop = document.querySelector('.chat-main').scrollHeight; void 0`)
+  await new Promise(resolve => setTimeout(resolve, 100))
+  await evaluate(`Array.from(document.querySelectorAll('.user-wrapper')).at(-1).querySelector('.markdown-wrapper').click(); void 0`)
+  await wait(`Array.from(document.querySelectorAll('.user-wrapper')).at(-1).closest('.chat-message').querySelector('.message-side-actions [aria-label="重问"]')`, 'Latest user message has no reask action')
   console.log('Desktop work-process browser smoke passed (actual Vue App; synthetic preload/history/tool trigger).')
 } finally {
   cdp?.close()

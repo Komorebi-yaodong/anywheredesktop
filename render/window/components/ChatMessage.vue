@@ -936,7 +936,7 @@ const actions = computed(() => [
   { name: '复制为图片', icon: Picture, run: onCopyImage },
   ...(isEditable.value ? [{ name: sourceAction('编辑'), icon: Edit, run: () => emit('edit-message-requested', props.index) }] : []),
   { name: sourceAction('分叉'), icon: ForkIcon, run: () => emit('fork-message', props.index) },
-  ...(props.isLastMessage && props.processMode !== 'reasoning' && props.message.role === 'assistant' && !props.isLoading
+  ...(props.isLastMessage && props.processMode !== 'reasoning' && ['assistant', 'user'].includes(props.message.role) && !props.isLoading
     ? [{ name: '重问', icon: Refresh, run: onReAsk }] : []),
   { name: sourceAction('删除'), icon: Delete, run: onDelete },
 ]);

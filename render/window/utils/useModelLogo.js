@@ -47,8 +47,8 @@ export function buildModelLogoCandidates(value) {
   return [...new Set(candidates)]
 }
 
-export function useModelLogo(model) {
-  const currentModelLogo = ref('')
+export function useModelLogo(model, fallbackLogo = '') {
+  const currentModelLogo = ref(fallbackLogo)
   const modelLogoRequestId = ref(0)
   let candidates = []
   let candidateIndex = 0
@@ -60,7 +60,7 @@ export function useModelLogo(model) {
     resolveController = null
     candidates = []
     candidateIndex = 0
-    currentModelLogo.value = ''
+    currentModelLogo.value = fallbackLogo
     const parts = String(modelValue || '').split('|')
     const modelName = (parts[1] || parts[0] || '').trim()
     if (!modelName) return
@@ -77,9 +77,9 @@ export function useModelLogo(model) {
       const payload = await response.json()
       if (requestId !== modelLogoRequestId.value || controller.signal.aborted) return
       candidates = buildModelLogoCandidates(payload?.resolved?.logo)
-      currentModelLogo.value = candidates[0] || ''
+      currentModelLogo.value = candidates[0] || fallbackLogo
     } catch {
-      if (requestId === modelLogoRequestId.value) currentModelLogo.value = ''
+      if (requestId === modelLogoRequestId.value) currentModelLogo.value = fallbackLogo
     } finally {
       clearTimeout(timeoutId)
       if (resolveController === controller) resolveController = null
@@ -91,11 +91,12 @@ export function useModelLogo(model) {
     // a delayed error from an old model/CDN must not clear a newer model's logo.
     if (
       failedImage.requestId !== modelLogoRequestId.value ||
-      failedImage.url !== currentModelLogo.value
+      failedImage.url !== currentModelLogo.value ||
+      failedImage.url === fallbackLogo
     )
       return
     candidateIndex += 1
-    currentModelLogo.value = candidates[candidateIndex] || ''
+    currentModelLogo.value = candidates[candidateIndex] || fallbackLogo
   }
 
   const stopWatching = watch(model, resolveModelLogo, { immediate: true })

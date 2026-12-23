@@ -679,7 +679,7 @@ const model = ref("");
 // Boot the executor immediately, but wait for Main's visibility before mounting any chat UI.
 const conversationUiHidden = ref(true);
 const visibleLogoModel = computed(() => conversationUiHidden.value ? '' : model.value);
-const { currentModelLogo, modelLogoRequestId, handleModelLogoError } = useModelLogo(visibleLogoModel);
+const { currentModelLogo, modelLogoRequestId, handleModelLogoError } = useModelLogo(visibleLogoModel, defaultAiAvatarUrl);
 
 watch(model, () => {
   // 换模型不改历史，但需确保 role=tool 仍在 history 中

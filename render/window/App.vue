@@ -19,6 +19,7 @@ import TextSearchUI from './utils/TextSearchUI.js';
 import { useConversationViewport } from './utils/useConversationViewport.js';
 import { formatMessageText, formatTimestamp, formatTokenUsageText, sanitizeToolArgs, sanitizeToolFunctionName } from './utils/formatters.js';
 import { resolveSafeConversationMutationTarget } from './utils/conversationMessageTarget.js';
+import { buildUnsavedForkSessionData } from './utils/unsavedFork.js';
 import { createConversationMutationRecovery } from './utils/conversationDeleteRecovery.js';
 import { prepareViewImageBatch, prepareViewImagePayload, prepareDraftImageAttachment } from './utils/viewImageCompression.js';
 import { attachmentPathPart, localAttachmentPath } from './utils/attachmentPathContext.js';
@@ -2506,6 +2507,7 @@ const defaultConversationName = ref("");
 
 const sessionCreatedAt = ref(new Date().toISOString());
 const currentConversationStorage = ref(null);
+const temporaryConversation = ref(false);
 watch(() => currentConversationStorage.value?.conversationId, (id, previous) => {
   if (previous && id !== previous) {
     expandedWork.value = new Set();
@@ -6839,6 +6841,15 @@ onMounted(async () => {
         await loadSession(data.conversation.sessionData);
         autoCloseOnBlur.value = false;
         await acquireCurrentConversationLease();
+      } else if (data.conversation?.sessionData) {
+        currentConversationStorage.value = null;
+        conversationLeasePending.value = false;
+        conversationReadOnly.value = false;
+        conversationLease.value = null;
+        defaultConversationName.value = data.conversation.title || data.conversation.sessionData?.sessionMetadata?.title || '';
+        isSessionRestored = true;
+        await loadSession(data.conversation.sessionData);
+        autoCloseOnBlur.value = false;
       } else if (data.conversationTitle) {
         defaultConversationName.value = data.conversationTitle;
       } else if (data.filename) {
@@ -7387,7 +7398,7 @@ const isNamedLocalConversationAvailable = () => Boolean(
 );
 
 const shouldPersistCurrentSessionAutomatically = () => {
-
+  if (temporaryConversation.value) return false;
   if (remoteConversationDeleted.value) return false;
   // A new Agent task uses its own save setting/project in the finalizer, not the prompt's autosave.
   if (currentTaskConfig.value && !currentTaskConfig.value.conversationId && !currentConversationStorage.value?.conversationId) return false;
@@ -8345,14 +8356,28 @@ const handleForkMessage = async (index, remoteCommand = null) => {
   if (!target || !remoteCommand && !['user', 'assistant'].includes(target.role)) throw new Error('remote_message_not_found');
   forkInProgress.value = true;
   try {
+    const storage = currentConversationStorage.value;
+    if (!remoteCommand && !storage?.conversationId) {
+      const baseTitle = String(defaultConversationName.value || '').trim().replace(/^fork\d*-/, '') || '临时会话';
+      const forkTitle = `fork-${baseTitle}`;
+      const source = getSessionDataAsObject({ title: forkTitle });
+      const { sessionData } = buildUnsavedForkSessionData({
+        source, history: fullHistory.value, chatShow: chat_show.value,
+        targetIndex: index, target, title: forkTitle,
+        ownerId: createConversationStorageId(), clone: deepCloneSafe
+      });
+      const conversation = { sessionData, title: forkTitle, storageMode: 'temporary', unsaved: true };
+      await window.api.openWindow('window', {type: 'conversation', code: sessionData.CODE || CODE.value, conversationTitle: forkTitle, conversation});
+      return {title: forkTitle, temporary: true};
+    }
     clearScheduledAutoSave();
     const saved = await executeAutoSaveRequest({reason: 'fork-source', force: true, stateOnly: false, version: ++sessionMutationVersion});
     await autoSaveMutationQueue.whenIdle();
     if (!saved || isClosingWindow.value) throw new Error('remote_conversation_save_failed');
-    const storage = currentConversationStorage.value;
-    const dirPath = storage?.dirPath || currentConfig.value?.webdav?.localChatPath || '';
-    if (!storage?.conversationId || !dirPath || !target.uiStorageId) throw new Error('请先开启本地会话存储');
-    const forked = await window.api.forkConversation({dirPath, conversationId: storage.conversationId, uiMessageId: target.uiStorageId});
+    const savedStorage = currentConversationStorage.value;
+    const dirPath = savedStorage?.dirPath || currentConfig.value?.webdav?.localChatPath || '';
+    if (!savedStorage?.conversationId || !dirPath || !target.uiStorageId) throw new Error('请先开启本地会话存储');
+    const forked = await window.api.forkConversation({dirPath, conversationId: savedStorage.conversationId, uiMessageId: target.uiStorageId});
     const conversation = {...forked, dirPath, storageMode: 'local'};
     if (!remoteCommand) await window.api.openWindow('window', {type: 'conversation', code: forked.sessionData?.CODE || CODE.value, conversation});
     return {forkedConversationId: forked.descriptor.conversationId, title: forked.descriptor.title};
@@ -8480,6 +8505,7 @@ const getSessionDataAsObject = (options = {}) => {
     isAutoApproveTools: requestConfigState.isAutoApproveTools,
     sessionMcpToolOverrides: requestConfigState.sessionMcpToolOverrides,
     taskList: taskList.value,
+    ...(temporaryConversation.value ? {temporaryConversation: true} : {}),
     conversationOwnerId: ensureConversationOwnerId(),
     subAgentTasks: subAgentTasks.value.map(normalizeSubAgentSummary).filter(Boolean),
     subAgentDetails: subAgentDetails.value,
@@ -8582,6 +8608,7 @@ const saveSessionToCloud = async () => {
               conversations: { ...cloudProjects.conversations, [storage.conversationId]: descriptor }
             });
             defaultConversationName.value = finalBasename;
+            temporaryConversation.value = false;
             showDismissibleMessage.success('会话已成功保存到云端！');
             done();
           } catch (error) {
@@ -9213,6 +9240,7 @@ const saveSessionAsJson = async () => {
               });
               defaultConversationName.value = finalBasename;
             }
+            temporaryConversation.value = false;
             showDismissibleMessage.success('会话已成功保存！');
             done();
           } catch (error) {
@@ -9639,35 +9667,46 @@ const saveSessionAsImage = async () => {
   } catch (error) { if (error !== 'cancel' && error !== 'close') console.error('MessageBox error:', error); }
 };
 
+const shareSession = async () => {
+  try {
+    const title = String(defaultConversationName.value || '会话').trim() || '会话';
+    const safeName = sanitizeConversationTitlePart(title, 80) || '会话';
+    const selected = await window.api.showSaveDialog({
+      title: '分享会话', defaultPath: `${safeName}.db`, buttonLabel: '保存',
+      filters: [{name: '会话数据库', extensions: ['db']}, {name: '所有文件', extensions: ['*']}]
+    });
+    if (!selected || selected.canceled || !selected.filePath) return;
+    const targetPath = selected.filePath.toLowerCase().endsWith('.db') ? selected.filePath : `${selected.filePath}.db`;
+    const storage = currentConversationStorage.value;
+    if (storage?.conversationId) {
+      if (!ensureLocalConversationWriteAccess(true)) return;
+      const saved = await executeAutoSaveRequest({reason: 'share-conversation', force: true, stateOnly: false, version: ++sessionMutationVersion});
+      if (!saved) throw new Error('保存当前会话失败');
+      await window.api.exportConversationDatabase({dirPath: storage.dirPath, conversationId: storage.conversationId, targetPath});
+    } else {
+      const sessionData = getSessionDataAsObject({ title });
+      await window.api.exportConversationDatabase({sessionData, targetPath});
+    }
+    showDismissibleMessage.success('会话数据库已保存');
+  } catch (error) {
+    if (!String(error?.message || '').includes('cancel')) {
+      console.error('分享会话失败:', error);
+      showDismissibleMessage.error(`分享失败: ${error?.message || error}`);
+    }
+  }
+};
+
 const handleSaveAction = async () => {
   if (autoCloseOnBlur.value) handleTogglePin();
   const isCloudEnabled = currentConfig.value.webdav?.url && currentConfig.value.webdav?.data_path;
   const saveOptions = [
-    {
-      title: '重新命名',
-      description: defaultConversationName.value
-        ? '修改当前会话名称和项目归属，请求进行中也可操作。'
-        : '请先保存到本地后再重命名。',
-      action: handleRenameSession,
-      disabled: !defaultConversationName.value,
-      wide: true
-    },
-    {
-      title: '保存到云端',
-      description: isCloudEnabled ? '将当前会话同步到云端，支持跨设备访问。' : '请先在设置中配置 WebDAV。',
-      action: saveSessionToCloud,
-      disabled: !isCloudEnabled,
-      primary: true
-    },
-    {
-      title: '保存到本地',
-      description: '将当前会话保存到本地历史记录。',
-      action: saveSessionAsJson,
-      primary: true
-    },
-    { title: '保存为 Markdown', description: '导出为可读性更强的 .md 文件。', action: saveSessionAsMarkdown },
-    { title: '保存为 HTML', description: '导出带样式的网页文件。', action: saveSessionAsHtml },
-    { title: '保存为图片', description: '将完整聊天记录导出为长图。', action: saveSessionAsImage }
+    { title: '重新命名', action: handleRenameSession, disabled: !defaultConversationName.value, wide: true },
+    { title: '保存到云端', action: saveSessionToCloud, disabled: !isCloudEnabled, primary: true },
+    { title: '保存到本地', action: saveSessionAsJson, primary: true },
+    { title: '分享会话', action: shareSession, primary: true },
+    { title: '保存为 Markdown', action: saveSessionAsMarkdown },
+    { title: '保存为 HTML', action: saveSessionAsHtml },
+    { title: '保存为图片', action: saveSessionAsImage }
   ];
 
   const messageVNode = h('div', { class: 'save-options-list' }, saveOptions.map((opt, index) => {
@@ -9690,8 +9729,7 @@ const handleSaveAction = async () => {
       }
     }, [
       h('div', { class: 'save-option-text' }, [
-        h('h4', null, opt.title),
-        h('p', null, opt.description)
+        h('h4', null, opt.title)
       ])
     ]);
   }));
@@ -9713,6 +9751,7 @@ const handleSaveAction = async () => {
 
 const loadSession = async (jsonData) => {
   cancelConversationStartJump();
+  temporaryConversation.value = jsonData?.temporaryConversation === true;
   pendingRemoteConfigPatch.value = jsonData.pendingRemoteConfigPatch && typeof jsonData.pendingRemoteConfigPatch === 'object' ? deepCloneSafe(jsonData.pendingRemoteConfigPatch) : null;
   loading.value = true;
   sessionCreatedAt.value = resolveSessionCreatedAt(jsonData) || sessionCreatedAt.value;
@@ -11909,6 +11948,7 @@ const clearHistory = async () => {
   cancelAutoNamingRequest();
   await releaseCurrentConversationLease();
   currentConversationStorage.value = null;
+  temporaryConversation.value = false;
   conversationReadOnly.value = false;
   conversationLeasePending.value = false;
   defaultConversationName.value = "";
@@ -12857,8 +12897,10 @@ html.dark {
 }
 
 .save-option-item {
-  min-height: 94px;
-  padding: 18px 16px;
+  min-height: 68px;
+  padding: 16px 18px;
+  display: flex;
+  align-items: center;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 5px;
   cursor: pointer;
@@ -12896,13 +12938,6 @@ html.dark {
   color: var(--el-text-color-primary);
 }
 
-.save-option-text p {
-  margin: 6px 0 0;
-  font-size: 13px;
-  line-height: 1.65;
-  color: var(--el-text-color-secondary);
-}
-
 html.dark .save-option-item {
   border-color: var(--el-border-color-dark);
 }
@@ -12916,10 +12951,6 @@ html.dark .save-option-item:focus-visible {
 html.dark .save-option-item.is-disabled:hover {
   border-color: var(--el-border-color-dark);
   background-color: transparent;
-}
-
-html.dark .save-option-text p {
-  color: var(--el-text-color-regular);
 }
 
 @media (max-width: 460px) {

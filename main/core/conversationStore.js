@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import os from 'node:os'
 import crypto from 'node:crypto'
 import { DatabaseSync, backup as sqliteBackup } from 'node:sqlite'
 
@@ -2502,6 +2503,30 @@ export async function createConversationSnapshot({ dirPath, conversationId, targ
     await sqliteBackup(db, destination)
   } finally { db.close() }
   return { ok: true, path: destination, filename: descriptor.dbFile, title: descriptor.title, conversationId }
+}
+
+export async function exportConversationDatabase({ dirPath = '', conversationId = '', sessionData = null, targetPath = '' } = {}) {
+  const destination = normalizeText(targetPath).trim()
+  if (!destination) throw new Error('conversation_export_path_required')
+  const resolvedTarget = path.resolve(destination)
+  if (normalizeText(dirPath).trim() && normalizeText(conversationId).trim()) {
+    return createConversationSnapshot({ dirPath, conversationId, targetPath: resolvedTarget })
+  }
+  if (!sessionData || typeof sessionData !== 'object' || Array.isArray(sessionData)) {
+    throw new Error('conversation_export_session_required')
+  }
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'anywhere-conversation-export-'))
+  try {
+    const title = normalizeText(sessionData.sessionMetadata?.title || sessionData.title).trim() || '会话'
+    const created = await createConversation({
+      dirPath: tempDir,
+      title,
+      sessionData: {...sessionData, sessionMetadata: {...(sessionData.sessionMetadata || {}), title}}
+    })
+    return await createConversationSnapshot({ dirPath: tempDir, conversationId: created.descriptor.conversationId, targetPath: resolvedTarget })
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => {})
+  }
 }
 
 export async function readConversationSnapshot({ dirPath, conversationId } = {}) {

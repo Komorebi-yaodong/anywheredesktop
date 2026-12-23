@@ -1738,6 +1738,10 @@ handleInvoke('conversation:saveSnapshot', async (_event, input = {}) => {
   })
 
 
+  handleInvoke('conversation:exportDatabase', async (_event, input = {}) => {
+    return conversationApi.exportConversationDatabase(input)
+  })
+
   handleInvoke('conversation:readSnapshot', async (_event, input = {}) => {
     return conversationApi.readConversationSnapshot(input)
   })

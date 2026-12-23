@@ -521,6 +521,7 @@ const api = {
 
   openCloudConversationSnapshot: (input = {}) => invokeOrThrow('conversation:openCloudSnapshot', toPlainPayload(input)),
 
+  exportConversationDatabase: (input = {}) => invokeOrThrow('conversation:exportDatabase', toPlainPayload(input)),
   readConversationSnapshot: (input = {}) => invokeOrThrow('conversation:readSnapshot', toPlainPayload(input)),
   importConversationSnapshot: (input = {}) => invokeOrThrow('conversation:importSnapshot', toPlainPayload(input)),
 

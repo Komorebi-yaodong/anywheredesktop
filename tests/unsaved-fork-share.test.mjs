@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
+import {reactive} from 'vue'
 import {buildUnsavedForkSessionData} from '../render/window/utils/unsavedFork.js'
 import * as store from '../main/core/conversationStore.js'
 
@@ -80,4 +81,24 @@ test('save menu keeps only action titles and exposes share', async () => {
   assert.match(app, /const shareSession = async \(\) =>/)
   assert.match(app, /storageMode: 'temporary'/)
   assert.match(app, /if \(!remoteCommand && !storage\?\.conversationId\)/)
+})
+
+test('unsaved fork produces plain structured-clone-safe IPC data from reactive state', () => {
+  const live = reactive({
+    source: {CODE: 'AI', sessionMetadata: {title: '源会话'}, fullHistory: source.fullHistory, chat_show: source.chat_show},
+    history: source.fullHistory, chatShow: source.chat_show
+  })
+  const {sessionData} = buildUnsavedForkSessionData({
+    source: live.source, history: live.history, chatShow: live.chatShow,
+    targetIndex: 2, target: live.chatShow[2], title: 'fork-源会话', ownerId: 'owner'
+  })
+  assert.doesNotThrow(() => structuredClone(sessionData))
+  assert.doesNotThrow(() => structuredClone({sessionData, title: 'fork-源会话', storageMode: 'temporary', unsaved: true}))
+})
+
+test('save option titles are centered', async () => {
+  const app = await fs.readFile(new URL('../render/window/App.vue', import.meta.url), 'utf8')
+  const rule = app.slice(app.indexOf('.save-option-item {'), app.indexOf('.save-option-item.is-wide'))
+  assert.match(rule, /justify-content:\s*center/)
+  assert.match(rule, /text-align:\s*center/)
 })

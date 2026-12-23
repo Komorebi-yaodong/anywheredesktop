@@ -8374,8 +8374,10 @@ const handleForkMessage = async (index, remoteCommand = null) => {
         targetIndex: index, target, title: forkTitle,
         ownerId: createConversationStorageId(), clone: deepCloneSafe
       });
-      const conversation = { sessionData, title: forkTitle, storageMode: 'temporary', unsaved: true };
-      await window.api.openWindow('window', {type: 'conversation', code: sessionData.CODE || CODE.value, conversationTitle: forkTitle, conversation});
+      // IPC uses structured clone; strip Vue proxies and other non-serializable fields.
+      const plainSessionData = deepCloneSafe(sessionData);
+      const conversation = { sessionData: plainSessionData, title: forkTitle, storageMode: 'temporary', unsaved: true };
+      await window.api.openWindow('window', {type: 'conversation', code: plainSessionData.CODE || CODE.value, conversationTitle: forkTitle, conversation: deepCloneSafe(conversation)});
       return {title: forkTitle, temporary: true};
     }
     clearScheduledAutoSave();
@@ -12915,6 +12917,8 @@ html.dark {
   padding: 16px 18px;
   display: flex;
   align-items: center;
+  justify-content: center;
+  text-align: center;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 5px;
   cursor: pointer;

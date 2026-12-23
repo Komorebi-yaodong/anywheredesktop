@@ -15,14 +15,15 @@ export function buildUnsavedForkSessionData({
   let end = historyIndex + 1;
   const callIds = new Set((full[historyIndex].tool_calls || []).map(call => call?.id).filter(Boolean));
   while (end < full.length && full[end]?.role === 'tool' && callIds.has(full[end]?.tool_call_id)) end += 1;
+  const safeSource = clone(source);
   const fullHistory = clone(full.slice(0, end));
   const forkChatShow = clone(ui.slice(0, targetIndex + 1));
   const nextTitle = String(title || '临时会话').trim() || '临时会话';
-  const compactArchives = (source.compactArchives || []).filter(item => fullHistory.some(message => message?.role === 'compaction' && message.snapshotId === item?.id));
+  const compactArchives = (safeSource.compactArchives || []).filter(item => fullHistory.some(message => message?.role === 'compaction' && message.snapshotId === item?.id));
   return {
     title: nextTitle,
     sessionData: {
-      ...source,
+      ...safeSource,
       CODE: source.CODE || 'AI',
       fullHistory,
       chat_show: forkChatShow,

@@ -226,7 +226,18 @@
       "localListFailed": "Failed to read local chat files",
       "localFileMissing": "Local file \"{filename}\" was not found",
       "cloudFileMissing": "Cloud file \"{filename}\" was not found",
-      "syncFileFailed": "Failed to sync file \"{filename}\": {message}"
+      "syncFileFailed": "Failed to sync file \"{filename}\": {message}",
+      "syncDialogHint": "Closing this window does not stop the task. Progress stays visible above the list.",
+      "syncProcessingFile": "Processing {filename} ({completed}/{total})",
+      "syncValidating": "Verifying the cloud index...",
+      "syncCancelling": "Cancelling...",
+      "deleteInProgress": "Deleting...",
+      "deletePreparing": "Preparing to delete {count} conversations...",
+      "deleteProgress": "Deleting {completed}/{total} conversations...",
+      "deleteCancelled": "Deletion cancelled",
+      "refreshingList": "Refreshing list...",
+      "viewProgress": "View progress",
+      "cancelTask": "Cancel task"
     },
     "selection": {
       "selectAll": "Select All",

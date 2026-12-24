@@ -43,7 +43,7 @@ function fixture({local = localData(), cloud = {}, failUpload = '', failWrite = 
     getJsonBasenameCandidate: value => String(value || '').endsWith('.json') ? value : `${value}.json`,
     isSameProjectFile: (left, right) => left === right || `${left}.json` === right,
     localProjects: {value: clone(local)}, cloudProjects: {value: saved},
-    isWebdavConfigValid: {value: true}, isSyncing: {value: false}, syncProgress: {value: 0}, syncStatusText: {value: ''}, syncAbortController: {value: null},
+    isWebdavConfigValid: {value: true}, isSyncing: {value: false}, syncDialogVisible: {value: false}, syncOperationTitle: {value: ''}, syncProgress: {value: 0}, syncStatusText: {value: ''}, syncAbortController: {value: null},
     projectGroups: {value: local.projects.map(p => ({...p, files: p.conversationIds.map(id => ({format: 'sqlite', conversationId: id, basename: local.conversations[id].dbFile}))}))},
     getConversationReference: file => file.conversationId || file.basename,
     t: key => key,

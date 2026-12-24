@@ -10,6 +10,7 @@ const CHAT_UPLOAD_BATCH_SIZE = 10
 const CHAT_UPLOAD_CONCURRENCY = 10
 const WEBDAV_METADATA_TIMEOUT_MS = 5000
 const WEBDAV_METADATA_CONCURRENCY = 4
+const WEBDAV_DELETE_CONCURRENCY = 4
 const WEBDAV_LOCK_RETRY_DELAYS_MS = [200, 500, 1000]
 
 // `chat-metadata.yaml` is shared by every history conversation. Keep its
@@ -1310,25 +1311,32 @@ export async function deleteBackups(input = {}) {
   const deleted = []
   const failed = []
   const handledForMetadata = []
+  const normalizedNames = [...new Set(filenames.map((name) => normalizeText(name).trim()).filter(Boolean))]
 
-  for (const name of filenames) {
-    try {
-      const result = await deleteBackup({
-        webdavConfig: input?.webdavConfig,
-        filename: name,
-        useChatMetadata: false
-      })
-
-      handledForMetadata.push(normalizeText(name).trim())
-      if (result?.deleted) {
-        deleted.push(result.filename)
+  const results = await mapWithConcurrency(
+    normalizedNames,
+    async (name) => {
+      try {
+        const result = await deleteBackup({
+          webdavConfig: input?.webdavConfig,
+          filename: name,
+          useChatMetadata: false
+        })
+        return { name, result }
+      } catch (error) {
+        return { name, error }
       }
-    } catch (error) {
-      failed.push({
-        filename: normalizeText(name),
-        message: toErrorMessage(error)
-      })
+    },
+    WEBDAV_DELETE_CONCURRENCY
+  )
+
+  for (const entry of results) {
+    if (entry.error) {
+      failed.push({ filename: entry.name, message: toErrorMessage(entry.error) })
+      continue
     }
+    handledForMetadata.push(entry.name)
+    if (entry.result?.deleted) deleted.push(entry.result.filename)
   }
 
   let chatMetadataSynced = false
@@ -1337,17 +1345,19 @@ export async function deleteBackups(input = {}) {
   if (useChatMetadata && handledForMetadata.length > 0) {
     try {
       const { client, config } = createWebdavClient(input?.webdavConfig, input?.remotePath)
-      const state = await loadReconciledChatMetadataState(client, config.path)
-      let changed = false
-      handledForMetadata.forEach((name) => {
-        const normalizedName = normalizeText(name).trim()
-        if (normalizedName && state.data.chats[normalizedName]) {
-          delete state.data.chats[normalizedName]
-          changed = true
-        }
-      })
-      if (changed) {
-        await writeChatMetadataYaml(client, config.path, state.data)
+      // We already know exactly which files were removed; only read/update the
+      // metadata document instead of listing and reconciling the whole directory.
+      const metadataResult = await readChatMetadataYaml(client, config.path)
+      if (metadataResult.exists) {
+        const nextData = cloneChatMetadataIndex(metadataResult.data)
+        let changed = false
+        handledForMetadata.forEach((name) => {
+          if (nextData.chats[name]) {
+            delete nextData.chats[name]
+            changed = true
+          }
+        })
+        if (changed) await writeChatMetadataYaml(client, config.path, nextData)
       }
       chatMetadataSynced = true
     } catch (error) {

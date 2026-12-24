@@ -234,14 +234,14 @@ export async function readCloudProjects(webdavConfig) {
   return parseProjectsYaml(result.content)
 }
 
-export async function writeCloudProjects(webdavConfig, data) {
+export async function writeCloudProjects(webdavConfig, data, options = {}) {
   const { writeBackup } = await import('./webdav.js')
   return writeBackup({
     webdavConfig,
     filename: PROJECTS_FILENAME,
     content: serializeProjectsYaml(data),
     overwrite: true,
-    ensureDirectory: true
+    ensureDirectory: options?.ensureDirectory !== false
   })
 }
 

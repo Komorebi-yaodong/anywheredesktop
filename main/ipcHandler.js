@@ -1769,20 +1769,20 @@ handleInvoke('conversation:saveSnapshot', async (_event, input = {}) => {
   })
 
   handleInvoke('projects:writeCloud', async (_event, input = {}, data = {}) => {
-    return projectsApi.writeCloudProjects(input?.webdavConfig, data)
+    return projectsApi.writeCloudProjects(input?.webdavConfig, data, { ensureDirectory: input?.ensureDirectory !== false })
   })
 
   handleInvoke('projects:mergeFileCloud', async (_event, input = {}, assignment = {}) => {
     const current = await projectsApi.readCloudProjects(input?.webdavConfig)
     const merged = projectsApi.mergeFileAssignment(current, assignment)
-    await projectsApi.writeCloudProjects(input?.webdavConfig, merged)
+    await projectsApi.writeCloudProjects(input?.webdavConfig, merged, { ensureDirectory: input?.ensureDirectory !== false })
     return { ok: true, data: merged }
   })
 
   handleInvoke('projects:mergeProjectCloud', async (_event, input = {}, project = {}) => {
     const current = await projectsApi.readCloudProjects(input?.webdavConfig)
     const merged = projectsApi.mergeProjectAssignment(current, project)
-    await projectsApi.writeCloudProjects(input?.webdavConfig, merged)
+    await projectsApi.writeCloudProjects(input?.webdavConfig, merged, { ensureDirectory: input?.ensureDirectory !== false })
     return { ok: true, data: merged }
   })
 }

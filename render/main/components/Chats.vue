@@ -153,6 +153,8 @@ watch(() => currentConfig.value?.webdav, (newWebdav) => {
 
 // --- Sync Progress State ---
 const isSyncing = ref(false);
+const syncDialogVisible = ref(false);
+const syncOperationTitle = ref('');
 const syncProgress = ref(0);
 const syncStatusText = ref('');
 const syncAbortController = ref(null);
@@ -215,7 +217,12 @@ let startY = 0;
 let isMouseDown = false;
 let hasMoved = false; 
 // 记录拖拽开始前哪些文件是选中的 (Set<Basename>)
-let initialSelectionSnap = new Set(); 
+let initialSelectionSnap = new Set();
+let selectionScrollWrap = null;
+let selectionStartContentX = 0;
+let selectionStartContentY = 0;
+let selectionPointerX = 0;
+let selectionPointerY = 0;
 
 // --- Computed Properties ---
 const getFileMap = (fileList) => new Map(fileList.map(f => [f.basename, f]));
@@ -805,6 +812,7 @@ onActivated(() => {
 });
 
 onDeactivated(() => {
+    detachSelectionScroll();
     removeRemoteSessionsListener?.();
     removeRemoteSessionsListener = null;
     window.removeEventListener('focus', handleWindowFocus);
@@ -816,7 +824,7 @@ onDeactivated(() => {
 });
 
 onUnmounted(() => {
-
+    detachSelectionScroll();
     removeRemoteSessionsListener?.();
     window.removeEventListener('focus', handleWindowFocus);
     window.removeEventListener('keydown', handleKeyDown);
@@ -845,6 +853,12 @@ const onMouseDown = (e) => {
     hasMoved = false;
     startX = e.clientX;
     startY = e.clientY;
+    selectionPointerX = startX;
+    selectionPointerY = startY;
+    selectionScrollWrap = getChatScrollWrap();
+    selectionStartContentX = startX - containerRect.left + (selectionScrollWrap?.scrollLeft || 0);
+    selectionStartContentY = startY - containerRect.top + (selectionScrollWrap?.scrollTop || 0);
+    selectionScrollWrap?.addEventListener('scroll', onSelectionScroll, { passive: true });
 
     // 快照：记录当前已选中的文件ID
     initialSelectionSnap = new Set(selectedFiles.value.map(f => f.basename));
@@ -868,6 +882,8 @@ const onGlobalMouseMove = (e) => {
 
     const currentX = e.clientX;
     const currentY = e.clientY;
+    selectionPointerX = currentX;
+    selectionPointerY = currentY;
 
     // 移动阈值判定，防止点击时的微小抖动被误判为拖拽
     if (!hasMoved && (Math.abs(currentX - startX) > 5 || Math.abs(currentY - startY) > 5)) {
@@ -880,22 +896,35 @@ const onGlobalMouseMove = (e) => {
     if (hasMoved) {
         e.preventDefault(); // 阻止后续默认行为
 
-        const container = chatListRef.value?.closest('.table-container');
-        if (!container) return;
-
-        const containerRect = container.getBoundingClientRect();
-
-        // 计算选框几何（基于 table-container 局部坐标）
-        const left = Math.min(startX, currentX) - containerRect.left;
-        const top = Math.min(startY, currentY) - containerRect.top;
-        const width = Math.abs(currentX - startX);
-        const height = Math.abs(currentY - startY);
-
-        selectionBox.value = { left, top, width, height };
-
-        // 实时更新选中状态 (XOR 逻辑)
-        updateSelectionInvert();
+        updateSelectionBoxFromPointer();
     }
+};
+
+const updateSelectionBoxFromPointer = () => {
+    const container = chatListRef.value?.closest('.table-container');
+    if (!container) return;
+    const wrap = selectionScrollWrap || getChatScrollWrap();
+    const scrollLeft = wrap?.scrollLeft || 0;
+    const scrollTop = wrap?.scrollTop || 0;
+    const currentContentX = selectionPointerX - container.getBoundingClientRect().left + scrollLeft;
+    const currentContentY = selectionPointerY - container.getBoundingClientRect().top + scrollTop;
+    const left = Math.min(selectionStartContentX, currentContentX) - scrollLeft;
+    const top = Math.min(selectionStartContentY, currentContentY) - scrollTop;
+    const width = Math.abs(currentContentX - selectionStartContentX);
+    const height = Math.abs(currentContentY - selectionStartContentY);
+    selectionBox.value = { left, top, width, height };
+    updateSelectionInvert();
+};
+
+const onSelectionScroll = () => {
+    if (!isMouseDown || !hasMoved) return;
+    updateSelectionBoxFromPointer();
+};
+
+const detachSelectionScroll = () => {
+    if (!selectionScrollWrap) return;
+    selectionScrollWrap.removeEventListener('scroll', onSelectionScroll);
+    selectionScrollWrap = null;
 };
 
 const updateSelectionInvert = () => {
@@ -963,6 +992,7 @@ const onGlobalMouseUp = (e) => {
     }
 
     isMouseDown = false;
+    detachSelectionScroll();
     
     if (isDragActive.value) {
         isDragActive.value = false;
@@ -1300,12 +1330,10 @@ async function confirmDeleteProjectWithChats() {
                 if (isWebdavConfigValid.value && cloudChatFiles.value.some((f) => f.basename === file.basename)) {
                     // 本地视图下不强制删云端，保持与单文件删除一致：仅删本地
                 }
-            } else {
-                ensureWebdavResult(
-                    await window.api.deleteWebdavBackup(buildChatWebdavInput({ filename: file.basename })),
-                    'webdav_delete_failed'
-                );
             }
+        }
+        if (activeView.value === 'cloud' && files.length > 0) {
+            await deleteCloudFilesInBatches(files.map((file) => file.basename), null);
         }
         if (activeView.value === 'local') await fetchLocalProjects();
         const projects = (activeProjectsData.value.projects || []).filter((p) => p.id !== id);
@@ -1537,7 +1565,7 @@ const syncFileAssignmentAcross = async (basename, direction) => {
         if (direction === 'upload') {
             const proj = findProjectOfBasename(localProjects.value, basename);
             await window.api.mergeFileCloudProjects(
-                buildWebdavInput(),
+                buildWebdavInput({ ensureDirectory: false }),
                 { basename, projectId: proj?.id || '', projectName: proj?.name || '' }
             );
         } else {
@@ -1587,7 +1615,7 @@ async function syncProjectToCloud(projectId) {
             }
         }
         const mergedProject = await window.api.mergeProjectCloudProjects(
-            buildWebdavInput(),
+            buildWebdavInput({ ensureDirectory: false }),
             {
                 id: group.id,
                 name: group.name,
@@ -1785,7 +1813,7 @@ const commitDatabaseProjectDescriptors = async (descriptors) => {
     await enqueueCloudProjectsWrite(() => retryCloudProjectsWrite(async () => {
         const cloudData = normalizeProjectsResult(await window.api.readCloudProjects(buildWebdavInput()));
         const nextCloudData = mergeUploadedDatabaseProjects(cloudData, uniqueDescriptors);
-        await window.api.writeCloudProjects(buildWebdavInput(), nextCloudData);
+        await window.api.writeCloudProjects(buildWebdavInput({ ensureDirectory: false }), nextCloudData);
         cloudProjects.value = normalizeProjectsResult(nextCloudData);
     }));
 };
@@ -1832,7 +1860,7 @@ const reconcileUploadedCloudIndex = async ({ jsonBasenames = [], projectDescript
         }
 
         nextCloudData = mergeUploadedDatabaseProjects(nextCloudData, uniqueDescriptors);
-        await window.api.writeCloudProjects(buildWebdavInput(), nextCloudData);
+        await window.api.writeCloudProjects(buildWebdavInput({ ensureDirectory: false }), nextCloudData);
 
         const verified = normalizeProjectsResult(await window.api.readCloudProjects(buildWebdavInput()));
         for (const basename of normalizedJsonBasenames) {
@@ -1892,26 +1920,35 @@ async function fetchCloudFiles(silent = false) {
     if (!isWebdavConfigValid.value) return false;
     if (!silent) isTableLoading.value = true;
     try {
-        const [backupsResult, projectsResult, directoryRawResult] = await Promise.all([
-            window.api.listWebdavBackups(buildChatWebdavInput()),
+        // One PROPFIND and one projects.yaml read cover the SQLite library. The
+        // legacy JSON metadata pass is only needed when JSON conversations exist.
+        const [projectsResult, directoryRawResult] = await Promise.all([
             window.api.readCloudProjects(buildWebdavInput()),
             window.api.listWebdavDirectory(buildWebdavInput({ includeDirectories: false, includeFiles: true }))
         ]);
-        const result = ensureWebdavResult(backupsResult, 'webdav_list_failed');
         const directoryResult = ensureWebdavResult(directoryRawResult, 'webdav_list_failed');
         const nextCloudProjects = normalizeProjectsResult(projectsResult);
         cloudProjects.value = nextCloudProjects;
 
-        if (!result.exists && Object.keys(nextCloudProjects.conversations || {}).length === 0) {
+        if (!directoryResult.exists && Object.keys(nextCloudProjects.conversations || {}).length === 0) {
             cloudChatFiles.value = [];
             return true;
         }
 
-        const files = Array.isArray(result.files) ? result.files : [];
-        const normalizedFiles = files
-            .map((item) => normalizeChatFile(item, 'cloud'))
-            .filter((item) => item.type === 'file' && item.basename && item.basename.endsWith('.json'));
-        cloudChatFiles.value = buildCloudConversationFiles(nextCloudProjects, directoryResult.files, normalizedFiles);
+        const directoryFiles = Array.isArray(directoryResult.files) ? directoryResult.files : [];
+        const hasLegacyJson = directoryFiles.some((file) =>
+            String(file?.basename || file?.filename || '').toLowerCase().endsWith('.json'));
+        let normalizedFiles = [];
+        if (hasLegacyJson) {
+            const result = ensureWebdavResult(
+                await window.api.listWebdavBackups(buildChatWebdavInput()),
+                'webdav_list_failed'
+            );
+            normalizedFiles = (Array.isArray(result.files) ? result.files : [])
+                .map((item) => normalizeChatFile(item, 'cloud'))
+                .filter((item) => item.type === 'file' && item.basename && item.basename.endsWith('.json'));
+        }
+        cloudChatFiles.value = buildCloudConversationFiles(nextCloudProjects, directoryFiles, normalizedFiles);
         return true;
     } catch (error) {
         ElMessage.error(`${t('chats.alerts.fetchFailed')}: ${error.message}`);
@@ -2170,14 +2207,15 @@ async function deleteFiles(filesToDelete) {
         .map((file) => normalizeChatFile(file, activeView.value === 'local' ? 'local' : 'cloud'))
         .filter((file) => file.basename);
 
-    if (isDeletingFiles.value) return; // 拦截正在进行中的删除操作
+    if (isDeletingFiles.value || isSyncing.value) return;
 
     if (normalizedFiles.length === 0) {
         ElMessage.warning(t('common.noFileSelected'));
         return;
     }
 
-    isDeletingFiles.value = true; // 上锁
+    isDeletingFiles.value = true;
+    let operationStarted = false;
     try {
         await refreshRemoteControls();
         const controlled = normalizedFiles.find(file => remoteControlForFile(file));
@@ -2214,57 +2252,124 @@ async function deleteFiles(filesToDelete) {
         }
 
         isTableLoading.value = true;
+        const localDeleteFiles = normalizedFiles.filter(file => activeView.value === 'local' ||
+            (syncDeletions && localChatFiles.value.some(f => f.basename === file.basename)));
+        const cloudDeleteFiles = normalizedFiles.filter(file => activeView.value === 'cloud' ||
+            (syncDeletions && cloudChatFiles.value.some(f => f.basename === file.basename)));
+        const totalSteps = localDeleteFiles.length + cloudDeleteFiles.length;
+        const controller = new AbortController();
+        syncAbortController.value = controller;
+        syncDialogVisible.value = true;
+        syncOperationTitle.value = t('chats.alerts.deleteInProgress');
+        syncProgress.value = 0;
+        syncStatusText.value = t('chats.alerts.deletePreparing', { count: normalizedFiles.length });
+        isSyncing.value = true;
+        operationStarted = true;
+        let processed = 0;
+        const updateDeleteProgress = () => {
+            syncProgress.value = totalSteps > 0 ? Math.round((processed / totalSteps) * 100) : 100;
+            syncStatusText.value = t('chats.alerts.deleteProgress', { completed: processed, total: totalSteps });
+        };
 
-        for (const file of normalizedFiles) {
-            const basename = file.basename;
-
-            if (activeView.value === 'local') {
-                if (file.format === 'sqlite' && file.conversationId) {
-                    await window.api.deleteConversation({
-                        dirPath: localChatPath.value,
-                        conversationId: file.conversationId,
-                        deleteLegacyJson: true
-                    });
-                } else {
-                    const localPath = getSafeString(file?.path) || `${localChatPath.value}/${basename}`;
-                    await window.api.deleteLocalFile(localPath);
-                }
-                if (syncDeletions && isWebdavConfigValid.value && cloudChatFiles.value.some(f => f.basename === basename)) {
-                    ensureWebdavResult(
-                        await window.api.deleteWebdavBackup(buildChatWebdavInput({ filename: basename })),
-                        'webdav_delete_failed'
-                    );
-                }
-            } else { // cloud view
-                ensureWebdavResult(
-                    await window.api.deleteWebdavBackup(buildChatWebdavInput({ filename: basename })),
-                    'webdav_delete_failed'
-                );
-                if (syncDeletions && localChatFiles.value.some(f => f.basename === basename)) {
-                    await window.api.deleteLocalFile(`${localChatPath.value}/${basename}`);
-                }
+        for (const file of localDeleteFiles) {
+            if (controller.signal.aborted) throw new Error('Cancelled');
+            if (activeView.value === 'local' && file.format === 'sqlite' && file.conversationId) {
+                await window.api.deleteConversation({
+                    dirPath: localChatPath.value,
+                    conversationId: file.conversationId,
+                    deleteLegacyJson: true
+                });
+            } else {
+                const localPath = getSafeString(file?.path) || `${localChatPath.value}/${file.basename}`;
+                await window.api.deleteLocalFile(localPath);
             }
+            processed += 1;
+            updateDeleteProgress();
+        }
+
+        if (cloudDeleteFiles.length > 0) {
+            await deleteCloudFilesInBatches(
+                cloudDeleteFiles.map(file => file.basename),
+                controller.signal,
+                (done) => {
+                    processed = localDeleteFiles.length + done;
+                    updateDeleteProgress();
+                }
+            );
         }
 
         ElMessage.success(t('common.deleteSuccessMultiple'));
+        syncStatusText.value = t('chats.alerts.refreshingList');
         await refreshData();
         selectedFiles.value = [];
 
     } catch (error) {
         if (error !== 'cancel' && error !== 'close') {
-            ElMessage.error(String(error?.message || '').includes('conversation_write_lease_lost')
-                ? '会话仍有打开的写入窗口，需要打开对应会话并单独关闭后再删除。'
-                : `${t('common.deleteFailedMultiple')}: ${error.message}`);
+            if (error?.name === 'AbortError' || error?.message === 'Cancelled') {
+                ElMessage.warning(t('chats.alerts.deleteCancelled'));
+            } else {
+                ElMessage.error(String(error?.message || '').includes('conversation_write_lease_lost')
+                    ? '会话仍有打开的写入窗口，需要打开对应会话并单独关闭后再删除。'
+                    : `${t('common.deleteFailedMultiple')}: ${error.message}`);
+            }
         }
     } finally {
+        if (operationStarted) {
+            isSyncing.value = false;
+            syncDialogVisible.value = false;
+            syncAbortController.value = null;
+        }
         isTableLoading.value = false;
-        isDeletingFiles.value = false; // 释放锁
+        isDeletingFiles.value = false;
     }
 }
+
+async function deleteCloudFilesInBatches(filenames, signal, onProgress) {
+    const uniqueNames = [...new Set((Array.isArray(filenames) ? filenames : [])
+        .map((name) => getSafeString(name).trim())
+        .filter(Boolean))];
+    let processed = 0;
+    for (let index = 0; index < uniqueNames.length; index += CHAT_METADATA_BATCH_SIZE) {
+        if (signal?.aborted) throw new Error('Cancelled');
+        const batch = uniqueNames.slice(index, index + CHAT_METADATA_BATCH_SIZE);
+        if (typeof window.api.deleteWebdavBackups === 'function') {
+            const result = ensureWebdavResult(
+                await window.api.deleteWebdavBackups(buildChatWebdavInput({ filenames: batch, useChatMetadata: true })),
+                'webdav_delete_failed'
+            );
+            if (Array.isArray(result.failed) && result.failed.length > 0) {
+                throw new Error(result.failed[0]?.message || 'webdav_delete_failed');
+            }
+        } else {
+            for (const basename of batch) {
+                if (signal?.aborted) throw new Error('Cancelled');
+                ensureWebdavResult(
+                    await window.api.deleteWebdavBackup(buildChatWebdavInput({ filename: basename })),
+                    'webdav_delete_failed'
+                );
+            }
+        }
+        processed += batch.length;
+        onProgress?.(processed, uniqueNames.length);
+    }
+    return processed;
+}
+
 const handleSelectionChange = (val) => selectedFiles.value = val;
+
+const showSyncDialog = () => {
+    syncDialogVisible.value = true;
+};
+
+const hideSyncDialog = () => {
+    // Hiding the dialog is not cancellation. The task continues and the
+    // background bar keeps its progress visible until it finishes.
+    syncDialogVisible.value = false;
+};
 
 const cancelSync = () => {
     if (syncAbortController.value) {
+        syncStatusText.value = t('chats.alerts.syncCancelling');
         syncAbortController.value.abort();
     }
 };
@@ -2282,6 +2387,11 @@ async function runConcurrentTasks(tasks, signal, concurrencyLimit = 10) {
             }
             const task = queue.shift();
             try {
+                syncStatusText.value = t('chats.alerts.syncProcessingFile', {
+                    filename: task.name || '',
+                    completed: results.completed + results.failed,
+                    total: tasks.length
+                });
                 const taskResult = await task.action(signal);
                 if (Array.isArray(taskResult?.completedFiles)) {
                     results.completed += taskResult.completedFiles.length;
@@ -2371,7 +2481,7 @@ async function syncProjectsBulk(basenames, direction) {
                 const proj = findProjectOfBasename(localProjects.value, bn);
                 cloudData = mergeFileAssignmentLocal(cloudData, { basename: bn, projectId: proj?.id || '', projectName: proj?.name || '' });
             }
-            await window.api.writeCloudProjects(buildWebdavInput(), cloudData);
+            await window.api.writeCloudProjects(buildWebdavInput({ ensureDirectory: false }), cloudData);
             cloudProjects.value = normalizeProjectsResult(cloudData);
         } else {
             let localData = normalizeProjectsResult(await window.api.readLocalProjects(localChatPath.value));
@@ -2390,6 +2500,8 @@ async function syncProjectsBulk(basenames, direction) {
 async function executeSync(tasks, title, options = {}) {
     const { refreshAfter = true, announceResult = true } = options;
     isSyncing.value = true;
+    syncDialogVisible.value = true;
+    syncOperationTitle.value = title;
     syncProgress.value = 0;
     syncAbortController.value = new AbortController();
     syncStatusText.value = title === t('chats.alerts.syncConfirmUploadTitle') ? t('chats.alerts.syncPreparingUpload') : t('chats.alerts.syncPreparingDownload');
@@ -2399,6 +2511,7 @@ async function executeSync(tasks, title, options = {}) {
         if (title === t('chats.alerts.syncConfirmUploadTitle')) {
             // Drain and verify every successful upload before reporting success/cancellation.
             // This prevents a successfully uploaded file from becoming an ungrouped cloud orphan.
+            syncStatusText.value = t('chats.alerts.syncValidating');
             await reconcileUploadedCloudIndex({
                 jsonBasenames: results.completedFiles,
                 projectDescriptors: results.projectDescriptors
@@ -2421,6 +2534,7 @@ async function executeSync(tasks, title, options = {}) {
         throw error;
     } finally {
         isSyncing.value = false;
+        syncDialogVisible.value = false;
         syncAbortController.value = null;
     }
 }
@@ -2649,6 +2763,16 @@ const toggleSelectAll = () => {
                 </div>
             </div>
 
+            <div v-if="isSyncing && !syncDialogVisible" class="background-operation-bar" role="status">
+                <div class="background-operation-copy">
+                    <span class="background-operation-title">{{ syncOperationTitle || t('chats.alerts.syncInProgress') }}</span>
+                    <span class="background-operation-status">{{ syncStatusText }}</span>
+                </div>
+                <el-progress class="background-operation-progress" :percentage="syncProgress" :stroke-width="6" :show-text="false" />
+                <el-button size="small" @click="showSyncDialog">{{ t('chats.alerts.viewProgress') }}</el-button>
+                <el-button size="small" type="danger" plain @click="cancelSync">{{ t('chats.alerts.cancelTask') }}</el-button>
+            </div>
+
             <div class="table-container">
                 <!-- 拖拽选框 -->
                 <div v-show="isDragActive" class="selection-box" :style="{
@@ -2872,14 +2996,16 @@ const toggleSelectAll = () => {
     </el-dialog>
 
 
-    <el-dialog v-model="isSyncing" :title="t('chats.alerts.syncInProgress')" :close-on-click-modal="false"
-        :show-close="false" :close-on-press-escape="false" width="400px" center>
+    <el-dialog v-model="syncDialogVisible" :title="syncOperationTitle || t('chats.alerts.syncInProgress')" width="440px" center
+        :close-on-click-modal="true" :close-on-press-escape="true" show-close>
         <div class="sync-progress-container">
             <el-progress :percentage="syncProgress" :stroke-width="10" striped striped-flow />
             <p class="sync-status-text">{{ syncStatusText }}</p>
+            <p class="sync-dialog-hint">{{ t('chats.alerts.syncDialogHint') }}</p>
         </div>
         <template #footer>
-            <el-button @click="cancelSync">{{ t('common.cancel') }}</el-button>
+            <el-button @click="hideSyncDialog">{{ t('common.close') }}</el-button>
+            <el-button type="danger" plain @click="cancelSync">{{ t('chats.alerts.cancelTask') }}</el-button>
         </template>
     </el-dialog>
 
@@ -3528,6 +3654,50 @@ const toggleSelectAll = () => {
 .sync-status-text {
     margin-top: 15px;
     color: var(--text-secondary);
+}
+
+.sync-dialog-hint {
+    margin: 10px 0 0;
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--text-tertiary);
+}
+
+.background-operation-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 8px 0;
+    padding: 8px 12px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 8px;
+    background: var(--el-fill-color-light);
+}
+
+.background-operation-copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 150px;
+    gap: 2px;
+}
+
+.background-operation-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.background-operation-status {
+    font-size: 12px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.background-operation-progress {
+    flex: 1;
+    min-width: 80px;
 }
 
 .sync-buttons-container {

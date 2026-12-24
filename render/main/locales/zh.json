@@ -226,7 +226,18 @@
       "localListFailed": "读取本地文件列表失败",
       "localFileMissing": "本地文件 \"{filename}\" 未找到",
       "cloudFileMissing": "云端文件 \"{filename}\" 未找到",
-      "syncFileFailed": "同步文件 \"{filename}\" 失败: {message}"
+      "syncFileFailed": "同步文件 \"{filename}\" 失败: {message}",
+      "syncDialogHint": "关闭此窗口不会中断任务，可在列表顶部继续查看进度。",
+      "syncProcessingFile": "正在处理 {filename}（{completed}/{total}）",
+      "syncValidating": "正在校验云端索引...",
+      "syncCancelling": "正在取消...",
+      "deleteInProgress": "删除中...",
+      "deletePreparing": "准备删除 {count} 个会话...",
+      "deleteProgress": "正在删除 {completed}/{total} 个会话...",
+      "deleteCancelled": "删除操作已取消",
+      "refreshingList": "正在刷新列表...",
+      "viewProgress": "查看进度",
+      "cancelTask": "取消任务"
     },
     "selection": {
       "selectAll": "全选",

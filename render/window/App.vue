@@ -14214,8 +14214,10 @@ html.dark .turn-surface {
   justify-content: center;
   gap: 4px;
   width: 100%;
+  box-sizing: border-box;
   margin: 0;
-  padding: 4px 0 2px;
+  /* Reserve the icon+gap on the right so the text, not the icon+text group, is centered. */
+  padding: 4px 18px 2px 0;
   border: 0;
   border-radius: 0;
   background: transparent;

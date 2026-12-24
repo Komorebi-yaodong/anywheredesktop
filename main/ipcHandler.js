@@ -1592,6 +1592,7 @@ handleInvoke('conversation:saveSnapshot', async (_event, input = {}) => {
   })
 
 
+  handleInvoke('conversation:pruneCompaction', async (_event, input = {}) => conversationApi.pruneConversationCompaction(input))
   handleInvoke('conversation:restoreCompaction', async (_event, input = {}) => {
     return conversationApi.restoreConversationCompaction(input)
   })

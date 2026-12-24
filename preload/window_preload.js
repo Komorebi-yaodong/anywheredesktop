@@ -505,6 +505,7 @@ const api = {
   truncateConversationMessages: (input = {}) => invokeOrThrow('conversation:truncateMessages', toPlainPayload(input)),
   deleteConversationMessages: (input = {}) => invokeOrThrow('conversation:deleteMessages', toPlainPayload(input)),
   replaceActiveConversationMessages: (input = {}) => invokeOrThrow('conversation:replaceActiveMessages', toPlainPayload(input)),
+  pruneConversationCompaction: (input = {}) => invokeOrThrow('conversation:pruneCompaction', toPlainPayload(input)),
   restoreConversationCompaction: (input = {}) => invokeOrThrow('conversation:restoreCompaction', toPlainPayload(input)),
 
   checkConversationMetadataRequest: (input = {}) => invokeOrThrow('conversation:metadataCheck', toPlainPayload(input)),

@@ -43,13 +43,15 @@ function fixture({local = localData(), cloud = {}, failUpload = '', failWrite = 
     getJsonBasenameCandidate: value => String(value || '').endsWith('.json') ? value : `${value}.json`,
     isSameProjectFile: (left, right) => left === right || `${left}.json` === right,
     localProjects: {value: clone(local)}, cloudProjects: {value: saved},
-    isWebdavConfigValid: {value: true}, isSyncing: {value: false}, syncDialogVisible: {value: false}, syncOperationTitle: {value: ''}, syncProgress: {value: 0}, syncStatusText: {value: ''}, syncAbortController: {value: null},
+    isWebdavConfigValid: {value: true}, isDeletingFiles: {value:false}, isCloudDataLoaded: {value:false},
+    configChangedDuringTransfer: false, ref: value => ({value}), computed: get => ({get value() {return get()}}),
     projectGroups: {value: local.projects.map(p => ({...p, files: p.conversationIds.map(id => ({format: 'sqlite', conversationId: id, basename: local.conversations[id].dbFile}))}))},
     getConversationReference: file => file.conversationId || file.basename,
     t: key => key,
     ElMessage: {success: message => successes.push(message), error: message => errors.push(message), warning() {}},
     refreshData: async () => {refreshes++},
     window: {api: {
+      ensureWebdavDirectory: async () => ({ok:true}),
       readCloudProjects: async () => {
         const result = clone(saved)
         if (corruptReadback && writes.length) result.projects.forEach(p => {p.conversationIds = []})
@@ -74,7 +76,7 @@ function fixture({local = localData(), cloud = {}, failUpload = '', failWrite = 
   }
   vm.createContext(context)
   vm.runInContext([
-    section('let cloudProjectsWriteQueue =', '// --- 自动清理功能状态 ---'),
+    section('const syncDialogVisible =', '// --- 自动清理功能状态 ---'),
     section('const normalizeProjectsResult =', 'async function fetchLocalProjects('),
     section('const findProjectOfBasename =', '// 渲染端镜像后端 mergeProjectAssignment'),
     section('const syncProject =', 'async function syncProjectToLocal'),
@@ -82,7 +84,7 @@ function fixture({local = localData(), cloud = {}, failUpload = '', failWrite = 
     section('async function runConcurrentTasks(', 'async function intelligentUpload('),
     section('async function executeSync(', 'async function forceSyncFile('),
     section('async function forceSyncFile(', 'const computedFilesToClean ='),
-    'globalThis.api = {syncProjectToCloud, reconcileUploadedCloudIndex, commitDatabaseProjectDescriptors, forceSyncFile};',
+    'globalThis.api = {transfers, cancelTransfer, syncDialogVisible, queueTransfer, syncProjectToCloud, reconcileUploadedCloudIndex, commitDatabaseProjectDescriptors, forceSyncFile};',
   ].join('\n'), context)
   return {context, writes, uploaded, errors, successes, sequence, api: context.api,
     cloud: () => clone(saved), mergeCalls: () => mergeCalls, refreshes: () => refreshes}
@@ -203,4 +205,26 @@ for (const options of [{failWrite: true}, {corruptReadback: true}]) {
   assert.ok(failed.errors.length > 0)
   assert.equal(failed.mergeCalls(), 0)
 }
+// Hiding or cancelling a sibling cannot release the active project's writer slot.
+const jobs = fixture({local: localData([d1,d2], [project('one',[d1.conversationId]), project('two',[d2.conversationId])])})
+let release
+const gate = new Promise(resolve => {release = resolve})
+jobs.context.window.api.ensureWebdavDirectory = async () => {await gate; return {ok:true}}
+const firstJob = jobs.api.syncProjectToCloud('one')
+const secondJob = jobs.api.syncProjectToCloud('two')
+await Promise.resolve()
+assert.equal(jobs.api.transfers.value.length, 2)
+assert.equal(jobs.api.syncDialogVisible.value, false)
+const [running, queued] = jobs.api.transfers.value
+assert.equal(running.running, true)
+jobs.api.cancelTransfer(running)
+assert.equal(queued.controller.signal.aborted, false)
+const waiting = jobs.api.queueTransfer('download', 'third', () => assert.fail('cancelled job ran'))
+jobs.api.cancelTransfer(jobs.api.transfers.value.at(-1))
+release()
+await Promise.all([firstJob, secondJob, waiting])
+assert.deepEqual(jobs.uploaded, [d2.conversationId])
+assert.equal(jobs.api.transfers.value.length, 0)
+assert.equal(jobs.mergeCalls(), 1)
+
 console.log(JSON.stringify({ok: true, suite: 'cloud-project-sync', actualChatsCoordinator: true, emptyCloud: true, idempotent: true, partialSingleConcurrent: true, readbackFailureGuard: true}))

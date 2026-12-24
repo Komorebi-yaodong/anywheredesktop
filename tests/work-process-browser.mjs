@@ -52,6 +52,7 @@ window.api = {
   onWindowEvent(callback) { state.windowEvent = callback; },
   async getConfig() { return {config}; },
   async initializeMcpClient() { return {openaiFormattedTools: [], successfulServerIds: [], failedServerIds: []}; },
+  async updateModelCompactConfig(model, patch) { state.savedCompact = patch; return {config:patch}; },
   async getUser() { return {nickname: 'Fixture User'}; },
   async copyText(text) { state.copied.push(text); },
   async copyImage(payload) { state.images.push([...payload.buffer.slice(0, 8)]); },
@@ -250,6 +251,15 @@ try {
   })()`, 'Final reply did not collapse')
   assert.ok(Math.abs(lineRatio - 3) < 0.05, 'Collapsed final reply must display three lines')
   await click('.chat-virtual-row:last-child .turn-footer button')
+  await click('button[aria-label="当前会话"]')
+  await wait(`document.querySelector('.compact-dialog-footer')`, 'Compact dialog not visible')
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.compact-dialog-footer button')].map(button=>button.innerText)`),
+    ['解压还原', '清理压缩历史', '恢复默认', '立即压缩'])
+  assert.equal(await evaluate(`getComputedStyle(document.querySelector('.compact-primary')).borderRadius`), '4px')
+  await click('.compact-config-dialog .el-switch')
+  await wait(`window.fixtureState.savedCompact?.autoCompactEnabled === false`, 'Compact switch was not saved automatically')
+  await click('.compact-config-dialog .el-dialog__headerbtn')
+  await wait(`!document.querySelector('.compact-dialog-footer')`, 'Compact dialog not closed')
   await click('.work-process-toggle')
   await wait('document.querySelector(".work-process")?.innerText.includes("Fixture process text")', 'Opening process did not show body')
   assert.equal(await evaluate('document.querySelectorAll(".work-process .footer-actions--ordinary").length'), 0)

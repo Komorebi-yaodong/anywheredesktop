@@ -128,11 +128,11 @@ const projectDeleteDialog = ref({ visible: false, id: '', name: '', busy: false 
 
 const renameDialog = ref({ visible: false, file: null, title: '', projectId: '', originalProjectId: '', busy: false });
 
-watch(() => currentConfig.value?.webdav, (newWebdav) => {
+const applyWebdavConfig = (newWebdav) => {
     if (newWebdav) {
         const oldLocalPath = localChatPath.value;
         localChatPath.value = newWebdav.localChatPath || '';
-        webdavConfig.value = newWebdav;
+        webdavConfig.value = {...newWebdav};
         isWebdavConfigValid.value = !!(webdavConfig.value.url && webdavConfig.value.data_path);
 
         isCloudDataLoaded.value = false;
@@ -149,15 +149,76 @@ watch(() => currentConfig.value?.webdav, (newWebdav) => {
             }
         }
     }
-}, { deep: true });
+};
+// Never redirect an in-flight transfer or its index write to a new account.
+let configChangedDuringTransfer = false;
+watch(() => currentConfig.value?.webdav, config => {
+    if (isSyncing.value) {
+        configChangedDuringTransfer = true;
+        for (const job of [...transfers.value]) cancelTransfer(job);
+    } else applyWebdavConfig(config || {});
+}, {deep: true});
 
 // --- Sync Progress State ---
-const isSyncing = ref(false);
 const syncDialogVisible = ref(false);
-const syncOperationTitle = ref('');
-const syncProgress = ref(0);
-const syncStatusText = ref('');
-const syncAbortController = ref(null);
+const transfers = ref([]);
+const isSyncing = computed(() => transfers.value.length > 0);
+const transferIndicators = computed(() => ['upload', 'download', 'delete'].map(direction => ({
+    direction, count: transfers.value.filter(job => job.direction === direction).length
+})).filter(item => item.count));
+let nextTransferId = 0;
+let transferQueue = Promise.resolve();
+
+function startTransfer(direction, title) {
+    const job = {id: ++nextTransferId, direction, title, progress: 0, status: t('chats.alerts.queued'),
+        controller: new AbortController(), running: false, finishing: false};
+    transfers.value.push(job);
+    return transfers.value.at(-1);
+}
+
+function finishTransfer(job) {
+    transfers.value = transfers.value.filter(item => item.id !== job.id);
+    if (!transfers.value.length) {
+        syncDialogVisible.value = false;
+        if (configChangedDuringTransfer) {
+            configChangedDuringTransfer = false;
+            cloudChatFiles.value = [];
+            cloudProjects.value = {version: 2, projects: [], conversations: {}};
+            applyWebdavConfig(currentConfig.value?.webdav || {});
+            ElMessage.warning(t('chats.alerts.targetChanged'));
+        }
+    }
+}
+
+function cancelTransfer(job) {
+    if (job.finishing || job.controller.signal.aborted) return;
+    job.controller.abort();
+    if (!job.running) finishTransfer(job);
+}
+
+// Keep full project commits in the same queue as their file transfers. Each
+// queued job owns its own signal and captures its original source, not the tab.
+function queueTransfer(direction, title, run) {
+    if (isDeletingFiles.value || configChangedDuringTransfer) return;
+    const job = startTransfer(direction, title);
+    const directory = localChatPath.value;
+    const execute = async () => {
+        try {
+            if (job.controller.signal.aborted) return;
+            if (directory !== localChatPath.value) {
+                throw new Error(t('chats.alerts.targetChanged'));
+            }
+            job.running = true;
+            await run(job);
+        } catch (error) {
+            if (error.message !== 'Cancelled') ElMessage.error(formatSyncError(error));
+        } finally {
+            finishTransfer(job);
+        }
+    };
+    transferQueue = transferQueue.then(execute, execute);
+    return transferQueue;
+}
 
 let cloudProjectsWriteQueue = Promise.resolve();
 
@@ -531,7 +592,7 @@ const buildCloudUploadFilePayload = async (basename, options = {}) => {
 
     const content = typeof options.content === 'string'
         ? options.content
-        : await window.api.readLocalFile(localPath, options.signal);
+        : await window.api.readLocalFile(localPath);
 
     return {
         filename: normalizedBasename,
@@ -540,75 +601,6 @@ const buildCloudUploadFilePayload = async (basename, options = {}) => {
         chatMetadata: buildChatMetadataPayload(normalizedBasename, content, localFile)
     };
 };
-
-const splitIntoBatches = (items, batchSize = CHAT_METADATA_BATCH_SIZE) => {
-    const normalizedSize = Math.max(1, Number(batchSize) || CHAT_METADATA_BATCH_SIZE);
-    const batches = [];
-    for (let index = 0; index < items.length; index += normalizedSize) {
-        batches.push(items.slice(index, index + normalizedSize));
-    }
-    return batches;
-};
-
-const uploadFilesToCloudInBatches = async (basenames, signal, options = {}) => {
-    const normalizedNames = Array.isArray(basenames)
-        ? basenames.map((name) => getSafeString(name)).filter(Boolean)
-        : [];
-    if (normalizedNames.length === 0) {
-        return { completed: [], failed: [] };
-    }
-
-    const localMap = new Map(localChatFiles.value.map((file) => [file.basename, file]));
-    const completed = [];
-    const failed = [];
-    const batches = splitIntoBatches(normalizedNames, options.batchSize || CHAT_METADATA_BATCH_SIZE);
-
-    for (let batchIndex = 0; batchIndex < batches.length; batchIndex += 1) {
-        if (signal?.aborted) {
-            throw new Error('Cancelled');
-        }
-
-        const currentBatch = batches[batchIndex];
-        const files = [];
-        for (const basename of currentBatch) {
-            const payload = await buildCloudUploadFilePayload(basename, {
-                signal,
-                localFile: localMap.get(basename)
-            });
-            files.push(payload);
-        }
-
-        const result = ensureWebdavResult(
-            await window.api.writeWebdavBackupsBatch(
-                buildChatWebdavInput({
-                    files,
-                    overwrite: true,
-                    ensureDirectory: true,
-                    batchSize: CHAT_METADATA_BATCH_SIZE,
-                    concurrency: 10
-                })
-            ),
-            'webdav_write_failed'
-        );
-
-        const batchCompleted = Array.isArray(result.completed) ? result.completed : [];
-        const batchFailed = Array.isArray(result.failed) ? result.failed : [];
-        completed.push(...batchCompleted);
-        failed.push(...batchFailed);
-
-        if (!signal?.aborted) {
-            const processedCount = completed.length + failed.length;
-            syncProgress.value = Math.round((processedCount / normalizedNames.length) * 100);
-            syncStatusText.value = t('chats.alerts.syncProcessing', {
-                completed: processedCount,
-                total: normalizedNames.length
-            });
-        }
-    }
-
-    return { completed, failed, completedFiles: completed.map((name) => getSafeString(name)).filter(Boolean) };
-};
-
 
 const normalizeChatFile = (file, source = 'local') => {
     const basename = resolveFileBasename(file);
@@ -779,9 +771,10 @@ async function saveLocalChatPath(pathValue = '') {
 }
 
 async function selectLocalChatPath() {
+    if (isSyncing.value) return;
     try {
         const path = await window.api.selectDirectory();
-        if (!path) return;
+        if (!path || isSyncing.value) return;
         await saveLocalChatPath(path);
         ElMessage.success(t('chats.alerts.localPathConfigured'));
     } catch (error) {
@@ -795,7 +788,7 @@ onMounted(() => {
     const webdav = currentConfig.value?.webdav;
     if (webdav) {
         localChatPath.value = webdav.localChatPath || '';
-        webdavConfig.value = webdav;
+        webdavConfig.value = {...webdav};
         isWebdavConfigValid.value = !!(webdav.url && webdav.data_path);
     }
 });
@@ -1022,6 +1015,17 @@ const handleKeyDown = (e) => {
         tagName === 'TEXTAREA' || 
         activeEl.isContentEditable
     ) {
+        return;
+    }
+
+    if (e.key === 'Escape' && !e.defaultPrevented && !e.isComposing && !e.repeat &&
+        !syncDialogVisible.value && !renameDialog.value.visible && !showCleanDialog.value && !projectDeleteDialog.value.visible) {
+        isMouseDown = false;
+        detachSelectionScroll();
+        isDragActive.value = false;
+        resetProjectDragState();
+        selectedFiles.value = [];
+        e.preventDefault();
         return;
     }
 
@@ -1584,13 +1588,22 @@ const syncFileAssignmentAcross = async (basename, direction) => {
     }
 };
 
-const syncProject = (projectId) =>
-    activeView.value === 'local' ? syncProjectToCloud(projectId) : syncProjectToLocal(projectId);
+const syncProject = (projectId) => {
+    const group = projectGroups.value.find(item => item.id === projectId);
+    if (!group) return;
+    if (activeView.value === 'local') return syncProjectToCloud(projectId);
+    if (!localChatPath.value) return ElMessage.warning(t('chats.alerts.localPathRequired'));
+    return queueTransfer('download', group.name, job => syncProjectToLocal(group, job));
+};
 
 async function syncProjectToCloud(projectId) {
     if (!isWebdavConfigValid.value) return ElMessage.warning(t('chats.alerts.webdavRequired'));
-    const group = projectGroups.value.find((g) => g.id === projectId);
+    const group = projectGroups.value.find(item => item.id === projectId);
     if (!group) return;
+    return queueTransfer('upload', group.name, job => uploadProject(group, job));
+}
+
+async function uploadProject(group, job) {
     const projectFiles = Array.isArray(group.files) ? group.files : [];
     const legacyBasenames = projectFiles
         .filter((file) => file?.format !== 'sqlite')
@@ -1599,23 +1612,24 @@ async function syncProjectToCloud(projectId) {
     const databaseFiles = projectFiles.filter((file) => file?.format === 'sqlite' && file?.conversationId);
     try {
         if (projectFiles.length > 0) {
-            const projectSyncResult = await executeSync(
+            const projectSyncResult = await executeSync(job,
                 projectFiles.map((file) => ({
                     name: getConversationReference(file),
                     action: (signal) => file?.format === 'sqlite' && file?.conversationId
-                        ? uploadDatabaseConversation(file, { ensureDirectory: true })
-                        : forceSyncFile(file.basename, 'upload', signal, { syncProject: false, ensureDirectory: true })
+                        ? uploadDatabaseConversation(file, { ensureDirectory: false })
+                        : forceSyncFile(file.basename, 'upload', signal, { syncProject: false, ensureDirectory: false })
                 })),
-                t('chats.alerts.syncConfirmUploadTitle'),
-                { refreshAfter: false, announceResult: false }
+                false
             );
             if (projectSyncResult.cancelled) throw new Error('Cancelled');
             if (projectSyncResult.failed > 0 || projectSyncResult.completed !== projectFiles.length) {
                 throw new Error(`project_upload_incomplete:${projectSyncResult.failed || projectFiles.length - projectSyncResult.completed}`);
             }
         }
+        job.finishing = true;
+        job.status = t('chats.alerts.syncValidating');
         const mergedProject = await window.api.mergeProjectCloudProjects(
-            buildWebdavInput({ ensureDirectory: false }),
+            buildWebdavInput({ ensureDirectory: projectFiles.length === 0 }),
             {
                 id: group.id,
                 name: group.name,
@@ -1643,35 +1657,39 @@ async function syncProjectToCloud(projectId) {
                 || verifiedCloudProjects.conversations?.[file.conversationId]?.dbFile !== file.basename
             );
         if (projectIndexIncomplete) throw new Error('uploaded_project_index_readback_failed');
+        cloudProjects.value = verifiedCloudProjects;
+        isCloudDataLoaded.value = false;
         ElMessage.success(t('chats.projects.syncProjectSuccess'));
-        await refreshData();
+        await refreshData(true);
     } catch (error) {
         if (error?.message !== 'Cancelled') ElMessage.error(formatSyncError(error));
     }
 }
 
-async function syncProjectToLocal(projectId) {
-    if (!localChatPath.value) return ElMessage.warning(t('chats.alerts.localPathRequired'));
-    const group = projectGroups.value.find((g) => g.id === projectId);
-    if (!group) return;
-    const basenames = group.files.map((f) => f.basename);
-    try {
-        if (basenames.length > 0) {
-            const tasks = basenames.map((bn) => ({
-                name: bn,
-                action: (signal) => forceSyncFile(bn, 'download', signal, { syncProject: false })
-            }));
-            await executeSync(tasks, t('chats.alerts.syncConfirmDownloadTitle'), { refreshAfter: false });
-        }
-        const localData = normalizeProjectsResult(await window.api.readLocalProjects(localChatPath.value));
-        const merged = mergeProjectAssignmentLocal(localData, { id: group.id, name: group.name, files: basenames });
-        const saved = await window.api.writeLocalProjects(localChatPath.value, merged);
-        localProjects.value = normalizeProjectsResult(saved.data);
-        ElMessage.success(t('chats.projects.syncProjectSuccess'));
-        await refreshData();
-    } catch (error) {
-        if (error?.message !== 'Cancelled') ElMessage.error(String(error?.message || error));
+async function syncProjectToLocal(group, job) {
+    const tasks = group.files.map(file => ({
+        name: file.basename,
+        action: signal => forceSyncFile(file.basename, 'download', signal, {syncProject: false})
+    }));
+    const result = await executeSync(job, tasks, false);
+    if (result.cancelled || result.failed) {
+        if (result.failed) ElMessage.error(t('chats.alerts.syncFailedPartially', {failedCount: result.failed}));
+        await fetchLocalFiles(true);
+        return;
     }
+    const localData = normalizeProjectsResult(await window.api.readLocalProjects(localChatPath.value));
+    const merged = mergeProjectAssignmentLocal(localData, {
+        id: group.id, name: group.name,
+        files: group.files.filter(file => file.format !== 'sqlite').map(file => file.basename)
+    });
+    const ids = new Set(group.files.filter(file => file.format === 'sqlite').map(file => file.conversationId));
+    for (const project of merged.projects) {
+        project.conversationIds = project.id === group.id ? [...ids] : (project.conversationIds || []).filter(id => !ids.has(id));
+    }
+    const saved = await window.api.writeLocalProjects(localChatPath.value, merged);
+    localProjects.value = normalizeProjectsResult(saved.data);
+    await fetchLocalFiles(true);
+    ElMessage.success(t('chats.projects.syncProjectSuccess'));
 }
 
 function scheduleLocalTitleHydration(expectedPath) {
@@ -1908,6 +1926,9 @@ const downloadDatabaseConversation = async (file) => {
         projects = projects.map((project) => project.id === cloudProject.id
             ? { ...project, conversationIds: [...project.conversationIds, descriptor.conversationId] }
             : project);
+        if (!projects.some(project => project.id === cloudProject.id)) {
+            projects.push({id: cloudProject.id, name: cloudProject.name, files: [], conversationIds: [descriptor.conversationId]});
+        }
         const nextLocalData = { ...localData, projects };
         const saved = await window.api.writeLocalProjects(localChatPath.value, nextLocalData);
         localProjects.value = normalizeProjectsResult(saved.data);
@@ -2215,7 +2236,8 @@ async function deleteFiles(filesToDelete) {
     }
 
     isDeletingFiles.value = true;
-    let operationStarted = false;
+    let deletion;
+    const deletingLocal = activeView.value === 'local';
     try {
         await refreshRemoteControls();
         const controlled = normalizedFiles.find(file => remoteControlForFile(file));
@@ -2257,23 +2279,19 @@ async function deleteFiles(filesToDelete) {
         const cloudDeleteFiles = normalizedFiles.filter(file => activeView.value === 'cloud' ||
             (syncDeletions && cloudChatFiles.value.some(f => f.basename === file.basename)));
         const totalSteps = localDeleteFiles.length + cloudDeleteFiles.length;
-        const controller = new AbortController();
-        syncAbortController.value = controller;
-        syncDialogVisible.value = true;
-        syncOperationTitle.value = t('chats.alerts.deleteInProgress');
-        syncProgress.value = 0;
-        syncStatusText.value = t('chats.alerts.deletePreparing', { count: normalizedFiles.length });
-        isSyncing.value = true;
-        operationStarted = true;
+        deletion = startTransfer('delete', t('chats.alerts.deleteInProgress'));
+        deletion.running = true;
+        const controller = deletion.controller;
+        deletion.status = t('chats.alerts.deletePreparing', { count: normalizedFiles.length });
         let processed = 0;
         const updateDeleteProgress = () => {
-            syncProgress.value = totalSteps > 0 ? Math.round((processed / totalSteps) * 100) : 100;
-            syncStatusText.value = t('chats.alerts.deleteProgress', { completed: processed, total: totalSteps });
+            deletion.progress = totalSteps > 0 ? Math.round((processed / totalSteps) * 100) : 100;
+            deletion.status = t('chats.alerts.deleteProgress', { completed: processed, total: totalSteps });
         };
 
         for (const file of localDeleteFiles) {
             if (controller.signal.aborted) throw new Error('Cancelled');
-            if (activeView.value === 'local' && file.format === 'sqlite' && file.conversationId) {
+            if (deletingLocal && file.format === 'sqlite' && file.conversationId) {
                 await window.api.deleteConversation({
                     dirPath: localChatPath.value,
                     conversationId: file.conversationId,
@@ -2299,7 +2317,8 @@ async function deleteFiles(filesToDelete) {
         }
 
         ElMessage.success(t('common.deleteSuccessMultiple'));
-        syncStatusText.value = t('chats.alerts.refreshingList');
+        deletion.finishing = true;
+        deletion.status = t('chats.alerts.refreshingList');
         await refreshData();
         selectedFiles.value = [];
 
@@ -2314,11 +2333,7 @@ async function deleteFiles(filesToDelete) {
             }
         }
     } finally {
-        if (operationStarted) {
-            isSyncing.value = false;
-            syncDialogVisible.value = false;
-            syncAbortController.value = null;
-        }
+        if (deletion) finishTransfer(deletion);
         isTableLoading.value = false;
         isDeletingFiles.value = false;
     }
@@ -2357,24 +2372,8 @@ async function deleteCloudFilesInBatches(filenames, signal, onProgress) {
 
 const handleSelectionChange = (val) => selectedFiles.value = val;
 
-const showSyncDialog = () => {
-    syncDialogVisible.value = true;
-};
-
-const hideSyncDialog = () => {
-    // Hiding the dialog is not cancellation. The task continues and the
-    // background bar keeps its progress visible until it finishes.
-    syncDialogVisible.value = false;
-};
-
-const cancelSync = () => {
-    if (syncAbortController.value) {
-        syncStatusText.value = t('chats.alerts.syncCancelling');
-        syncAbortController.value.abort();
-    }
-};
-
-async function runConcurrentTasks(tasks, signal, concurrencyLimit = 10) {
+async function runConcurrentTasks(tasks, job, concurrencyLimit) {
+    const signal = job.controller.signal;
     const results = { completed: 0, failed: 0, failedFiles: [], completedFiles: [], projectDescriptors: [] };
     const queue = [...tasks];
     let cancelled = false;
@@ -2387,7 +2386,7 @@ async function runConcurrentTasks(tasks, signal, concurrencyLimit = 10) {
             }
             const task = queue.shift();
             try {
-                syncStatusText.value = t('chats.alerts.syncProcessingFile', {
+                job.status = t('chats.alerts.syncProcessingFile', {
                     filename: task.name || '',
                     completed: results.completed + results.failed,
                     total: tasks.length
@@ -2406,16 +2405,17 @@ async function runConcurrentTasks(tasks, signal, concurrencyLimit = 10) {
                     }
                 }
             } catch (error) {
-                if (error.name === 'AbortError') {
-                    throw new Error("Cancelled");
+                if (error.name === 'AbortError' || error.message === 'Cancelled') {
+                    cancelled = true;
+                    break;
                 }
                 results.failed++;
                 results.failedFiles.push(task.name);
                 console.error(`Task failed for ${task.name}:`, error);
             } finally {
                 if (!signal.aborted) {
-                    syncProgress.value = Math.round(((results.completed + results.failed) / tasks.length) * 100);
-                    syncStatusText.value = t('chats.alerts.syncProcessing', { completed: results.completed + results.failed, total: tasks.length });
+                    job.progress = Math.round(((results.completed + results.failed) / tasks.length) * 100);
+                    job.status = t('chats.alerts.syncProcessing', { completed: results.completed + results.failed, total: tasks.length });
                 }
             }
         }
@@ -2423,12 +2423,13 @@ async function runConcurrentTasks(tasks, signal, concurrencyLimit = 10) {
 
     const workers = Array(concurrencyLimit).fill(null).map(worker);
     await Promise.all(workers);
-    return { ...results, cancelled };
+    return { ...results, cancelled: cancelled || signal.aborted };
 }
 
 async function intelligentUpload() {
     if (!isWebdavConfigValid.value) return ElMessage.warning(t('chats.alerts.webdavRequired'));
-    const filesToUpload = localChatFiles.value.filter(local => shouldUploadFile(local, getFileMap(cloudChatFiles.value).get(local.basename)));
+    const cloudMap = getFileMap(cloudChatFiles.value);
+    const filesToUpload = localChatFiles.value.filter(local => shouldUploadFile(local, cloudMap.get(local.basename)));
     if (filesToUpload.length === 0) return ElMessage.info(t('chats.alerts.syncNoUpload'));
 
     try {
@@ -2437,13 +2438,13 @@ async function intelligentUpload() {
             t('chats.alerts.syncConfirmUploadTitle'),
             { type: 'info' }
         );
-        ensureWebdavResult(await window.api.ensureWebdavDirectory(buildChatWebdavInput()));
-        const syncResult = await executeSync(filesToUpload.map((file) => ({
-            name: getConversationReference(file),
-            action: (signal) => forceSyncFile(getConversationReference(file), 'upload', signal, { syncProject: false, ensureDirectory: false })
-        })), t('chats.alerts.syncConfirmUploadTitle'), { refreshAfter: false });
-        // executeSync has already reconciled and verified every successful upload.
-        await refreshData();
+        await queueTransfer('upload', t('chats.alerts.syncConfirmUploadTitle'), async job => {
+            await executeSync(job, filesToUpload.map(file => ({
+                name: file.basename,
+                action: signal => forceSyncFile(file.basename, 'upload', signal, {syncProject: false, ensureDirectory: false})
+            })));
+            await fetchCloudFiles(true);
+        });
     } catch (error) {
         if (error === 'cancel' || error === 'close') return;
         ElMessage.error(formatSyncError(error));
@@ -2452,7 +2453,8 @@ async function intelligentUpload() {
 
 async function intelligentDownload() {
     if (!localChatPath.value) return ElMessage.warning(t('chats.alerts.localPathRequired'));
-    const filesToDownload = cloudChatFiles.value.filter(cloud => shouldDownloadFile(cloud, getFileMap(localChatFiles.value).get(cloud.basename)));
+    const localMap = getFileMap(localChatFiles.value);
+    const filesToDownload = cloudChatFiles.value.filter(cloud => shouldDownloadFile(cloud, localMap.get(cloud.basename)));
     if (filesToDownload.length === 0) return ElMessage.info(t('chats.alerts.syncNoDownload'));
 
     try {
@@ -2462,9 +2464,11 @@ async function intelligentDownload() {
             { type: 'info' }
         );
         const tasks = filesToDownload.map(file => ({ name: file.basename, action: (signal) => forceSyncFile(file.basename, 'download', signal, { syncProject: false }) }));
-        await executeSync(tasks, t('chats.alerts.syncConfirmDownloadTitle'), { refreshAfter: false });
-        await syncProjectsBulk(filesToDownload.map((file) => file.basename).filter((basename) => String(basename).toLowerCase().endsWith('.json')), 'download');
-        await refreshData();
+        await queueTransfer('download', t('chats.alerts.syncConfirmDownloadTitle'), async job => {
+            const result = await executeSync(job, tasks);
+            await syncProjectsBulk(result.completedFiles.filter(name => name.toLowerCase().endsWith('.json')), 'download');
+            await fetchLocalFiles(true);
+        });
     } catch (error) {
         if (error === 'cancel' || error === 'close') return;
         ElMessage.error(formatSyncError(error));
@@ -2497,46 +2501,39 @@ async function syncProjectsBulk(basenames, direction) {
     }
 }
 
-async function executeSync(tasks, title, options = {}) {
-    const { refreshAfter = true, announceResult = true } = options;
-    isSyncing.value = true;
-    syncDialogVisible.value = true;
-    syncOperationTitle.value = title;
-    syncProgress.value = 0;
-    syncAbortController.value = new AbortController();
-    syncStatusText.value = title === t('chats.alerts.syncConfirmUploadTitle') ? t('chats.alerts.syncPreparingUpload') : t('chats.alerts.syncPreparingDownload');
-
-    try {
-        const results = await runConcurrentTasks(tasks, syncAbortController.value.signal);
-        if (title === t('chats.alerts.syncConfirmUploadTitle')) {
-            // Drain and verify every successful upload before reporting success/cancellation.
-            // This prevents a successfully uploaded file from becoming an ungrouped cloud orphan.
-            syncStatusText.value = t('chats.alerts.syncValidating');
-            await reconcileUploadedCloudIndex({
-                jsonBasenames: results.completedFiles,
-                projectDescriptors: results.projectDescriptors
-            });
-        }
-        let message = title === t('chats.alerts.syncConfirmUploadTitle') ? t('chats.alerts.syncSuccessUpload', { count: results.completed }) : t('chats.alerts.syncSuccessDownload', { count: results.completed });
-        if (results.failed > 0) message += ` ${t('chats.alerts.syncFailedPartially', { failedCount: results.failed })}`;
-        if (announceResult) {
-            if (results.cancelled) ElMessage.warning(t('chats.alerts.syncCancelled'));
-            else ElMessage.success(message);
-        }
-        if (refreshAfter) await refreshData();
-        return results;
-    } catch (error) {
-        if (formatSyncError(error) === 'Cancelled') {
-            ElMessage.warning(t('chats.alerts.syncCancelled'));
-        } else {
-            ElMessage.error(t('chats.alerts.syncFailed', { message: formatSyncError(error) }));
-        }
-        throw error;
-    } finally {
-        isSyncing.value = false;
-        syncDialogVisible.value = false;
-        syncAbortController.value = null;
+async function executeSync(job, tasks, announce = true) {
+    const upload = job.direction === 'upload';
+    job.status = t(upload ? 'chats.alerts.syncPreparingUpload' : 'chats.alerts.syncPreparingDownload');
+    if (upload) ensureWebdavResult(await window.api.ensureWebdavDirectory(buildChatWebdavInput()));
+    // Imports also update the local project revision. Do not race those writes.
+    const result = await runConcurrentTasks(tasks, job, upload ? 3 : 1);
+    job.finishing = true;
+    job.status = t(upload ? 'chats.alerts.syncValidating' : 'chats.alerts.refreshingList');
+    if (upload) {
+        // Even cancelled batches must register any files that already landed.
+        await reconcileUploadedCloudIndex({jsonBasenames: result.completedFiles, projectDescriptors: result.projectDescriptors});
     }
+    if (result.cancelled) ElMessage.warning(t('chats.alerts.syncCancelled'));
+    else if (announce) {
+        const message = t(upload ? 'chats.alerts.syncSuccessUpload' : 'chats.alerts.syncSuccessDownload', {count: result.completed});
+        if (result.failed) ElMessage.warning(`${message} ${t('chats.alerts.syncFailedPartially', {failedCount: result.failed})}`);
+        else ElMessage.success(message);
+    }
+    return result;
+}
+
+function transferFile(file) {
+    const direction = activeView.value === 'local' ? 'upload' : 'download';
+    return queueTransfer(direction, normalizeTitleValue(file), async job => {
+        const result = await executeSync(job, [{name: file.basename,
+            action: signal => forceSyncFile(file.basename, direction, signal, {syncProject: false, ensureDirectory: false})
+        }]);
+        if (direction === 'upload') await fetchCloudFiles(true);
+        else {
+            if (result.completed && file.format !== 'sqlite') await syncFileAssignmentAcross(file.basename, direction);
+            await fetchLocalFiles(true);
+        }
+    });
 }
 
 async function forceSyncFile(basename, direction, signal, options = {}) {
@@ -2567,7 +2564,8 @@ async function forceSyncFile(basename, direction, signal, options = {}) {
         const localPath = `${localChatPath.value}/${normalizedBasename}`;
 
         if (direction === 'upload') {
-            const uploadPayload = await buildCloudUploadFilePayload(normalizedBasename, { signal, localPath });
+            const uploadPayload = await buildCloudUploadFilePayload(normalizedBasename, { localPath });
+            if (signal?.aborted) throw new Error('Cancelled');
             ensureWebdavResult(
                 await window.api.writeWebdavBackup(
                     buildChatWebdavInput({
@@ -2589,7 +2587,8 @@ async function forceSyncFile(basename, direction, signal, options = {}) {
                 await window.api.readWebdavBackup(buildChatWebdavInput({ filename: normalizedBasename })),
                 'webdav_read_failed'
             );
-            await window.api.writeLocalFile(localPath, getSafeString(result.content), signal);
+            if (signal?.aborted) throw new Error('Cancelled');
+            await window.api.writeLocalFile(localPath, getSafeString(result.content));
             await window.api.setFileMtime(localPath, getCompareTimestamp(cloudFile));
         }
 
@@ -2606,7 +2605,7 @@ async function forceSyncFile(basename, direction, signal, options = {}) {
 
 
 
-        if (error.name === 'AbortError') throw new Error("Cancelled");
+        if (error.name === 'AbortError' || error.message === 'Cancelled') throw new Error('Cancelled');
         ElMessage.error(t('chats.alerts.syncFileFailed', { filename: basename, message: formatSyncError(error) }));
         throw error;
     } finally {
@@ -2729,7 +2728,7 @@ const toggleSelectAll = () => {
                         </div>
                     </el-popover>
                     <el-tooltip :content="t('chats.tooltips.selectFolder')" placement="bottom">
-                        <el-button :icon="FolderOpened" circle @click="selectLocalChatPath" />
+                        <el-button :icon="FolderOpened" circle :disabled="isSyncing" @click="selectLocalChatPath" />
                     </el-tooltip>
                     <el-tooltip :content="t('chats.clean.button')" placement="bottom">
                         <el-button :icon="Brush" circle @click="openCleanDialog" />
@@ -2738,6 +2737,14 @@ const toggleSelectAll = () => {
                         <el-button :icon="Plus" circle @click="createProject"
                             :disabled="activeView === 'local' ? !localChatPath : !isWebdavConfigValid" />
                     </el-tooltip>
+                    <div v-if="isSyncing" class="transfer-indicators">
+                        <button v-for="item in transferIndicators" :key="item.direction" type="button"
+                            :aria-label="t('chats.alerts.viewProgress') + ' ' + item.direction" @click="syncDialogVisible = true">
+                            <el-icon :class="['transfer-icon', item.direction]">
+                                <component :is="item.direction === 'upload' ? Upload : item.direction === 'download' ? Download : DeleteIcon" />
+                            </el-icon>{{ item.count }}
+                        </button>
+                    </div>
                 </div>
                 <div class="view-selector">
                     <el-radio-group v-model="activeView" @change="currentPage = 1">
@@ -2761,16 +2768,6 @@ const toggleSelectAll = () => {
                         </el-badge>
                     </el-tooltip>
                 </div>
-            </div>
-
-            <div v-if="isSyncing && !syncDialogVisible" class="background-operation-bar" role="status">
-                <div class="background-operation-copy">
-                    <span class="background-operation-title">{{ syncOperationTitle || t('chats.alerts.syncInProgress') }}</span>
-                    <span class="background-operation-status">{{ syncStatusText }}</span>
-                </div>
-                <el-progress class="background-operation-progress" :percentage="syncProgress" :stroke-width="6" :show-text="false" />
-                <el-button size="small" @click="showSyncDialog">{{ t('chats.alerts.viewProgress') }}</el-button>
-                <el-button size="small" type="danger" plain @click="cancelSync">{{ t('chats.alerts.cancelTask') }}</el-button>
             </div>
 
             <div class="table-container">
@@ -2927,7 +2924,7 @@ const toggleSelectAll = () => {
                                         :content="activeView === 'local' ? t('chats.tooltips.forceUpload') : t('chats.tooltips.forceDownload')"
                                         placement="top" :show-after="500">
                                         <el-button link type="primary" :icon="Switch" class="action-icon-btn"
-                                            @click.stop="forceSyncFile(row.file.basename, activeView === 'local' ? 'upload' : 'download')"
+                                            @click.stop="transferFile(row.file)"
                                             :loading="singleFileSyncing[row.file.basename]" />
                                     </el-tooltip>
 
@@ -2996,17 +2993,17 @@ const toggleSelectAll = () => {
     </el-dialog>
 
 
-    <el-dialog v-model="syncDialogVisible" :title="syncOperationTitle || t('chats.alerts.syncInProgress')" width="440px" center
-        :close-on-click-modal="true" :close-on-press-escape="true" show-close>
-        <div class="sync-progress-container">
-            <el-progress :percentage="syncProgress" :stroke-width="10" striped striped-flow />
-            <p class="sync-status-text">{{ syncStatusText }}</p>
-            <p class="sync-dialog-hint">{{ t('chats.alerts.syncDialogHint') }}</p>
+    <el-dialog v-model="syncDialogVisible" :title="t('chats.alerts.viewProgress')" width="min(480px, 94vw)" align-center append-to-body>
+        <div class="transfer-list">
+            <div v-for="job in transfers" :key="job.id" class="transfer-item">
+                <strong>{{ job.direction === 'delete' ? job.title : t(job.direction === 'upload' ? 'chats.alerts.uploadLabel' : 'chats.alerts.downloadLabel') + ' · ' + job.title }}</strong>
+                <el-button size="small" :disabled="job.finishing || job.controller.signal.aborted" @click="cancelTransfer(job)">{{ t('chats.alerts.cancelTask') }}</el-button>
+                <el-progress :percentage="job.progress" :stroke-width="6" />
+                <small>{{ job.controller.signal.aborted && !job.finishing ? t('chats.alerts.syncCancelling') : job.status }}</small>
+            </div>
         </div>
-        <template #footer>
-            <el-button @click="hideSyncDialog">{{ t('common.close') }}</el-button>
-            <el-button type="danger" plain @click="cancelSync">{{ t('chats.alerts.cancelTask') }}</el-button>
-        </template>
+        <p class="sync-dialog-hint">{{ t('chats.alerts.syncDialogHint') }}</p>
+        <template #footer><el-button @click="syncDialogVisible = false">{{ t('common.close') }}</el-button></template>
     </el-dialog>
 
     <el-dialog v-model="showCleanDialog" :title="t('chats.clean.title')" width="500px" append-to-body>
@@ -3646,59 +3643,46 @@ const toggleSelectAll = () => {
     height: 100%;
 }
 
-.sync-progress-container {
-    padding: 20px;
-    text-align: center;
+.info-button-container { position: relative; }
+.transfer-indicators {
+    position: absolute;
+    left: calc(100% + 10px);
+    display: flex;
+    gap: 6px;
 }
-
-.sync-status-text {
-    margin-top: 15px;
-    color: var(--text-secondary);
-}
-
-.sync-dialog-hint {
-    margin: 10px 0 0;
-    font-size: 12px;
-    line-height: 1.6;
-    color: var(--text-tertiary);
-}
-
-.background-operation-bar {
+.transfer-indicators button {
     display: flex;
     align-items: center;
-    gap: 12px;
-    margin: 8px 0;
-    padding: 8px 12px;
-    border: 1px solid var(--el-border-color-lighter);
-    border-radius: 8px;
-    background: var(--el-fill-color-light);
-}
-
-.background-operation-copy {
-    display: flex;
-    flex-direction: column;
-    min-width: 150px;
-    gap: 2px;
-}
-
-.background-operation-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--text-primary);
-}
-
-.background-operation-status {
+    gap: 3px;
+    height: 30px;
+    padding: 0 3px;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+    color: var(--el-color-primary);
     font-size: 12px;
-    color: var(--text-secondary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
-
-.background-operation-progress {
-    flex: 1;
-    min-width: 80px;
+.transfer-icon { font-size: 16px; animation: transfer-motion 1s ease-in-out infinite; }
+.transfer-icon.download { animation-direction: reverse; color: var(--el-color-success); }
+.transfer-icon.delete { color: var(--el-color-danger); }
+@keyframes transfer-motion {
+    0% { transform: translateY(3px); opacity: .35; }
+    50% { opacity: 1; }
+    100% { transform: translateY(-3px); opacity: .35; }
 }
+.transfer-list { max-height: 55vh; overflow: auto; }
+.transfer-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 10px 4px;
+    overflow-wrap: anywhere;
+}
+.transfer-item + .transfer-item { border-top: 1px solid var(--el-border-color-lighter); }
+.transfer-item .el-progress, .transfer-item small { grid-column: 1 / -1; }
+.transfer-item small, .sync-dialog-hint { font-size: 12px; color: var(--el-text-color-secondary); }
+.sync-dialog-hint { margin: 8px 4px 0; }
 
 .sync-buttons-container {
     display: flex;

@@ -2272,6 +2272,69 @@ export async function replaceActiveMessages({ dirPath, conversationId, messages 
   } finally { db.close() }
 }
 
+// Keep one irreversible summary below the reversible stack. Never infer a
+// destructive cutoff from page offsets, timestamps or the archive cache.
+export async function pruneConversationCompaction({dirPath, conversationId, snapshotId, expectedRevision, manual = false} = {}) {
+  const descriptor = findConversation(await readLocalProjects(dirPath), conversationId)
+  if (!descriptor) throw new Error('conversation_not_found')
+  const db = openDatabase(resolveDatabasePath(dirPath, descriptor.dbFile))
+  try {
+    initializeSchema(db)
+    const result = withTransaction(db, () => {
+      const row = getConversationRow(db)
+      if (row.conversation_id !== conversationId || row.revision !== expectedRevision) throw new Error('会话已更新，请重新打开后重试')
+      const marks = db.prepare(`SELECT m.ordinal, m.message_uuid, m.payload_json, c.summary_id, c.summary_text
+        FROM messages m JOIN compaction_summaries c USING(message_uuid)
+        WHERE m.role_code='compaction' AND c.is_active=1 ORDER BY m.ordinal DESC`).all()
+      if (!snapshotId || marks[0]?.summary_id !== snapshotId) throw new Error('压缩检查点已变化')
+      const keep = manual === true ? 0 : 10
+      const boundary = marks[keep]
+      if (!boundary || JSON.parse(boundary.payload_json).historyPruned) return {changed: false}
+      alignStoredCheckpoints(db)
+      const ui = db.prepare(`SELECT ui_order, message_uuid, payload_json FROM ui_messages
+        WHERE role_code='compaction' ORDER BY ui_order DESC`).all()
+      const marker = ui[keep]
+      if (!marker || marker.message_uuid !== boundary.message_uuid || !boundary.summary_text.trim() ||
+          JSON.parse(marker.payload_json).snapshotId !== boundary.summary_id ||
+          db.prepare(`SELECT 1 FROM ui_messages u JOIN messages m USING(message_uuid)
+            WHERE u.role_code != 'system' AND ((u.ui_order < ?) != (m.ordinal < ?)) LIMIT 1`).get(marker.ui_order, boundary.ordinal)) {
+        throw new Error('无法确认压缩边界，已停止清理')
+      }
+      db.prepare("DELETE FROM ui_messages WHERE ui_order < ? AND role_code != 'system'").run(marker.ui_order)
+      db.prepare("DELETE FROM messages WHERE ordinal < ? AND role_code != 'system'").run(boundary.ordinal)
+      const seal = raw => {
+        const payload = JSON.parse(raw)
+        delete payload.archivedMessages
+        return JSON.stringify({...payload, historyPruned: true, canRestore: false})
+      }
+      db.prepare('UPDATE messages SET payload_json=? WHERE ordinal=?').run(seal(boundary.payload_json), boundary.ordinal)
+      db.prepare('UPDATE ui_messages SET payload_json=? WHERE ui_order=?').run(seal(marker.payload_json), marker.ui_order)
+      const archives = db.prepare("SELECT value_json FROM session_state WHERE state_key='compactArchives'").get()
+      const retained = new Set(marks.slice(0, keep).map(mark => mark.summary_id))
+      const compactArchives = JSON.parse(archives?.value_json || '[]').filter(item => retained.has(item?.id))
+      writeState(db, {compactArchives})
+      // Nested drafts and UI-only media are not covered by message_attachments.
+      db.exec(`DELETE FROM attachments WHERE attachment_id NOT IN (SELECT attachment_id FROM message_attachments)
+        AND attachment_id NOT IN (SELECT value FROM (
+          SELECT payload_json AS body FROM messages UNION ALL SELECT payload_json FROM ui_messages
+          UNION ALL SELECT value_json FROM session_state
+        ), json_tree(body) WHERE key='${ATTACHMENT_REF_KEY}' AND type='text')`)
+      const revision = row.revision + 1
+      const updatedAt = nowIso()
+      db.prepare('UPDATE conversation SET revision=?, updated_at=?').run(revision, updatedAt)
+      return {changed: true, revision, updatedAt, retainedIds: [...retained]}
+    })
+    if (result.changed) {
+      // Reclamation is best effort: never report a committed deletion as rolled back.
+      try { db.exec('VACUUM') } catch { result.reclaimPending = true }
+      await writeLocalProjectsBestEffort(dirPath, current => updateConversation(current, conversationId, {
+        revision: result.revision, updatedAt: result.updatedAt
+      }))
+    }
+    return result
+  } finally { db.close() }
+}
+
 export async function restoreConversationCompaction({
   dirPath,
   conversationId,
@@ -2292,7 +2355,7 @@ export async function restoreConversationCompaction({
 
 
       const outermost = db.prepare(`
-        SELECT c.summary_id, c.message_uuid, m.ordinal
+        SELECT c.summary_id, c.message_uuid, m.ordinal, m.payload_json
         FROM compaction_summaries c
         JOIN messages m ON m.message_uuid = c.message_uuid
         WHERE c.is_active = 1
@@ -2302,6 +2365,7 @@ export async function restoreConversationCompaction({
       if (!outermost) throw new Error('conversation_compaction_not_found')
       // UI snapshots can lag a completed cascade/autosave. SQLite ordinal is authoritative:
       // restore the current outermost marker rather than rejecting an otherwise valid user action.
+      if (JSON.parse(outermost.payload_json).historyPruned) throw new Error('压缩前的历史已清理，无法还原')
       const restoredSnapshotId = outermost.summary_id
       alignStoredCheckpoints(db)
 

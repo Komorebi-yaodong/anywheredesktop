@@ -70,7 +70,7 @@ const props = defineProps({
 });
 
 // 增加 toggle-mcp 事件
-const emit = defineEmits(['takeover-session', 'submit', 'cancel', 'clear-history', 'remove-file', 'upload', 'send-audio', 'open-mcp-dialog', 'pick-file-start', 'toggle-mcp', 'toggle-skill', 'open-skill-dialog', 'cancel-buffer', 'stop-subagent', 'acknowledge-subagent', 'acknowledge-all-subagents', 'rerun-subagent', 'open-subagent-detail', 'close-subagent-detail', 'open-compact-dialog', 'run-compact', 'cancel-compact', 'save-compact-config', 'apply-compact-advanced-global', 'reset-compact-config', 'refresh-compact-context', 'restore-compact']);
+const emit = defineEmits(['takeover-session', 'submit', 'cancel', 'clear-history', 'remove-file', 'upload', 'send-audio', 'open-mcp-dialog', 'pick-file-start', 'toggle-mcp', 'toggle-skill', 'open-skill-dialog', 'cancel-buffer', 'stop-subagent', 'acknowledge-subagent', 'acknowledge-all-subagents', 'rerun-subagent', 'open-subagent-detail', 'close-subagent-detail', 'open-compact-dialog', 'run-compact', 'cancel-compact', 'save-compact-config', 'apply-compact-advanced-global', 'reset-compact-config', 'refresh-compact-context', 'restore-compact', 'clear-compact-history']);
 
 // --- Refs and State ---
 const senderRef = ref(null);
@@ -191,12 +191,12 @@ const openCompactDialog = async () => {
     emit('open-compact-dialog');
 };
 
-const saveCompactConfig = () => {
-    emit('save-compact-config', {
-        ...localCompactConfig.value,
-        contextLengthManual: true,
-        contextLengthSource: 'manual'
-    });
+const saveCompactConfig = (manualLength = false) => {
+    if (manualLength) {
+        localCompactConfig.value.contextLengthManual = true;
+        localCompactConfig.value.contextLengthSource = 'manual';
+    }
+    emit('save-compact-config', { ...localCompactConfig.value }, true);
 };
 
 const resetCompactConfigToDefault = async () => {
@@ -229,11 +229,7 @@ const applyAdvancedToGlobal = () => {
 const runCompactNow = () => {
     // Parent saves this patch before starting compaction so the new context length is in effect.
     compactDialogVisible.value = true;
-    emit('run-compact', {
-        ...localCompactConfig.value,
-        contextLengthManual: true,
-        contextLengthSource: 'manual'
-    });
+    emit('run-compact', { ...localCompactConfig.value });
 };
 
 const cancelCompact = () => {
@@ -1209,7 +1205,7 @@ defineExpose({ focus, senderRef, isRecording });
                                 <el-button size="default" circle
                                     :disabled="isRecording || configurationLocked"
                                     :class="{ 'is-active-special': compacting || canRestoreCompact }"
-                                    @click="openCompactDialog">
+                                    aria-label="当前会话" @click="openCompactDialog">
                                     <el-icon :size="18">
                                         <Fold />
                                     </el-icon>
@@ -1370,20 +1366,20 @@ defineExpose({ focus, senderRef, isRecording });
                     <div class="compact-grid-2">
                         <div class="compact-field">
                             <div class="compact-label">自动压缩</div>
-                            <el-switch v-model="localCompactConfig.autoCompactEnabled" active-text="回合结束后检测" />
+                            <el-switch v-model="localCompactConfig.autoCompactEnabled" @change="saveCompactConfig()" active-text="回合结束后检测" />
                         </div>
                         <div class="compact-field">
                             <div class="compact-label-row">
                                 <div class="compact-label">触发阈值</div>
                                 <span class="compact-inline-hint">默认 0.90（上下文 90%）</span>
                             </div>
-                            <el-input-number v-model="localCompactConfig.triggerRatio" :min="0.1" :max="0.99" :step="0.05" :precision="2" />
+                            <el-input-number v-model="localCompactConfig.triggerRatio" @change="saveCompactConfig()" :min="0.1" :max="0.99" :step="0.05" :precision="2" />
                         </div>
                     </div>
                     <div class="compact-field">
                         <div class="compact-label">模型上下文长度（tokens）</div>
                         <div class="compact-inline-row">
-                            <el-input-number v-model="localCompactConfig.contextLength" :min="1024" :step="1024" />
+                            <el-input-number v-model="localCompactConfig.contextLength" @change="saveCompactConfig(true)" :min="1024" :step="1024" />
                             <el-button :icon="RefreshRight" round @click="refreshCompactContext">重新检索</el-button>
                         </div>
                         <div class="compact-form-hint">
@@ -1417,14 +1413,14 @@ defineExpose({ focus, senderRef, isRecording });
                                     </el-tooltip>
                                 </div>
                                 <div class="compact-display-control-row">
-                                    <el-input-number v-model="localCompactConfig.keepRecentRounds" :min="0" :max="20" :step="1" />
-                                    <el-switch v-model="localCompactConfig.hideCompactedMessages" active-text="隐藏被压缩的消息" />
+                                    <el-input-number v-model="localCompactConfig.keepRecentRounds" @change="saveCompactConfig()" :min="0" :max="20" :step="1" />
+                                    <el-switch v-model="localCompactConfig.hideCompactedMessages" @change="saveCompactConfig()" active-text="隐藏被压缩的消息" />
                                 </div>
                             </div>
                         </div>
                         <div class="compact-field">
                             <div class="compact-label">摘要 Prompt</div>
-                            <el-input v-model="localCompactConfig.compactPrompt" type="textarea" :autosize="{ minRows: 4, maxRows: 8 }" />
+                            <el-input v-model="localCompactConfig.compactPrompt" @change="saveCompactConfig()" type="textarea" :autosize="{ minRows: 4, maxRows: 8 }" />
                         </div>
 
                     </div>
@@ -1435,12 +1431,13 @@ defineExpose({ focus, senderRef, isRecording });
         <!-- 压缩中仍允许保存未来回合使用的配置；历史改写操作保持禁用。 -->
         <template #footer>
             <div class="compact-dialog-footer">
-                <el-button v-if="canRestoreCompact" round :disabled="interactionLocked" @click="restoreCompact">恢复最外层压缩</el-button>
+                <div v-if="canRestoreCompact" class="compact-history-actions">
+                    <button type="button" :disabled="interactionLocked" @click="restoreCompact">解压还原</button>
+                    <button type="button" :disabled="interactionLocked" @click="emit('clear-compact-history')">清理压缩历史</button>
+                </div>
                 <div class="compact-dialog-footer-right">
-                    <el-button round @click="compactDialogVisible = false">关闭</el-button>
-                    <el-button round @click="resetCompactConfigToDefault">恢复默认</el-button>
-                    <el-button round @click="saveCompactConfig">保存参数</el-button>
-                    <el-button type="primary" round :disabled="interactionLocked" @click="runCompactNow">立即压缩</el-button>
+                    <button type="button" :disabled="configurationLocked" @click="resetCompactConfigToDefault">恢复默认</button>
+                    <button type="button" class="compact-primary" :disabled="interactionLocked" @click="runCompactNow">立即压缩</button>
                 </div>
             </div>
         </template>
@@ -1889,6 +1886,26 @@ html.dark .compact-progress-track {
     justify-content: space-between;
 }
 
+.compact-dialog-footer { flex-wrap: wrap; gap: 8px; }
+.compact-history-actions { display: flex; gap: 8px; }
+.compact-dialog-footer button {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--el-border-color);
+    border-radius: 4px;
+    background: var(--el-bg-color);
+    color: var(--el-text-color-primary);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+}
+.compact-dialog-footer button.compact-primary {
+    color: var(--el-bg-color);
+    background: var(--el-text-color-primary);
+    border-color: transparent;
+}
+.compact-dialog-footer button:hover { opacity: .8; }
+.compact-dialog-footer button:disabled { opacity: .45; cursor: not-allowed; }
 .compact-dialog-footer-right {
     display: flex;
     align-items: center;

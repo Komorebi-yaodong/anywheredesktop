@@ -878,7 +878,7 @@ const normalizeAssistantTokenUsage = (usage) => {
   };
 };
 
-const canRestoreCompact = computed(() => getOutermostCompactionIndex() >= 0);
+const canRestoreCompact = computed(() => canRestoreCompactMarker());
 
 const resolveProviderByModelValue = (modelValue = '') => {
   const raw = String(modelValue || '');
@@ -976,12 +976,14 @@ const loadCompactConfigForCurrentModel = async ({
 };
 
 const handleOpenCompactDialog = async () => {
+  await compactSaveQueue;
   // 打开时读缓存；保留用户手动上下文长度，不强制 API 覆盖
   await loadCompactConfigForCurrentModel({ forceRefresh: false, preferManual: true });
   await refreshPromptTokenBreakdown();
 };
 
-const handleSaveCompactConfig = async (patch = {}) => {
+let compactSaveQueue = Promise.resolve();
+const handleSaveCompactConfig = async (patch = {}, silent = false) => {
   // A completed save must win over any older asynchronous config load.
   const saveVersion = ++compactConfigLoadVersion;
   try {
@@ -992,38 +994,20 @@ const handleSaveCompactConfig = async (patch = {}) => {
       ...nextPatch
     });
 
-    // 保存时把当前 contextLength 记为手动覆盖，避免下次被 API 冲掉
-    nextConfig.contextLengthManual = true;
-    nextConfig.contextLengthSource = 'manual';
-    // Make the new manual value effective immediately, before the async persistence call completes.
+    const targetModel = model.value;
     compactConfig.value = nextConfig;
-    compactConfigModelValue = model.value;
-
+    compactConfigModelValue = targetModel;
     if (window.api?.updateModelCompactConfig) {
-      const result = await window.api.updateModelCompactConfig(model.value, {
-        ...nextConfig,
-        contextLength: nextConfig.contextLength,
-        contextLengthSource: 'manual',
-        contextLengthManual: true
-      });
-      if (result?.config) {
-        // Ignore an older save response if a later save/load has superseded it.
-        if (saveVersion !== compactConfigLoadVersion) return false;
-        compactConfig.value = normalizeCompactConfigState({
-          ...nextConfig,
-          ...result.config,
-          contextLength: nextConfig.contextLength,
-          contextLengthManual: true,
-          contextLengthSource: 'manual'
-        });
-      } else {
-        compactConfig.value = nextConfig;
-      }
-    } else {
-      compactConfig.value = nextConfig;
+      const write = compactSaveQueue.then(() => window.api.updateModelCompactConfig(targetModel, nextConfig));
+      compactSaveQueue = write.catch(() => {});
+      const result = await write;
+      if (saveVersion !== compactConfigLoadVersion || targetModel !== model.value) return false;
+      if (result?.config) compactConfig.value = normalizeCompactConfigState({...nextConfig, ...result.config});
     }
-    // Use lightweight toast; avoid any side effects that might abort chat streams.
-    showDismissibleMessage.success('压缩参数已保存');
+    if (currentConversationStorage.value?.conversationId && ensureLocalConversationWriteAccess(false)) {
+      scheduleAutoSave({reason: 'compact-config', stateOnly: true, delay: AUTO_SAVE_REQUEST_CONFIG_DEBOUNCE_MS});
+    }
+    if (!silent) showDismissibleMessage.success('压缩参数已保存');
     return true;
   } catch (error) {
     console.error('[compact] save config failed:', error);
@@ -1608,6 +1592,7 @@ const projectUiToFullHistoryForLegacyMigration = (messages = []) => {
         content: String(message.summary || message.content || ''),
         summary: String(message.summary || message.content || ''),
         summaryPrefix: String(message.summaryPrefix || DEFAULT_SUMMARY_PREFIX),
+        ...(message.historyPruned ? {historyPruned: true, canRestore: false} : {}),
         snapshotId: message.snapshotId || message.id || `compact_legacy_${full.length}`,
         createdAt: message.createdAt || Date.now()
       });
@@ -1832,6 +1817,7 @@ const getOutermostCompactionIndex = () => getOutermostCompactionIndexIn(chat_sho
 const canRestoreCompactMarker = (message = null) => {
   const outermostIndex = getOutermostCompactionIndex();
   if (outermostIndex < 0) return false;
+  if (chat_show.value[outermostIndex]?.historyPruned) return false;
   if (!message) return true;
   const snapshotId = message?.snapshotId || message?.id;
   const outermost = chat_show.value[outermostIndex];
@@ -1843,7 +1829,7 @@ const markOutermostCanRestore = () => {
   const outermost = getOutermostCompactionIndex();
   chat_show.value = chat_show.value.map((msg, idx) => {
     if (msg?.role !== 'compaction') return msg;
-    return { ...msg, canRestore: idx === outermost };
+    return { ...msg, canRestore: idx === outermost && !msg.historyPruned };
   });
 };
 
@@ -2054,6 +2040,58 @@ const applyCascadeCompactStep = (marker, insertIndex, prefix, fullInsertIndex = 
   }].slice(-50);
 };
 
+const pruneCompactHistory = async (snapshotId, manual) => {
+  const storage = currentConversationStorage.value;
+  if (!storage?.conversationId || !storage.dirPath) throw new Error('请先保存会话');
+  if (manual && !ensureLocalConversationWriteAccess(true)) return;
+  if (manual && !await executeAutoSaveRequest({force: true, version: ++sessionMutationVersion, reason: 'before-prune'})) {
+    throw new Error('保存会话失败，未清理');
+  }
+  await conversationWriteQueue.run(async () => {
+    const current = currentConversationStorage.value;
+    if (current?.conversationId !== storage.conversationId || current.dirPath !== storage.dirPath ||
+        chat_show.value[getOutermostCompactionIndex()]?.snapshotId !== snapshotId) throw new Error('会话已变化');
+    if (manual && !ensureLocalConversationWriteAccess(true)) return;
+    const result = await window.api.pruneConversationCompaction({
+      dirPath: current.dirPath, conversationId: current.conversationId, expectedRevision: current.revision, snapshotId, manual
+    });
+    if (!result.changed || currentConversationStorage.value?.conversationId !== current.conversationId) return;
+    currentConversationStorage.value = {...current, revision: result.revision};
+    compactArchives.value = compactArchives.value.filter(item => result.retainedIds.includes(item.id));
+    if (manual) {
+      const trim = list => {
+        const index = list.findIndex(item => item.role === 'compaction' && item.snapshotId === snapshotId);
+        if (index < 0) return list;
+        const marker = {...list[index], historyPruned: true, canRestore: false};
+        delete marker.archivedMessages;
+        return [...list.slice(0, index).filter(item => item.role === 'system'), marker, ...list.slice(index + 1)];
+      };
+      replaceFullHistory(trim(fullHistory.value));
+      chat_show.value = trim(chat_show.value);
+      collapsedMessages.value.clear();
+    }
+    await reloadConversationWindowFromStore({activeOnly: true, expectedSnapshotId: snapshotId});
+    markOutermostCanRestore();
+    if (manual) showDismissibleMessage.success(result.reclaimPending ? '历史已清理，磁盘空间暂未完全回收' : '已清理压缩历史');
+  });
+};
+
+const handleClearCompactHistory = async () => {
+  if (loading.value || compacting.value || !canRestoreCompact.value) return;
+  const snapshotId = chat_show.value[getOutermostCompactionIndex()]?.snapshotId;
+  const storage = currentConversationStorage.value;
+  if (!storage?.conversationId) return showDismissibleMessage.info('请先保存会话');
+  try {
+    await ElMessageBox.confirm('将永久删除最新摘要之前的原始消息、旧摘要及不再使用的附件。保留系统提示、最新摘要和后续消息，清理后无法解压还原。',
+      '清理压缩历史', {type: 'warning', confirmButtonText: '永久清理', cancelButtonText: '取消'});
+  } catch { return; }
+  if (loading.value || compacting.value || currentConversationStorage.value?.conversationId !== storage.conversationId) return;
+  compacting.value = true;
+  try { await pruneCompactHistory(snapshotId, true); }
+  catch (error) { showDismissibleMessage.error(`清理压缩历史异常：${error.message}`); }
+  finally { compacting.value = false; }
+};
+
 const handleRestoreCompact = async (payload = null) => {
   if (compacting.value) {
     showDismissibleMessage.warning('压缩进行中，暂不可恢复');
@@ -2070,6 +2108,7 @@ const handleRestoreCompact = async (payload = null) => {
     ? payload
     : (payload?.snapshotId || payload?.id || '');
   const outermost = chat_show.value[outermostIndex];
+  if (outermost.historyPruned) return showDismissibleMessage.info('压缩前的历史已清理');
   if (requestedId && outermost?.snapshotId !== requestedId && outermost?.id !== requestedId) {
     showDismissibleMessage.warning('请先恢复更外层的压缩，再恢复内层（级联还原）');
     return;
@@ -2315,6 +2354,10 @@ const runConversationCompact = async ({
     const restored = await reloadConversationWindowFromStore({ activeOnly: true, pageSize: 200, expectedSnapshotId });
     if (restored !== true) throw new Error('压缩结果重载失败');
     hasUnpersistedCompaction = false;
+    if (window.api.pruneConversationCompaction) {
+      try { await pruneCompactHistory(expectedSnapshotId, false); }
+      catch (error) { showDismissibleMessage.warning(`压缩已保存，旧历史清理异常：${error.message}`); }
+    }
     await refreshPromptTokenBreakdown();
     if (!quiet) {
       showDismissibleMessage.success(manual ? `手动级联压缩完成（${steps} 步）` : `自动级联压缩完成（${steps} 步）`);
@@ -7962,6 +8005,7 @@ const serializeSessionMcpToolOverrides = () => Object.fromEntries(
 );
 
 const getSessionTransientStatePatch = () => ({
+  compactConfig: {...compactConfig.value},
   pendingRemoteConfigPatch: pendingRemoteConfigPatch.value,
   promptDraft: prompt.value,
   draftFileList: fileList.value,
@@ -12526,6 +12570,7 @@ const scrollToMessageByIndex = async (index) => {
           @open-compact-dialog="handleOpenCompactDialog"
           @run-compact="handleRunCompactWithConfig"
           @cancel-compact="handleCancel"
+          @clear-compact-history="handleClearCompactHistory"
           @save-compact-config="handleSaveCompactConfig"
           @apply-compact-advanced-global="handleApplyCompactAdvancedGlobal"
           @reset-compact-config="handleResetCompactConfig"

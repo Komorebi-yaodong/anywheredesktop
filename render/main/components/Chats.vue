@@ -3002,7 +3002,6 @@ const toggleSelectAll = () => {
                 <small>{{ job.controller.signal.aborted && !job.finishing ? t('chats.alerts.syncCancelling') : job.status }}</small>
             </div>
         </div>
-        <p class="sync-dialog-hint">{{ t('chats.alerts.syncDialogHint') }}</p>
         <template #footer><el-button @click="syncDialogVisible = false">{{ t('common.close') }}</el-button></template>
     </el-dialog>
 
@@ -3681,14 +3680,14 @@ const toggleSelectAll = () => {
 }
 .transfer-item + .transfer-item { border-top: 1px solid var(--el-border-color-lighter); }
 .transfer-item .el-progress, .transfer-item small { grid-column: 1 / -1; }
-.transfer-item small, .sync-dialog-hint { font-size: 12px; color: var(--el-text-color-secondary); }
-.sync-dialog-hint { margin: 8px 4px 0; }
+.transfer-item small { font-size: 12px; color: var(--el-text-color-secondary); }
 
 .sync-buttons-container {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 8px;
+    gap: 10px;
+    margin-right: clamp(0px, 6vw, 72px);
     flex-shrink: 0;
 }
 

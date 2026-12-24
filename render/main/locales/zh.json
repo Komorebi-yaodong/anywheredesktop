@@ -231,7 +231,6 @@
       "uploadLabel": "上传",
       "downloadLabel": "下载",
       "targetChanged": "同步位置已更改，请重新发起任务。",
-      "syncDialogHint": "关闭弹窗后任务继续。取消将停止后续文件，已发出的请求会完成。",
       "syncProcessingFile": "正在处理 {filename}（{completed}/{total}）",
       "syncValidating": "正在校验云端索引...",
       "syncCancelling": "正在取消...",

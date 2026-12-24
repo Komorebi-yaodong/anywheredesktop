@@ -231,7 +231,6 @@
       "uploadLabel": "Upload",
       "downloadLabel": "Download",
       "targetChanged": "Sync target changed. Start the task again.",
-      "syncDialogHint": "Closing keeps tasks running. Cancellation stops new files, not requests already sent.",
       "syncProcessingFile": "Processing {filename} ({completed}/{total})",
       "syncValidating": "Verifying the cloud index...",
       "syncCancelling": "Cancelling...",

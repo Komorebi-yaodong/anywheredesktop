@@ -2737,14 +2737,6 @@ const toggleSelectAll = () => {
                         <el-button :icon="Plus" circle @click="createProject"
                             :disabled="activeView === 'local' ? !localChatPath : !isWebdavConfigValid" />
                     </el-tooltip>
-                    <div v-if="isSyncing" class="transfer-indicators">
-                        <button v-for="item in transferIndicators" :key="item.direction" type="button"
-                            :aria-label="t('chats.alerts.viewProgress') + ' ' + item.direction" @click="syncDialogVisible = true">
-                            <el-icon :class="['transfer-icon', item.direction]">
-                                <component :is="item.direction === 'upload' ? Upload : item.direction === 'download' ? Download : DeleteIcon" />
-                            </el-icon>{{ item.count }}
-                        </button>
-                    </div>
                 </div>
                 <div class="view-selector">
                     <el-radio-group v-model="activeView" @change="currentPage = 1">
@@ -2754,6 +2746,15 @@ const toggleSelectAll = () => {
                     </el-radio-group>
                 </div>
                 <div class="sync-buttons-container">
+                    <div v-if="isSyncing" class="transfer-indicators">
+                        <button v-for="item in transferIndicators" :key="item.direction" type="button"
+                            :aria-label="t('chats.alerts.viewProgress') + ' ' + item.direction" @click="syncDialogVisible = true">
+                            <el-icon :class="['transfer-icon', item.direction]">
+                                <component :is="item.direction === 'upload' ? Upload : item.direction === 'download' ? Download : DeleteIcon" />
+                            </el-icon>{{ item.count }}
+                        </button>
+                    </div>
+                    <div class="sync-actions">
                     <el-tooltip :content="t('chats.tooltips.uploadChanges', { count: uploadableCount })" placement="bottom">
                         <el-badge :value="uploadableCount" :hidden="uploadableCount === 0" type="primary">
                             <el-button :icon="Upload" @click="intelligentUpload" circle
@@ -2767,6 +2768,7 @@ const toggleSelectAll = () => {
                                 :disabled="!isWebdavConfigValid || !localChatPath" />
                         </el-badge>
                     </el-tooltip>
+                    </div>
                 </div>
             </div>
 
@@ -3642,11 +3644,9 @@ const toggleSelectAll = () => {
     height: 100%;
 }
 
-.info-button-container { position: relative; }
 .transfer-indicators {
-    position: absolute;
-    left: calc(100% + 10px);
     display: flex;
+    align-items: center;
     gap: 6px;
 }
 .transfer-indicators button {
@@ -3686,9 +3686,14 @@ const toggleSelectAll = () => {
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 10px;
-    margin-right: clamp(0px, 6vw, 72px);
+    gap: 12px;
     flex-shrink: 0;
+}
+
+.sync-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
 }
 
 .sync-buttons-container .el-button {

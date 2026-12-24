@@ -3103,7 +3103,7 @@ const toggleSelectAll = () => {
 
 .top-toolbar {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
     gap: 12px;
     padding: 8px 20px 0;
@@ -3118,6 +3118,7 @@ const toggleSelectAll = () => {
     align-items: center;
     gap: 12px;
     flex-wrap: wrap;
+    justify-self: center;
 }
 
 .chats-page-container {
@@ -3688,6 +3689,7 @@ const toggleSelectAll = () => {
     justify-content: flex-end;
     gap: 12px;
     flex-shrink: 0;
+    justify-self: end;
 }
 
 .sync-actions {
@@ -3721,6 +3723,7 @@ html.dark .sync-buttons-container :deep(.el-badge__content--primary) {
     align-items: center;
     gap: 8px;
     flex-shrink: 0;
+    justify-self: start;
 }
 
 .info-button-container .el-button {

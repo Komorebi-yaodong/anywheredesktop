@@ -2463,10 +2463,15 @@ const setWorkExpanded = (id, expanded) => {
   else next.delete(id);
   expandedWork.value = next;
 };
-const toggleWork = (id, event) => {
+const toggleWork = (id, event, fromBottom = false) => {
   isSticky.value = false;
-  const header = event.currentTarget;
-  return keepMessageAnchor(header, () => setWorkExpanded(id, !expandedWork.value.has(id)));
+  const work = event.currentTarget?.closest?.('.work-process');
+  const header = work?.querySelector('.work-process-toggle') || event.currentTarget;
+  const reply = work?.nextElementSibling;
+  // Collapsing from the bottom keeps the reply body in place; collapsing from
+  // the header keeps the header in place, as before.
+  const anchor = fromBottom && reply?.classList?.contains('chat-message') ? reply : header;
+  return keepMessageAnchor(anchor, () => setWorkExpanded(id, !expandedWork.value.has(id)));
 };
 const interactiveMessageIds = computed(() => chat_show.value
   .filter(message => message?.tool_calls?.some(tool => ['choosing', 'waiting'].includes(tool.approvalStatus)))
@@ -12394,6 +12399,13 @@ const scrollToMessageByIndex = async (index) => {
                   @fork-message="onForkMessage" @edit-message-requested="handleEditStart" @edit-finished="handleEditEnd"
                   @edit-message="handleEditMessage" @cancel-tool-call="handleCancelToolCall" @restore-compact="handleRestoreCompact" />
                 </div>
+                <button v-if="expandedWork.has(row.id)" type="button" class="work-process-collapse" aria-label="折叠工作过程"
+                  @click.stop="toggleWork(row.id, $event, true)">
+                  <svg class="work-collapse-chevron" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                    <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                  </svg>
+                  <span>折叠工作过程</span>
+                </button>
               </section>
               <ChatMessage v-if="row.reply" :key="row.reply.message.id" :joined="row.kind === 'work'" :is-auto-approve="isAutoApproveTools"
               :ref="el => setMessageRef(el, row.reply.message.id)" :message="row.reply.message"
@@ -14195,8 +14207,27 @@ html.dark .turn-surface {
 .work-chevron, .work-process-time { flex: none; }
 .work-process-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .work-process-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.work-steps { padding: 1px 0 5px 14px; }
-.work-process:has(.work-steps) + .chat-message { padding-top: 10px; }
+.work-steps { padding: 1px 0 2px 14px; }
+.work-process-collapse {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  margin: 0;
+  padding: 4px 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--chat-ink-secondary, var(--el-text-color-regular));
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  &:hover { color: var(--el-color-primary); }
+}
+.work-collapse-chevron { transform: rotate(-90deg); flex: none; }
+.work-process:has(.work-steps) + .chat-message { padding-top: 6px; }
 .tool-approval-dialog.el-dialog {
   margin-top: max(12px, 12vh);
   max-height: 84vh;

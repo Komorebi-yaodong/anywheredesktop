@@ -135,6 +135,10 @@ try {
                     resolve: value => window.fixtureState.decisions.push([name, value])});
                 }
               };
+              window.fixtureState.error = () => {
+                chat_show.value.push({id: 24, role: 'assistant', answerStage: 'process', status: 'error',
+                  content: [{type: 'text', text: '发生错误: HTTP 429 Too Many Requests'}], startTime: Date.now() - 1000, endTime: Date.now()});
+              };
               window.fixtureState.ask = () => {
                 const call = {id: 'fixture-choice', name: 'ask_user_choice', args: '{}'};
                 const row = {id: 8, role: 'assistant', answerStage: 'process', startTime: Date.now() - 3000, tool_calls: [call]};
@@ -249,6 +253,12 @@ try {
   await click('.work-process-toggle')
   await wait('document.querySelector(".work-process")?.innerText.includes("Fixture process text")', 'Opening process did not show body')
   assert.equal(await evaluate('document.querySelectorAll(".work-process .footer-actions--ordinary").length'), 0)
+  await wait('document.querySelector(".work-process-collapse")', 'Expanded process has no bottom collapse action')
+  assert.deepEqual(await evaluate(`(() => { const e = document.querySelector('.work-process-collapse'); const s = getComputedStyle(e); return [s.borderTopStyle, s.borderTopWidth, s.borderRadius, s.backgroundColor]; })()`), ['none', '0px', '0px', 'rgba(0, 0, 0, 0)'])
+  await click('.work-process-collapse')
+  await wait('!document.querySelector(".work-process .work-steps") && document.querySelector(".work-process-toggle")?.getAttribute("aria-expanded") === "false"', 'Bottom collapse did not close process')
+  await click('.work-process-toggle')
+  await wait('document.querySelector(".work-process")?.innerText.includes("Fixture process text")', 'Process did not reopen after bottom collapse')
   const processText = await evaluate('document.querySelector(".work-process").innerText')
   assert.match(processText, /Fixture process text/)
   assert.match(processText, /view_image/)
@@ -439,6 +449,9 @@ try {
   await new Promise(resolve => setTimeout(resolve, 100))
   await evaluate(`Array.from(document.querySelectorAll('.user-wrapper')).at(-1).querySelector('.markdown-wrapper').click(); void 0`)
   await wait(`Array.from(document.querySelectorAll('.user-wrapper')).at(-1).closest('.chat-message').querySelector('.message-side-actions [aria-label="重问"]')`, 'Latest user message has no reask action')
+  await evaluate(`(() => { window.fixtureState.error(); return true; })()`)
+  await wait(`document.body.innerText.includes('HTTP 429')`, 'Terminal error did not render in the visible body')
+  assert.equal(await evaluate(`Boolean(document.querySelector('.work-process')?.innerText.includes('HTTP 429'))`), false)
   console.log('Desktop work-process browser smoke passed (actual Vue App; synthetic preload/history/tool trigger).')
 } finally {
   cdp?.close()

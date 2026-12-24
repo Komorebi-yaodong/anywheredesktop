@@ -48,6 +48,19 @@ test('the active stream title reflects thinking, text, approval and tool phases 
   assert.equal(heading(tool(1, { startTime: 1000 }), false).elapsed, '')
 })
 
+test('terminal assistant errors stay in the visible body instead of the collapsed work process', () => {
+  const failure = ai(2, { status: 'error', answerStage: 'process', content: '发生错误: HTTP 429 Too Many Requests' })
+  const standalone = view([user(1), failure])
+  assert.deepEqual(standalone.rows.map(row => [row.kind, row.message.id]), [['message', 1], ['message', 2]])
+  assert.equal(standalone.rows[1].message, failure)
+
+  const afterTool = view([user(1), tool(2), failure])
+  assert.deepEqual(afterTool.rows.map(row => row.kind), ['message', 'work', 'message'])
+  const turns = buildTurnRows(afterTool.rows)
+  assert.equal(turns[1].reply.message, failure)
+  assert.equal(turns[1].items[0].message, afterTool.rows[1].items[0].message)
+})
+
 test('elapsed work does not guess start when the first historical entry lacks a clock', () => {
   const noStart = view([tool(1), tool(2, { startTime: 2000, endTime: 5000 })]).rows[0]
   assert.equal(workProcessHeading(noStart, null, 9999).elapsed, '')

@@ -44,7 +44,11 @@ export function projectWorkProcess(entries, activeId) {
       const hasTools = Boolean(message.tool_calls?.length || message.streamToolName || message.streamHasToolCall)
       const activeStreamingBody = message.id === activeId && hasText(message) && !hasTools &&
         !['cancelled', 'error', 'preparing', 'requesting', 'compacting', 'retrying'].includes(message.status)
-      const final = !hasTools && hasText(message) && (message.answerStage === 'final' || activeStreamingBody ||
+      // Request failures are terminal assistant bodies, not a reason to hide the
+      // error text inside the collapsed work process. Tool-call rows still belong
+      // to work so their arguments/results keep their lifecycle and placement.
+      const errorBody = message.status === 'error' && hasText(message) && !hasTools
+      const final = !hasTools && hasText(message) && (message.answerStage === 'final' || activeStreamingBody || errorBody ||
         (!message.answerStage && message.id !== activeId &&
         !['cancelled', 'error', 'thinking', 'preparing', 'requesting', 'waiting-output', 'compacting', 'retrying'].includes(message.status)))
       if (!final) {

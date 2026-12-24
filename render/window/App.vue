@@ -12961,10 +12961,18 @@ html.dark {
   margin: 0 !important;
 }
 
+.save-options-dialog .el-message-box__message {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+}
+
 .save-options-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
   padding: 2px 0;
   margin: 0;
 }

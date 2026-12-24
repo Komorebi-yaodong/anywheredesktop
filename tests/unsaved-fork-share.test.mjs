@@ -101,4 +101,6 @@ test('save option titles are centered', async () => {
   const rule = app.slice(app.indexOf('.save-option-item {'), app.indexOf('.save-option-item.is-wide'))
   assert.match(rule, /justify-content:\s*center/)
   assert.match(rule, /text-align:\s*center/)
+  assert.match(app, /\.save-options-dialog \.el-message-box__message \{[^}]*flex:\s*1 1 auto[^}]*width:\s*100%[^}]*\}/s)
+  assert.match(app, /\.save-options-list \{[^}]*width:\s*100%[^}]*\}/s)
 })

@@ -23,9 +23,9 @@ export function getComputerUseServer() {
     id: COMPUTER_USE_SERVER_ID,
     name: 'Computer Use',
     description:
-      '原生桌面控制：截图观察、鼠标点击/移动/拖拽/滚动、键盘输入、应用启动与 macOS 辅助功能控件操作。默认关闭，需要在 MCP 设置中手动启用。',
+      '原生桌面控制：截图观察、鼠标点击/移动/拖拽/滚动、键盘输入、应用启动与 macOS 辅助功能控件操作。默认启用，可在 MCP 设置中关闭。',
     type: 'builtin',
-    isActive: false,
+    isActive: true,
     isPersistent: false,
     tags: ['computer', 'desktop', 'screen', 'mouse', 'keyboard', 'automation'],
     logoUrl: 'https://api.iconify.design/lucide:monitor.svg'

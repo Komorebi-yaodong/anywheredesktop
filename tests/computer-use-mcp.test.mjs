@@ -27,7 +27,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 test('builtin computer use server is disabled by default and platform tools are filtered', () => {
   const server = getComputerUseServer()
   assert.equal(server.id, 'builtin_computer_use')
-  assert.equal(server.isActive, false)
+  assert.equal(server.isActive, true)
   const win = getComputerUseTools('win32').map((tool) => tool.name)
   assert.ok(win.includes('computer_click'))
   assert.ok(win.includes('computer_open_with'))

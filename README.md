@@ -319,6 +319,17 @@ Anywhere Desktop 是一个持续进化的开源项目，欢迎交流、反馈与
 
 ---
 
+## 致谢
+
+感谢以下贡献者与开源项目对本项目的支持与贡献：
+
+- [@gsy44355](https://github.com/gsy44355) — PR [#17](https://github.com/Komorebi-yaodong/Anywhere/pull/17)：增加聊天记录自动保存
+- [@gsy44355](https://github.com/gsy44355) — PR [#20](https://github.com/Komorebi-yaodong/Anywhere/pull/20)：MCP 工具加载逻辑调整
+- [@caodaqian](https://github.com/caodaqian) — PR [#24](https://github.com/Komorebi-yaodong/Anywhere/pull/24)：MCP 登录认证功能完善
+- [kalino](https://github.com/anycua/kalino) — computer-use 功能设计
+
+---
+
 ## 开源协议
 
 本项目采用 **GNU Affero General Public License v3.0（AGPL-3.0-or-later）**。

@@ -21,6 +21,7 @@ import {
 } from '../main/core/computerUse/platform.js'
 import { ComputerUseAgent, requestJson } from '../main/core/computerUse/client.js'
 import { getComputerUseServer, getComputerUseTools } from '../main/core/computerUse/index.js'
+import { BUILTIN_LOGOS } from '../main/core/builtinLogos.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -41,6 +42,28 @@ test('builtin computer use server is enabled by default and platform tools are f
   assert.ok(mac.includes('computer_press'))
   assert.ok(mac.includes('computer_select'))
   assert.ok(mac.includes('computer_set_value'))
+})
+
+test('builtin logos are local SVG data URLs', async () => {
+  for (const id of [
+    'builtin_time',
+    'builtin_memory',
+    'builtin_betterwork',
+    'builtin_computer_use'
+  ]) {
+    assert.match(BUILTIN_LOGOS[id], /^data:image\/svg\+xml;base64,/)
+    const svg = Buffer.from(BUILTIN_LOGOS[id].split(',')[1], 'base64').toString('utf8')
+    assert.match(svg, /^<svg[^>]*viewBox="0 0 64 64"/)
+  }
+  assert.equal(getComputerUseServer().logoUrl, BUILTIN_LOGOS.builtin_computer_use)
+  const source = await fs.promises.readFile(
+    path.join(root, 'main', 'core', 'mcp_builtin.js'),
+    'utf8'
+  )
+  assert.match(source, /logoUrl: BUILTIN_LOGOS\.builtin_time/)
+  assert.match(source, /logoUrl: BUILTIN_LOGOS\.builtin_memory/)
+  assert.match(source, /logoUrl: BUILTIN_LOGOS\.builtin_betterwork/)
+  assert.doesNotMatch(source, /api\.iconify\.design/)
 })
 
 test('builtin MCP registration is wired into mcp_builtin', async () => {

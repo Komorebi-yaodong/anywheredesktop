@@ -15,6 +15,7 @@ import {
   sleepAction
 } from './protocol.js'
 import { getPlatformCapabilities, resolveAgentBinary } from './platform.js'
+import { BUILTIN_LOGOS } from '../builtinLogos.js'
 
 export const COMPUTER_USE_SERVER_ID = 'builtin_computer_use'
 
@@ -28,7 +29,7 @@ export function getComputerUseServer() {
     isActive: true,
     isPersistent: false,
     tags: ['computer', 'desktop', 'screen', 'mouse', 'keyboard', 'automation'],
-    logoUrl: 'https://api.iconify.design/lucide:monitor.svg'
+    logoUrl: BUILTIN_LOGOS.builtin_computer_use
   }
 }
 

@@ -25,6 +25,7 @@ import { agentConversationFields, canReadSummonReceipt, rememberSummonCaller, wa
 import { openSavedConversationWindow, openWindow, getWindowByRef, getAgentChatMetadata, getSavedSummonConversationId, listWindows } from '../windowManager.js'
 import { dispatchWindowEvent } from '../eventBus.js'
 import { MEMORY_TOOLS, createMemoryHandlers, memorySummaryDescription } from './memory.js'
+import { BUILTIN_LOGOS } from './builtinLogos.js'
 import { getComputerUseServer, getComputerUseTools, invokeComputerUseTool, shutdownComputerUse } from './computerUse/index.js'
 
 const isWin = process.platform === 'win32';
@@ -1000,7 +1001,7 @@ const BUILTIN_SERVERS = {
         isActive: true,
         isPersistent: false,
         tags: ["time", "clock"],
-        logoUrl: "https://api.iconify.design/lucide:clock.svg"
+        logoUrl: BUILTIN_LOGOS.builtin_time
     },
     "builtin_memory": {
         id: "builtin_memory",
@@ -1010,7 +1011,7 @@ const BUILTIN_SERVERS = {
         isActive: true,
         isPersistent: false,
         tags: ["memory", "storage", "sync"],
-        logoUrl: "https://api.iconify.design/lucide:brain.svg"
+        logoUrl: BUILTIN_LOGOS.builtin_memory
     },
     "builtin_betterwork": {
         id: "builtin_betterwork",
@@ -1020,7 +1021,7 @@ const BUILTIN_SERVERS = {
         isActive: true,
         isPersistent: false,
         tags: ["interactive", "task", "confirm"],
-        logoUrl: "https://api.iconify.design/lucide:list-checks.svg"
+        logoUrl: BUILTIN_LOGOS.builtin_betterwork
     },
     "builtin_computer_use": getComputerUseServer(),
 };

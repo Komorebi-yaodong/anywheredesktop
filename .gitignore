@@ -14,3 +14,6 @@ result.txt
 .agents/*
 CLAUDE.md
 AGENTS.md
+# Local native Computer Use sidecars are built by scripts/prepare-computer-use-agent.mjs.
+resources/computer-use/*/kalino-agent
+resources/computer-use/*/kalino-agent.exe

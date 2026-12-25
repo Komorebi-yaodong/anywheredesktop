@@ -25,6 +25,7 @@ import { agentConversationFields, canReadSummonReceipt, rememberSummonCaller, wa
 import { openSavedConversationWindow, openWindow, getWindowByRef, getAgentChatMetadata, getSavedSummonConversationId, listWindows } from '../windowManager.js'
 import { dispatchWindowEvent } from '../eventBus.js'
 import { MEMORY_TOOLS, createMemoryHandlers, memorySummaryDescription } from './memory.js'
+import { getComputerUseServer, getComputerUseTools, invokeComputerUseTool, shutdownComputerUse } from './computerUse/index.js'
 
 const isWin = process.platform === 'win32';
 const currentOS = process.platform === 'win32' ? 'Windows' : (process.platform === 'darwin' ? 'macOS' : 'Linux');
@@ -1021,6 +1022,7 @@ const BUILTIN_SERVERS = {
         tags: ["interactive", "task", "confirm"],
         logoUrl: "https://api.iconify.design/lucide:list-checks.svg"
     },
+    "builtin_computer_use": getComputerUseServer(),
 };
 
 const BUILTIN_TOOLS = {
@@ -1574,6 +1576,7 @@ IMPORTANT:
         }
     ],
     "builtin_memory": MEMORY_TOOLS,
+    "builtin_computer_use": getComputerUseTools(),
     "builtin_betterwork": [
         {
             name: "ask_user_choice",
@@ -4185,6 +4188,9 @@ function normalizePromptsFromDoc(doc) {
 }
 
 async function getBuiltinTools(serverId, options = {}) {
+    if (serverId === 'builtin_computer_use') {
+        return getComputerUseTools()
+    }
     // 必须深拷贝，避免修改原始常量导致叠加污染
     const tools = JSON.parse(JSON.stringify(BUILTIN_TOOLS[serverId] || []));
     if (serverId === 'builtin_memory') {
@@ -4244,6 +4250,9 @@ async function getBuiltinTools(serverId, options = {}) {
 }
 
 async function invokeBuiltinTool(toolName, args, signal = null, context = null) {
+    if (typeof toolName === 'string' && toolName.startsWith('computer_')) {
+        return await invokeComputerUseTool(toolName, args, signal)
+    }
     if (handlers[toolName]) {
         const result = await handlers[toolName](args, context, signal);
         // Media payloads are intentionally left structured for the active chat turn. All other
@@ -4260,6 +4269,7 @@ async function invokeBuiltinTool(toolName, args, signal = null, context = null) 
 }
 
 function killAllBackgroundShells() {
+    try { shutdownComputerUse() } catch { }
     if (backgroundShells.size === 0) return;
 
     backgroundShells.forEach((proc, shell_id) => {

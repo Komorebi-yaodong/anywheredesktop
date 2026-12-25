@@ -19,6 +19,7 @@ files:
   - '!build/icon.iconset/**'
   - '!build/.iconset-tmp/**'
   - '!.tmp/**'
+  - '!resources/computer-use/**'
 
   - '!进度.md'
   - '!项目AGENT.md'
@@ -26,6 +27,12 @@ files:
 asarUnpack:
   - node_modules/@number0/**
   - resources/**
+
+extraResources:
+  - from: resources/computer-use
+    to: computer-use
+    filter:
+      - '**/*'
 
 win:
   executableName: anywhere-desktop

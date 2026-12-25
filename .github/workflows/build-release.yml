@@ -136,6 +136,15 @@ jobs:
         env:
           ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
 
+      - name: Setup Rust for Computer Use Agent
+        if: matrix.target != 'mac'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Prepare Computer Use Agent
+        run: pnpm run prepare:computer-use-agent
+        env:
+          KALINO_REF: afac2469e93d263cccbf63827c0ead33c3c7809b
+
       - name: Verify build icon assets
         shell: bash
         run: |
@@ -249,6 +258,15 @@ jobs:
         run: pnpm install --frozen-lockfile
         env:
           ELECTRON_MIRROR: https://npmmirror.com/mirrors/electron/
+
+      - name: Setup Rust for Computer Use Agent
+        if: matrix.target != 'mac'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Prepare Computer Use Agent
+        run: pnpm run prepare:computer-use-agent
+        env:
+          KALINO_REF: afac2469e93d263cccbf63827c0ead33c3c7809b
 
       - name: Verify build icon assets
         shell: bash

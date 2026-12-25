@@ -17,6 +17,9 @@ function fail(message) {
 if (!existsSync(asarPath)) fail(`missing_asar:${asarPath}`)
 if (!existsSync(electronPath)) fail(`missing_electron:${electronPath}`)
 
+const computerUseAgent = path.join(unpackedDir, 'resources', 'computer-use', 'win-x64', 'kalino-agent.exe')
+if (!existsSync(computerUseAgent)) fail(`missing_computer_use_agent:${computerUseAgent}`)
+
 let asarEntries
 try {
   asarEntries = listPackage(asarPath, {isPack: false})

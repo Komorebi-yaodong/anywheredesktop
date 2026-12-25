@@ -190,7 +190,7 @@ export class ComputerUseAgent {
         path: exists ? this.binaryPath : '',
         expectedPath: this.binaryPath,
         candidates: [this.binaryPath],
-        reason: exists ? '' : `未找到指定的 Kalino Agent：${this.binaryPath}`
+        reason: exists ? '' : `未找到指定的 Computer Use Agent：${this.binaryPath}`
       }
     }
     return resolveAgentBinary({
@@ -244,8 +244,9 @@ export class ComputerUseAgent {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         ...this.env,
-        KALINO_PARENT: String(process.pid),
-        KALINO_NO_MIC: '1'
+        ANYWHERE_COMPUTER_PARENT: String(process.pid),
+        ANYWHERE_COMPUTER_NO_MIC: '1',
+        ANYWHERE_COMPUTER_PANEL: '0'
       }
     })
     this.child = child
@@ -308,7 +309,7 @@ export class ComputerUseAgent {
     }
     if (this.platform === 'darwin' && this.arch !== 'arm64') {
       throw new ComputerUseError(
-        '当前 macOS Kalino Agent 仅提供 Apple Silicon（arm64）构建。',
+        '当前 macOS Computer Use Agent 仅提供 Apple Silicon（arm64）构建。',
         'unsupported_platform'
       )
     }

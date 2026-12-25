@@ -46,7 +46,7 @@ const BASE_TOOLS = [
   {
     name: 'computer_status',
     description:
-      '检查 Computer Use 后端状态、当前平台、权限和可用能力。首次调用会启动本机 Kalino 原生 Agent。',
+      '检查 Computer Use 后端状态、当前平台、权限和可用能力。首次调用会启动本机 Computer Use 原生 Agent。',
     inputSchema: objectSchema({})
   },
   {
@@ -105,7 +105,8 @@ const BASE_TOOLS = [
   },
   {
     name: 'computer_drag',
-    description: '按住鼠标左键从起点拖拽到终点。可以使用 x1/y1/x2/y2，或提供 points 多点轨迹。',
+    description:
+      '按住鼠标左键从起点拖拽到终点。可以使用 x1/y1/x2/y2（自动生成中间轨迹点），或提供 points 多点轨迹。',
     inputSchema: objectSchema({
       x1: numberProperty('起点 x。'),
       y1: numberProperty('起点 y。'),
@@ -204,7 +205,7 @@ const BASE_TOOLS = [
   },
   {
     name: 'computer_batch',
-    description: `按顺序执行多个基础桌面动作。最多 ${MAX_BATCH_STEPS} 个基础动作，不能包含嵌套 batch、元素操作或 open_with。`,
+    description: `按顺序执行多个基础桌面动作。最多 ${MAX_BATCH_STEPS} 个基础动作，不能包含嵌套 batch、元素操作或 open_with；相邻的 type/key 步骤会自动插入短暂等待。`,
     inputSchema: objectSchema(
       {
         steps: {

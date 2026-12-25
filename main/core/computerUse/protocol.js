@@ -144,30 +144,39 @@ function buildMove(args) {
   return { kind: 'move', args: pointArgs(requirePoint(args)) }
 }
 
+function interpolatePoints(start, end, count = 7) {
+  const points = []
+  for (let index = 0; index < count; index++) {
+    const t = count === 1 ? 1 : index / (count - 1)
+    points.push({
+      x: start.x + (end.x - start.x) * t,
+      y: start.y + (end.y - start.y) * t
+    })
+  }
+  return points
+}
+
+function buildDragPath(points) {
+  const steps = [
+    { kind: 'move', args: pointArgs(points[0]) },
+    { kind: 'mouse_down', args: pointArgs(points[0]) },
+    { kind: 'wait', args: { seconds: 0.05 } },
+    ...points.slice(1).map((point) => ({ kind: 'move', args: pointArgs(point) })),
+    { kind: 'mouse_up', args: pointArgs(points[points.length - 1]) }
+  ]
+  return { kind: 'seq', args: { steps } }
+}
+
 function buildDrag(args) {
   if (args.points !== undefined) {
-    const points = normalizePointList(args.points)
-    const steps = [
-      { kind: 'move', args: pointArgs(points[0]) },
-      { kind: 'mouse_down', args: pointArgs(points[0]) },
-      ...points.slice(1).map((point) => ({ kind: 'move', args: pointArgs(point) })),
-      { kind: 'mouse_up', args: pointArgs(points[points.length - 1]) }
-    ]
-    return { kind: 'seq', args: { steps } }
+    return buildDragPath(normalizePointList(args.points))
   }
   const x1 = numberValue(args.x1, 'x1', { required: true })
   const y1 = numberValue(args.y1, 'y1', { required: true })
   const x2 = numberValue(args.x2, 'x2', { required: true })
   const y2 = numberValue(args.y2, 'y2', { required: true })
-  return {
-    kind: 'seq',
-    args: {
-      steps: [
-        { kind: 'move', args: { x: x1, y: y1 } },
-        { kind: 'drag', args: { x: x2, y: y2 } }
-      ]
-    }
-  }
+  // 单段 drag 在部分应用中不会形成选区；始终生成带中间点的真实轨迹。
+  return buildDragPath(interpolatePoints({ x: x1, y: y1 }, { x: x2, y: y2 }, 7))
 }
 
 function buildScroll(args) {
@@ -290,7 +299,14 @@ function buildBatch(args) {
   if (!Array.isArray(steps) || steps.length === 0) {
     throw new ComputerUseError('steps 必须是非空数组。', 'invalid_argument')
   }
+  if (steps.length > MAX_BATCH_STEPS) {
+    throw new ComputerUseError(
+      `computer_batch 最多包含 ${MAX_BATCH_STEPS} 个基础动作。`,
+      'invalid_argument'
+    )
+  }
   const actions = []
+  let lastInput = false
   for (let index = 0; index < steps.length; index++) {
     const step = steps[index]
     if (!step || typeof step !== 'object' || Array.isArray(step)) {
@@ -308,14 +324,13 @@ function buildBatch(args) {
       ) {
         throw new ComputerUseError(`computer_batch 不能包含动作 ${part.kind}。`, 'invalid_argument')
       }
+      const isInput = part.kind === 'type' || part.kind === 'keys'
+      if (isInput && lastInput) {
+        actions.push({ kind: 'wait', args: { seconds: 0.4 } })
+      }
       actions.push(part)
+      lastInput = isInput
     }
-  }
-  if (actions.length > MAX_BATCH_STEPS) {
-    throw new ComputerUseError(
-      `computer_batch 最多包含 ${MAX_BATCH_STEPS} 个基础动作。`,
-      'invalid_argument'
-    )
   }
   if (actions.length === 1) return actions[0]
   return { kind: 'seq', args: { steps: actions } }

@@ -1,0 +1,24 @@
+[package]
+name = "anywhere-computer-linux"
+edition = "2021"
+license = "Apache-2.0"
+
+[[bin]]
+name = "anywhere-computer-agent"
+path = "src/main.rs"
+
+[dependencies]
+anywhere-computer-core = { path = "../../crates/agent" }
+serde_json = "1"
+x11rb = { version = "0.13.2", features = ["xtest", "xinput", "damage", "xfixes", "shape", "composite"] }
+xkeysym = "0.2"
+zbus = "5"
+signal-hook = "0.3"
+tiny-skia = { version = "0.11", default-features = false, features = ["std"] }
+cosmic-text = "0.14"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true

@@ -5,10 +5,8 @@ import { fileURLToPath } from 'node:url'
 import { getAgentExecutableName, getPlatformKey } from '../main/core/computerUse/platform.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const KALINO_REPOSITORY = process.env.KALINO_REPOSITORY || 'https://github.com/anycua/kalino.git'
-const KALINO_REF = process.env.KALINO_REF || 'afac2469e93d263cccbf63827c0ead33c3c7809b'
 const sourceDir = path.resolve(
-  process.env.KALINO_SOURCE_DIR || path.join(root, '.tmp', 'kalino-source')
+  process.env.COMPUTER_AGENT_SOURCE_DIR || path.join(root, 'native', 'computer-agent')
 )
 
 function run(command, args, options = {}) {
@@ -22,48 +20,32 @@ function run(command, args, options = {}) {
   }
 }
 
-function ensureSource() {
-  const hasSource =
-    fs.existsSync(path.join(sourceDir, 'client')) && fs.existsSync(path.join(sourceDir, 'crates'))
-  if (!hasSource) {
-    fs.mkdirSync(path.dirname(sourceDir), { recursive: true })
-    run('git', ['clone', '--filter=blob:none', '--no-checkout', KALINO_REPOSITORY, sourceDir])
-  }
-  run('git', ['-C', sourceDir, 'fetch', '--depth', '1', 'origin', KALINO_REF])
-  run('git', ['-C', sourceDir, 'checkout', '--detach', 'FETCH_HEAD'])
-}
-
 function buildAgent() {
   if (process.platform === 'win32') {
-    run('cargo', ['build', '--locked', '--release', '--manifest-path', 'client/win/Cargo.toml'], {
+    run('cargo', ['build', '--release', '--manifest-path', 'client/win/Cargo.toml'], {
       cwd: sourceDir
     })
-    return path.join(sourceDir, 'client', 'win', 'target', 'release', 'kalino-agent.exe')
+    return path.join(sourceDir, 'client', 'win', 'target', 'release', 'anywhere-computer-agent.exe')
   }
   if (process.platform === 'darwin') {
     run('swift', ['build', '-c', 'release', '--package-path', 'client/mac'], { cwd: sourceDir })
-    return path.join(sourceDir, 'client', 'mac', '.build', 'release', 'kalino-agent')
+    return path.join(sourceDir, 'client', 'mac', '.build', 'release', 'anywhere-computer-agent')
   }
   if (process.platform === 'linux') {
-    run('cargo', ['build', '--locked', '--release', '--manifest-path', 'client/linux/Cargo.toml'], {
+    run('cargo', ['build', '--release', '--manifest-path', 'client/linux/Cargo.toml'], {
       cwd: sourceDir
     })
-    return path.join(sourceDir, 'client', 'linux', 'target', 'release', 'kalino-agent')
+    return path.join(sourceDir, 'client', 'linux', 'target', 'release', 'anywhere-computer-agent')
   }
   throw new Error(`Unsupported platform: ${process.platform}`)
 }
 
-function copyThirdPartyNotices() {
+function copyThirdPartyLicense() {
   const destination = path.join(root, 'resources', 'computer-use')
   fs.mkdirSync(destination, { recursive: true })
-  for (const [sourceName, targetName] of [
-    ['LICENSE', 'KALINO-LICENSE.txt'],
-    ['NOTICE', 'KALINO-NOTICE.txt']
-  ]) {
-    const source = path.join(sourceDir, sourceName)
-    if (fs.existsSync(source)) {
-      fs.copyFileSync(source, path.join(destination, targetName))
-    }
+  const source = path.join(sourceDir, 'LICENSE')
+  if (fs.existsSync(source)) {
+    fs.copyFileSync(source, path.join(destination, 'THIRD_PARTY_LICENSE.txt'))
   }
 }
 
@@ -72,7 +54,9 @@ function main() {
   if (!platformKey) {
     throw new Error(`Unsupported platform/arch: ${process.platform}/${process.arch}`)
   }
-  ensureSource()
+  if (!fs.existsSync(sourceDir)) {
+    throw new Error(`Computer Use Agent source not found: ${sourceDir}`)
+  }
   const built = buildAgent()
   if (!fs.existsSync(built)) throw new Error(`Built agent not found: ${built}`)
   const destinationDir = path.join(root, 'resources', 'computer-use', platformKey)
@@ -84,12 +68,11 @@ function main() {
   } catch {
     // Windows 不需要 POSIX 可执行权限位。
   }
-  copyThirdPartyNotices()
+  copyThirdPartyLicense()
   const stat = fs.statSync(destination)
   console.log(
     `[computer-use] prepared ${platformKey}/${path.basename(destination)} (${stat.size} bytes)`
   )
-  console.log(`[computer-use] source ${sourceDir} @ ${KALINO_REF}`)
 }
 
 main()

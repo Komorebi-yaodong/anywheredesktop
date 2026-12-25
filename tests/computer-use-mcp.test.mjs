@@ -24,7 +24,7 @@ import { getComputerUseServer, getComputerUseTools } from '../main/core/computer
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-test('builtin computer use server is disabled by default and platform tools are filtered', () => {
+test('builtin computer use server is enabled by default and platform tools are filtered', () => {
   const server = getComputerUseServer()
   assert.equal(server.id, 'builtin_computer_use')
   assert.equal(server.isActive, true)
@@ -86,15 +86,13 @@ test('protocol converts mouse, keyboard, scroll and drag actions', () => {
     kind: 'keys',
     args: { combo: 'ctrl+s' }
   })
-  assert.deepEqual(buildActionForTool('computer_drag', { x1: 1, y1: 2, x2: 3, y2: 4 }), {
-    kind: 'seq',
-    args: {
-      steps: [
-        { kind: 'move', args: { x: 1, y: 2 } },
-        { kind: 'drag', args: { x: 3, y: 4 } }
-      ]
-    }
-  })
+  const drag = buildActionForTool('computer_drag', { x1: 1, y1: 2, x2: 3, y2: 4 })
+  assert.equal(drag.kind, 'seq')
+  assert.equal(drag.args.steps.length, 10)
+  assert.deepEqual(drag.args.steps[0], { kind: 'move', args: { x: 1, y: 2 } })
+  assert.deepEqual(drag.args.steps[1], { kind: 'mouse_down', args: { x: 1, y: 2 } })
+  assert.deepEqual(drag.args.steps[2], { kind: 'wait', args: { seconds: 0.05 } })
+  assert.deepEqual(drag.args.steps.at(-1), { kind: 'mouse_up', args: { x: 3, y: 4 } })
   const points = buildActionForTool('computer_drag', {
     points: [
       { x: 1, y: 2 },
@@ -104,6 +102,7 @@ test('protocol converts mouse, keyboard, scroll and drag actions', () => {
   })
   assert.equal(points.kind, 'seq')
   assert.equal(points.args.steps[1].kind, 'mouse_down')
+  assert.equal(points.args.steps[2].kind, 'wait')
   assert.equal(points.args.steps.at(-1).kind, 'mouse_up')
   assert.deepEqual(buildActionForTool('computer_open_app', { name: 'notepad' }), {
     kind: 'activate_app',
@@ -127,7 +126,19 @@ test('batch flattens actions and rejects nested or unsupported tools', () => {
     ]
   })
   assert.equal(action.kind, 'seq')
-  assert.equal(action.args.steps.length, 4)
+  assert.equal(action.args.steps.length, 12)
+  const typed = buildActionForTool('computer_batch', {
+    steps: [
+      { tool: 'computer_type', args: { text: 'A' } },
+      { tool: 'computer_key', args: { keys: 'enter' } },
+      { tool: 'computer_type', args: { text: 'B' } }
+    ]
+  })
+  assert.deepEqual(
+    typed.args.steps.map((step) => step.kind),
+    ['type', 'wait', 'keys', 'wait', 'type']
+  )
+  assert.deepEqual(typed.args.steps[1], { kind: 'wait', args: { seconds: 0.4 } })
   assert.throws(
     () =>
       buildActionForTool('computer_batch', {
@@ -189,7 +200,7 @@ test('platform capabilities and binary resolution report Wayland and missing bin
     assert.equal(missing.found, false)
     const targetDir = path.join(tempDir, 'resources', 'computer-use', 'win-x64')
     fs.mkdirSync(targetDir, { recursive: true })
-    const target = path.join(targetDir, 'kalino-agent.exe')
+    const target = path.join(targetDir, 'anywhere-computer-agent.exe')
     fs.writeFileSync(target, 'fake')
     const found = resolveAgentBinary({
       platform: 'win32',

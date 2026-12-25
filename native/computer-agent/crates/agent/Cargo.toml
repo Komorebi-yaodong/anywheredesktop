@@ -1,0 +1,15 @@
+[package]
+name = "anywhere-computer-core"
+edition = "2021"
+license = "Apache-2.0"
+description = "The shared hands and eyes of the AnywhereComputer core: a small HTTP server on the loopback address"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+png = "0.18"
+jpeg-encoder = "0.7"
+crc32fast = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+iana-time-zone = "0.1"
+getrandom = "0.4"
+tiny-skia = { version = "0.11", default-features = false, features = ["std"] }

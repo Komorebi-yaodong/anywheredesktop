@@ -12,7 +12,7 @@ export function getPlatformKey(platform = process.platform, arch = process.arch)
 }
 
 export function getAgentExecutableName(platform = process.platform) {
-  return platform === 'win32' ? 'kalino-agent.exe' : 'kalino-agent'
+  return platform === 'win32' ? 'anywhere-computer-agent.exe' : 'anywhere-computer-agent'
 }
 
 export function isWaylandSession(platform = process.platform, env = process.env) {
@@ -88,10 +88,10 @@ export function resolveAgentBinary({
   if (!platformKey) {
     reason =
       platform === 'darwin' && arch !== 'arm64'
-        ? '当前 macOS Kalino Agent 仅提供 Apple Silicon（arm64）构建，暂不支持 Intel Mac。'
+        ? '当前 macOS Computer Use Agent 仅提供 Apple Silicon（arm64）构建，暂不支持 Intel Mac。'
         : `不支持的平台/架构组合：${platform}/${arch}`
   } else if (!foundPath) {
-    reason = `未找到 Kalino Agent 可执行文件，期望路径：${unique.join(' 或 ') || '(无)'}`
+    reason = `未找到 Computer Use Agent 可执行文件，期望路径：${unique.join(' 或 ') || '(无)'}`
   }
   return {
     platform,

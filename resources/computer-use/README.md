@@ -1,15 +1,15 @@
-﻿# Computer Use Agents
+# Computer Use Agents
 
-This folder contains platform-specific Kalino Agent binaries used by the built-in MCP server `builtin_computer_use`.
+This folder contains the platform-specific native Computer Use Agent binaries used by the built-in MCP server `builtin_computer_use`.
 
 Expected layout:
 
 ```text
 resources/computer-use/
-├── win-x64/kalino-agent.exe
-├── darwin-arm64/kalino-agent
-├── linux-x64/kalino-agent
-└── linux-arm64/kalino-agent
+├── win-x64/anywhere-computer-agent.exe
+├── darwin-arm64/anywhere-computer-agent
+├── linux-x64/anywhere-computer-agent
+└── linux-arm64/anywhere-computer-agent
 ```
 
 Run the prepare script on the target platform before packaging:
@@ -18,6 +18,6 @@ Run the prepare script on the target platform before packaging:
 pnpm run prepare:computer-use-agent
 ```
 
-The script clones the pinned Kalino source into `.tmp/kalino-source`, builds the native agent for the current platform, and copies the binary here. In release CI, the same script runs on each platform runner before Electron packaging.
+The script builds the vendored native agent from `native/computer-agent` for the current platform and copies the binary here. In release CI, the same script runs on each platform runner before Electron packaging.
 
-Kalino is licensed under Apache-2.0. See `KALINO-LICENSE.txt` and `KALINO-NOTICE.txt` when present.
+The native agent runs in headless mode and does not create chat panels, overlays, tray icons, or menu bar items. Third-party license information is available in `THIRD_PARTY_LICENSE.txt`.

@@ -142,8 +142,6 @@ jobs:
 
       - name: Prepare Computer Use Agent
         run: pnpm run prepare:computer-use-agent
-        env:
-          KALINO_REF: afac2469e93d263cccbf63827c0ead33c3c7809b
 
       - name: Verify build icon assets
         shell: bash
@@ -265,8 +263,6 @@ jobs:
 
       - name: Prepare Computer Use Agent
         run: pnpm run prepare:computer-use-agent
-        env:
-          KALINO_REF: afac2469e93d263cccbf63827c0ead33c3c7809b
 
       - name: Verify build icon assets
         shell: bash

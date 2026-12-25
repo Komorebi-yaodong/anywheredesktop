@@ -248,3 +248,4 @@ public final class MacDesktop: Desktop {
         exit(0)
     }
 }
+#endif

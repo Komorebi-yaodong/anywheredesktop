@@ -96,9 +96,9 @@ fn face(p: &mut Pixmap, x: i32, y: i32, user: bool) {
         rounded(p, x + 6, y + 17, 18, 8, 4, 0x47699e);
     } else {
         rounded(p, x, y, 30, 30, 10, INK);
-        let anywhere-computer = mark::shape(22, 22, &Pose::default());
-        for (i, &cover) in anywhere-computer.cover.iter().enumerate() {
-            let (u, v) = (i as i32 % anywhere-computer.w, i as i32 / anywhere-computer.w);
+        let mark_shape = mark::shape(22, 22, &Pose::default());
+        for (i, &cover) in mark_shape.cover.iter().enumerate() {
+            let (u, v) = (i as i32 % mark_shape.w, i as i32 / mark_shape.w);
             put(p.data_mut(), width, x + 4 + u, y + 4 + v, WHITE, cover);
         }
     }

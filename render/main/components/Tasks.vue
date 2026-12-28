@@ -860,7 +860,7 @@ async function openTaskChat(logFile, conversationId = '') {
                                     <div class="task-card-body">
                                         <el-row :gutter="20">
                                             <el-col :span="24" style="margin-bottom: 15px;">
-                                                <el-radio-group :model-value="selectedTask.triggerType"
+                                                <el-radio-group :disabled="!!selectedTask.qqBot" :model-value="selectedTask.triggerType"
                                                     class="trigger-type-group"
                                                     @change="changeTriggerType">
                                                     <el-radio-button value="single">{{ t('tasks.triggerSingle')
@@ -1039,13 +1039,13 @@ async function openTaskChat(logFile, conversationId = '') {
                                     </div>
                                     <div class="task-card-body">
                                         <el-form-item label="目标类型">
-                                            <el-radio-group :model-value="taskTargetType" @change="changeTaskTarget">
+                                            <el-radio-group :disabled="!!selectedTask.qqBot" :model-value="taskTargetType" @change="changeTaskTarget">
                                                 <el-radio-button value="agent">智能体</el-radio-button>
                                                 <el-radio-button value="conversation" :disabled="!currentConfig.webdav?.localChatPath">本地会话</el-radio-button>
                                             </el-radio-group>
                                         </el-form-item>
                                         <el-form-item v-if="taskTargetType === 'conversation'" label="目标会话（需开启本地存储）">
-                                            <el-select v-model="selectedTask.conversationId" filterable :disabled="!currentConfig.webdav?.localChatPath" @visible-change="val => val && refreshTaskConversationOptions()" @change="val => saveTaskSetting('conversationId', val)" style="width: 100%;">
+                                            <el-select v-model="selectedTask.conversationId" filterable :disabled="!!selectedTask.qqBot || !currentConfig.webdav?.localChatPath" @visible-change="val => val && refreshTaskConversationOptions()" @change="val => saveTaskSetting('conversationId', val)" style="width: 100%;">
                                                 <el-option v-for="item in taskConversationOptions" :key="item.value" :label="item.label" :value="item.value" />
                                             </el-select>
                                         </el-form-item>

@@ -158,6 +158,8 @@ async function settingsRequest(event, token, timeoutMs, work) {
 }
 
 export function registerIpcHandlers({
+  robots,
+  getAgentChatMetadata,
   openWindow,
   showMainWindow,
   hideMainWindow,
@@ -210,6 +212,26 @@ export function registerIpcHandlers({
   })
 
 
+
+  handleInvoke('robots:manage', async (event, action, input) => {
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+        event.sender !== getWindowByRef('main')?.webContents) throw new Error('仅限主控台操作')
+    return robots.manage(action, input)
+  })
+
+  async function botRequest(event, name, args, signal) {
+    const frame = event.senderFrame
+    const ref = getWindowRefByWebContentsId(event.sender.id)
+    if (!ref || !frame || frame !== event.sender.mainFrame) throw new Error('无效会话窗口')
+    const root = (await dataApi.getConfig()).config.webdav?.localChatPath
+    signal?.throwIfAborted()
+    if (event.sender.isDestroyed() || frame !== event.sender.mainFrame || getWindowByRef(ref)?.webContents !== event.sender) throw new Error('会话已关闭')
+    const {conversationId} = getAgentChatMetadata(ref, root)
+    if (!name) return robots.tools(conversationId, root)
+    const result = await robots.invoke(conversationId, root, name, args)
+    return JSON.stringify([{type: 'text', text: JSON.stringify(result)}])
+  }
+  handleInvoke('robots:tools', event => botRequest(event))
 
   handleInvoke('remote:controlledSessions', async (event, input = {}) => {
     const sender = listWindows().find(item => item.id === getWindowRefByWebContentsId(event.sender.id))
@@ -1081,6 +1103,7 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
   )
 
   handleInvoke('mcp:invokeTool', async (event, toolName = '', toolArgs = {}, context = null) => {
+    if (/^qq_[a-f0-9]{32}_/.test(toolName)) return await botRequest(event, toolName, toolArgs)
     return mcpApi.invokeMcpTool(toolName, toolArgs, null, bindSubAgentImageCodec(event, context, getWindowRefByWebContentsId))
   })
 
@@ -1115,6 +1138,7 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
     }
 
     try {
+      if (/^qq_[a-f0-9]{32}_/.test(toolName)) return await botRequest(event, toolName, toolArgs, controller.signal)
       return await mcpApi.invokeMcpTool(toolName, toolArgs, controller.signal, nextContext)
     } catch (error) {
       if (error?.name === 'AbortError') {

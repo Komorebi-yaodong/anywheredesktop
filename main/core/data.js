@@ -1775,6 +1775,26 @@ export async function getSchedulerTasks() {
   return tasks
 }
 
+// Both heartbeat editors share the normal task document and device grants.
+export async function mutateBotTasks(change) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const existing = await dbGet(TASKS_DOC_ID)
+    if (!existing?.ok) throw new Error('无法读取任务配置')
+    const tasks = existing.doc.data
+    reconcileTaskDeviceStates(tasks)
+    change(tasks)
+    const stored = serializeTasksForSharedStorage(tasks)
+    const result = await dbPut({...existing.doc, data: stored})
+    if (result.ok) {
+      updateWorkspaceRevision('tasks', [stored])
+      await notifyConfigUpdated()
+      return
+    }
+    if (result.error !== 'conflict') break
+  }
+  throw new Error('任务配置保存失败，请刷新重试')
+}
+
 export async function getScriptTask(id) {
   const task = await getDocumentItem(TASKS_DOC_ID, id)
   if (!task || typeof task !== 'object') return null

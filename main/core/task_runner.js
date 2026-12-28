@@ -41,6 +41,13 @@ export async function runTaskById({ taskId = '', dataApi, openWindow, scriptEven
   }
 
 
+  if (task.qqBot) {
+    const bot = task.qqBot
+    if (!bot.conversationId || task.conversationId !== bot.conversationId || task.promptKey ||
+        ![`task_bot_${bot.id}`, `task_qq_${bot.id}`].includes(normalizedTaskId)) {
+      return {success: false, reason: 'bot_binding_mismatch', taskId: normalizedTaskId}
+    }
+  }
   const deviceState = reconcileTaskDeviceState(task)
   const manualScript = task.triggerType === 'script' && scriptEvent?.manual === true
   if (!deviceState.enabled && !manualScript) {
@@ -66,6 +73,10 @@ export async function runTaskById({ taskId = '', dataApi, openWindow, scriptEven
   if (task.promptKey === '' && !task.conversationId) return {success: false, reason: 'task_conversation_required', taskId: normalizedTaskId}
   if (task.conversationId) {
     if (task.promptKey) return {success: false, reason: 'task_target_conflict', taskId: normalizedTaskId}
+    if (task.qqBot) {
+      const label = `QQ ${task.qqBot.name} (App ID ${task.qqBot.appId}, qq_${task.qqBot.id}_)`
+      task = {...task, description: String(task.description || '').replaceAll('{bot}', () => label)}
+    }
     const dirPath = fullConfig.webdav?.localChatPath
     if (!dirPath) return {success: false, reason: 'task_local_storage_required', taskId: normalizedTaskId}
     try {

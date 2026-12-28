@@ -1260,6 +1260,26 @@ const deleteVoice = (voiceToDelete) => {
   }
 };
 
+const robotSync = ref({visible:false,busy:false,items:[],action:'upload',id:''})
+async function openRobotSync(action) {
+  try {
+    const items = await window.api.robots('list')
+    if (!items.length) return ElMessage.info('请先添加机器人')
+    robotSync.value = {visible:true,busy:false,items,action,id:items[0].id}
+  } catch (error) {ElMessage.error(error.message)}
+}
+async function syncRobotMessages() {
+  const state = robotSync.value
+  if (state.busy) return
+  state.busy = true
+  try {
+    const {count} = await window.api.robots(state.action,{id:state.id})
+    ElMessage.success(`${state.action === 'upload' ? '已备份' : '已合并新增'} ${count} 条消息`)
+    state.visible = false
+  } catch (error) {ElMessage.error(error.message)}
+  finally {state.busy = false}
+}
+
 async function backupToWebdav() {
   if (!currentConfig.value) return;
   const { url } = getWebdavConfig();
@@ -2289,6 +2309,14 @@ async function pullSelectedCloudSkillsToLocal() {
                       </div>
                     </div>
 
+                    <div class="setting-option-item">
+                      <div class="setting-text-content"><span class="setting-option-label">机器人消息 WebDAV</span></div>
+                      <div class="webdav-actions" style="display:flex;gap:12px">
+                        <el-button plain :icon="Upload" @click="openRobotSync('upload')">同步到 WebDAV</el-button>
+                        <el-button plain :icon="FolderOpened" @click="openRobotSync('download')">合并到本地</el-button>
+                      </div>
+                    </div>
+
                     <div class="setting-option-item no-border">
                       <div class="setting-text-content">
                         <span class="setting-option-label">{{ t('setting.webdav.backupRestoreTitle') }}</span>
@@ -2335,7 +2363,15 @@ async function pullSelectedCloudSkillsToLocal() {
       </template>
     </el-dialog>
 
-<el-dialog v-model="skillWebdavDialogVisible" title="同步 Skill 到 WebDAV" width="620px" top="4vh" :close-on-click-modal="false" class="skill-webdav-sync-dialog">
+<el-dialog v-model="robotSync.visible" title="机器人消息 WebDAV" width="min(420px,90vw)" :close-on-click-modal="false" :show-close="!robotSync.busy" :close-on-press-escape="!robotSync.busy">
+      <el-select v-model="robotSync.id" :disabled="robotSync.busy">
+        <el-option v-for="bot in robotSync.items" :key="bot.id" :value="bot.id" :label="`${bot.name} · ${bot.appId}`" />
+      </el-select>
+      <template #footer><el-button :disabled="robotSync.busy" @click="robotSync.visible = false">取消</el-button>
+        <el-button type="primary" :loading="robotSync.busy" @click="syncRobotMessages">{{ robotSync.action === 'upload' ? '覆盖云端备份' : '合并到本地' }}</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="skillWebdavDialogVisible" title="同步 Skill 到 WebDAV" width="620px" top="4vh" :close-on-click-modal="false" class="skill-webdav-sync-dialog">
       <div class="selectable-toolbar">
         <span class="selectable-count">已选 {{ skillWebdavSyncSelection.length }} / {{ (currentConfig.__localSkillCandidates || []).length }}</span>
         <div class="selectable-actions">

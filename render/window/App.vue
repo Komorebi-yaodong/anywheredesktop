@@ -10498,6 +10498,10 @@ const getRequestMcpTools = async () => {
       : tool);
   }
   const tools = [...openaiFormattedTools.value];
+  if (window.api?.robotTools && currentConversationStorage.value?.storageMode === 'local') {
+    const scoped = await window.api.robotTools().catch(() => []);
+    tools.push(...scoped);
+  }
   if (!sessionMcpServerIds.value.includes('builtin_superagent') || !builtinAgentListToolName.value) return tools;
   const storage = currentConversationStorage.value;
   const conversationId = typeof storage?.conversationId === 'string' ? storage.conversationId.trim() : '';

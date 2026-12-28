@@ -19,6 +19,7 @@
 import path from 'node:path'
 import { app, Menu, Tray, nativeTheme, nativeImage, powerMonitor, BrowserWindow, safeStorage, dialog } from 'electron'
 import { electronApp, optimizer } from '@electron-toolkit/utils'
+import { createBots } from './core/bots/service.js'
 import { registerIpcHandlers } from './ipcHandler.js'
 import { createMacWindowActivation } from './core/macWindowActivation.js'
 import { isConversationHidden, trayConversationEntries } from './core/conversationVisibility.js'
@@ -30,6 +31,7 @@ import {
   listWindows,
   getWindowByRef,
   getWindowRefByWebContentsId,
+  getAgentChatMetadata,
   waitForWindowReady,
   minimizeWindow,
   maximizeOrRestoreWindow,
@@ -103,6 +105,7 @@ let trayConversationIcons = null
 let appQuitStarted = false
 let configurationBackups = null
 let scriptService = null
+let robots = null
 
 let remoteShutdownPromise = null
 let remoteShutdownCompleted = false
@@ -754,6 +757,7 @@ async function triggerPromptShortcut(promptKey = '') {
 function beginAppQuit() {
   stopTaskScheduler()
   scriptService?.stop()
+  robots?.stop()
   if (appQuitStarted) return remoteShutdownPromise
   appQuitStarted = true
   configurationBackups?.stop()
@@ -992,13 +996,18 @@ app.whenReady().then(async () => {
 
     // data.js emits both channels for renderer compatibility. Runtime side effects must run once.
     if (channel === 'window:configUpdated') {
+      robots?.refresh().catch(() => console.warn('[robots] 本机机器人刷新失败'))
       syncDesktopRuntimeFromConfig().catch((error) => {
         console.error('desktop-runtime:resync-failed', error)
       })
     }
   })
 
+  robots = createBots({directory: path.join(app.getPath('userData'), 'bots'), safeStorage,
+    data: dataApi, conversations: conversationApi, dav: webdavApi})
   registerIpcHandlers({
+    robots,
+    getAgentChatMetadata,
     openWindow,
     showMainWindow,
     hideMainWindow,
@@ -1053,6 +1062,8 @@ app.whenReady().then(async () => {
   systemApi.startClipboardWatcher()
 
   const initialRuntime = await syncDesktopRuntimeFromConfig()
+  const refreshBots = () => robots.refresh().catch(() => console.warn('[robots] 本机机器人加载失败'))
+  await refreshBots()
   configurationBackups = createDatabaseBackupScheduler({ userDataPath: app.getPath('userData') })
   configurationBackups.start()
   powerMonitor.on('resume', () => {
@@ -1066,6 +1077,7 @@ app.whenReady().then(async () => {
       safeStorage,
       fetch: fetchWithProxy,
       userAgentHeader: BRIDGE_UA_HEADER,
+      botPending: (id, task) => robots.pending(id, task),
       confirmDeleted: dataApi.isTaskDeleted,
       recordRun: (id, revision, at) => dataApi.recordTaskSchedulerRuns([[id, {
         lastRunTime: at, lastRunSlotKey: `script:${at}`, scriptRevision: revision

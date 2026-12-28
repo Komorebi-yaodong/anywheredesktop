@@ -70,6 +70,7 @@ const api = {
   
   getAppVersion: () => invokeOrThrow('app:getVersion'),
   // ===== Remote v2: management-only surface. No gateway/device private key is exposed. =====
+  robots: (action, input = {}) => invokeOrThrow('robots:manage', action, toPlainPayload(input)),
   getRemoteStatus: () => invokeOrThrow('remote:getStatus'),
 
   saveAndConfigureRemote: (settings = {}) =>

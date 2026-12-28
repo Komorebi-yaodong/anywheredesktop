@@ -236,6 +236,7 @@ export function createScriptTasks({
     const time = now()
     const input = {
       task: { id, name: task.name },
+      ...(task.qqBot ? {bot: api.botPending?.(id, task)} : {}),
       now: time,
       state: record.state ?? {},
       firstRun: !Object.hasOwn(record, 'state'),

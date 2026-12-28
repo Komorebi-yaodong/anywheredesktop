@@ -148,7 +148,11 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
     defaultTaskModel: '0|test',
     providers: { 0: { model: ['test'] } },
     prompts: { __DEFAULT__: { prompt: 'test', model: '0|test', enable: true, showMode: 'window' } },
-    tasks: {}
+    tasks: {},
+    mcpServers: {
+      builtin_time: { type: 'builtin', isActive: true },
+      builtin_filesystem: { type: 'builtin', isActive: true }
+    }
   }
   const data = {
     async getConfig() {
@@ -195,12 +199,15 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
     assert.equal(first.avatar, 'https://q.qlogo.cn/a')
     assert.equal(config.tasks['task_bot_' + first.id].name, '大肥鱼-机器人心跳')
     assert.equal(config.tasks['task_qq_' + first.id].name, '大肥鱼-QQ心跳')
-    assert.equal(
-      config.tasks['task_qq_' + first.id].script,
-      "async function main(ctx) {\n  const unread = ctx.bot?.count || 0\n  return {trigger: unread > 0, data: {count: unread}, message: '待处理：' + unread}\n}"
-    )
-    assert.equal(config.tasks['task_bot_' + first.id].description, DEFAULT_BOT_BEAT_PROMPT)
+    assert.match(config.tasks['task_qq_' + first.id].script, /QQ 有新消息：/)
+    assert.match(config.tasks['task_qq_' + first.id].script, /ctx\.bot\?\.sessions/)
+    const expectedBeat = DEFAULT_BOT_BEAT_PROMPT.replaceAll('{tz}', 'Asia/Shanghai')
+      .replaceAll('{memory_dir}', path.join(botsDir, first.id, 'memory'))
+      .replaceAll('{state_file}', path.join(botsDir, first.id, 'router_state.json'))
+    assert.equal(config.tasks['task_bot_' + first.id].description, expectedBeat)
     assert.equal(config.tasks['task_qq_' + first.id].description, DEFAULT_QQ_HEARTBEAT_PROMPT)
+    assert.ok(config.tasks['task_bot_' + first.id].extraMcp.includes('builtin_time'))
+    assert.ok(config.tasks['task_bot_' + first.id].extraMcp.includes('builtin_filesystem'))
     const created = config.tasks['task_bot_' + first.id].conversationId
     assert.ok(await conversationExists({ dirPath: root, conversationId: created }))
     assert.equal(JSON.stringify(config).includes('secret-a'), false)
@@ -223,10 +230,14 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
       /未绑定/
     )
     const oldClient = Client.instances[0]
-    oldClient.receive(incoming('one'))
+    oldClient.receive({ ...incoming('one'), from: { id: 'u1', name: 'Komorebi' } })
     assert.equal(
       service.pending('task_qq_' + first.id, config.tasks['task_qq_' + first.id]).count,
       1
+    )
+    assert.equal(
+      service.pending('task_qq_' + first.id, config.tasks['task_qq_' + first.id]).sessions[0].name,
+      'Komorebi'
     )
     assert.equal(await service.manage('upload', { id: first.id }).then((result) => result.count), 1)
     assert.equal(

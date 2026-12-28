@@ -1,7 +1,14 @@
 import { scriptRevision } from './scriptTriggerRuntime.js'
 import { reconcileTaskDeviceState } from './task_devices.js'
 
-export async function runTaskById({ taskId = '', dataApi, openWindow, scriptEvent, runConversation = async input => (await import('../windowManager.js')).runTaskInConversation(input) } = {}) {
+export async function runTaskById({
+  taskId = '',
+  dataApi,
+  openWindow,
+  scriptEvent,
+  runConversation = async (input) =>
+    (await import('../windowManager.js')).runTaskInConversation(input)
+} = {}) {
   const normalizedTaskId = typeof taskId === 'string' ? taskId.trim() : ''
   if (!normalizedTaskId) {
     return {
@@ -40,12 +47,15 @@ export async function runTaskById({ taskId = '', dataApi, openWindow, scriptEven
     }
   }
 
-
   if (task.qqBot) {
     const bot = task.qqBot
-    if (!bot.conversationId || task.conversationId !== bot.conversationId || task.promptKey ||
-        ![`task_bot_${bot.id}`, `task_qq_${bot.id}`].includes(normalizedTaskId)) {
-      return {success: false, reason: 'bot_binding_mismatch', taskId: normalizedTaskId}
+    if (
+      !bot.conversationId ||
+      task.conversationId !== bot.conversationId ||
+      task.promptKey ||
+      ![`task_bot_${bot.id}`, `task_qq_${bot.id}`].includes(normalizedTaskId)
+    ) {
+      return { success: false, reason: 'bot_binding_mismatch', taskId: normalizedTaskId }
     }
   }
   const deviceState = reconcileTaskDeviceState(task)
@@ -60,34 +70,67 @@ export async function runTaskById({ taskId = '', dataApi, openWindow, scriptEven
 
   // No raw template or script code may be dispatched by a manual/ordinary run.
   if (task.triggerType === 'script' || scriptEvent) {
-    if (!scriptEvent || task.triggerType !== 'script' || scriptRevision(task) !== scriptEvent.revision) {
+    if (
+      !scriptEvent ||
+      task.triggerType !== 'script' ||
+      scriptRevision(task) !== scriptEvent.revision
+    ) {
       return { success: false, reason: 'script_check_required' }
     }
     task = { ...task, description: scriptEvent.prompt, scriptEventId: scriptEvent.eventId }
     delete task.script
   } else if (task.script !== undefined) {
-    task = {...task}
+    task = { ...task }
     delete task.script
   }
 
-  if (task.promptKey === '' && !task.conversationId) return {success: false, reason: 'task_conversation_required', taskId: normalizedTaskId}
+  if (task.promptKey === '' && !task.conversationId)
+    return { success: false, reason: 'task_conversation_required', taskId: normalizedTaskId }
   if (task.conversationId) {
-    if (task.promptKey) return {success: false, reason: 'task_target_conflict', taskId: normalizedTaskId}
+    if (task.promptKey)
+      return { success: false, reason: 'task_target_conflict', taskId: normalizedTaskId }
     if (task.qqBot) {
-      const label = `QQ ${task.qqBot.name} (App ID ${task.qqBot.appId}, qq_${task.qqBot.id}_)`
-      task = {...task, description: String(task.description || '').replaceAll('{bot}', () => label)}
+      const toolPrefix = `qq_${String(task.qqBot.id).replaceAll('-', '')}_`
+      const label = `QQ ${task.qqBot.name} (App ID ${task.qqBot.appId}, ${toolPrefix})`
+      const description = String(task.description || '')
+        .replaceAll('{bot}', () => label)
+        .replace(
+          /\bqq_(status|get_capabilities|list_sessions|get_messages|get_session_messages|get_session_history|ack_message|get_profiles|get_profile|get_info|upload_media|send_message|get_send_result)\b/g,
+          (_, name) => toolPrefix + name
+        )
+      task = { ...task, description }
     }
     const dirPath = fullConfig.webdav?.localChatPath
-    if (!dirPath) return {success: false, reason: 'task_local_storage_required', taskId: normalizedTaskId}
+    if (!dirPath)
+      return { success: false, reason: 'task_local_storage_required', taskId: normalizedTaskId }
     try {
-      const result = await runConversation({dirPath, conversationId: task.conversationId,
-        taskConfig: {...task, id: normalizedTaskId}, payload: task.description || ''})
-      return {success: result?.ok === true, reason: result?.reason, taskId: normalizedTaskId, target: result?.id, result}
-    } catch (error) {return {success: false, reason: error?.message || 'task_conversation_failed', taskId: normalizedTaskId}}
+      const result = await runConversation({
+        dirPath,
+        conversationId: task.conversationId,
+        taskConfig: { ...task, id: normalizedTaskId },
+        payload: task.description || ''
+      })
+      return {
+        success: result?.ok === true,
+        reason: result?.reason,
+        taskId: normalizedTaskId,
+        target: result?.id,
+        result
+      }
+    } catch (error) {
+      return {
+        success: false,
+        reason: error?.message || 'task_conversation_failed',
+        taskId: normalizedTaskId
+      }
+    }
   }
 
-  const promptKey = typeof task.promptKey === 'string' && task.promptKey ? task.promptKey : '__DEFAULT__'
-  const modelRoute = ['superior', 'general', 'fast'].includes(task?.modelRoute) ? task.modelRoute : 'general'
+  const promptKey =
+    typeof task.promptKey === 'string' && task.promptKey ? task.promptKey : '__DEFAULT__'
+  const modelRoute = ['superior', 'general', 'fast'].includes(task?.modelRoute)
+    ? task.modelRoute
+    : 'general'
   const tempPromptConfig =
     promptKey === '__DEFAULT__'
       ? {

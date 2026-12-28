@@ -14,8 +14,19 @@ import {
 } from '../../../shared/qqBotDefaults.js'
 
 const pollScript = `async function main(ctx) {
-  const unread = ctx.bot?.count || 0
-  return {trigger: unread > 0, data: {count: unread}, message: '待处理：' + unread}
+  const sessions = ctx.bot?.sessions || []
+  const prev = ctx.state?.seq || {}
+  const cur = {}
+  const changed = []
+  for (const item of sessions) {
+    cur[item.id] = item.last_seq
+    if (prev[item.id] === undefined || item.last_seq > prev[item.id]) changed.push(item)
+  }
+  const nextState = {seq: cur, at: new Date().toISOString()}
+  if (!changed.length) return {trigger: false, nextState, message: '无新消息'}
+  const parts = changed.map(item => item.name + ' ' + (item.scene === 'group' ? '群聊' : '私聊'))
+  const summary = 'QQ 有新消息：' + parts.map((label, i) => label + ' seq 到 ' + changed[i].last_seq).join('；')
+  return {trigger: true, data: {text: summary, changed, count: changed.length}, nextState, message: summary}
 }`
 const pollId = (id) => `task_qq_${id}`
 const beatId = (id) => `task_bot_${id}`
@@ -25,6 +36,24 @@ function bounded(value, min, max) {
   if (!Number.isInteger(value) || value < min || value > max)
     throw new Error(`请输入 ${min} 到 ${max} 的整数`)
   return value
+}
+function resolvePrompt(text, input = {}) {
+  return String(text || '')
+    .replaceAll('{tz}', input.timezone || 'Asia/Shanghai')
+    .replaceAll('{memory_dir}', input.memoryDir || '{memory_dir}')
+    .replaceAll('{state_file}', input.stateFile || '{state_file}')
+}
+function legacyBeatPrompt(text) {
+  return (
+    text.startsWith('检查待处理的 QQ 消息和已有待办') || text.startsWith('你是 {bot} 的值守助手')
+  )
+}
+function botPromptPaths(directory, id) {
+  return {
+    timezone: 'Asia/Shanghai',
+    memoryDir: path.join(directory, id, 'memory'),
+    stateFile: path.join(directory, id, 'router_state.json')
+  }
 }
 function profile(user) {
   const avatar = String(user?.avatar || '').replace(/^http:/i, 'https:')
@@ -83,7 +112,7 @@ export function updatePair(tasks, bot, input) {
             scriptCooldownSeconds: 150
           }
         : {}),
-      extraMcp: [],
+      extraMcp: [...(input.extraMcp || [])],
       extraSkills: [],
       autoClose: false,
       autoSave: true,
@@ -100,14 +129,21 @@ export function updatePair(tasks, bot, input) {
     task.qqBot = bot
     task.conversationId = bot.conversationId
     task.promptKey = ''
+    if ((!Array.isArray(task.extraMcp) || task.extraMcp.length === 0) && input.extraMcp?.length)
+      task.extraMcp = [...input.extraMcp]
     const prompt = (qq ? input.qqPrompt : input.prompt)?.trim()
     const defaultPrompt = qq ? DEFAULT_QQ_HEARTBEAT_PROMPT : DEFAULT_BOT_BEAT_PROMPT
     const legacyPrompt = qq
       ? 'QQ 有 {{script.count}} 条待处理消息。'
       : '检查待处理的 QQ 消息和已有待办，无事不打扰。'
-    if (prompt) task.description = prompt
-    else if (!old || !task.description || task.description.startsWith(legacyPrompt))
-      task.description = defaultPrompt
+    if (prompt) task.description = resolvePrompt(prompt, input)
+    else if (
+      !old ||
+      !task.description ||
+      task.description.startsWith(legacyPrompt) ||
+      (!qq && legacyBeatPrompt(task.description))
+    )
+      task.description = resolvePrompt(defaultPrompt, input)
     if (qq) {
       task.scriptIntervalSeconds = bounded(
         input.seconds ?? task.scriptIntervalSeconds ?? 10,
@@ -244,12 +280,14 @@ export function createBots({
         cooldown: poll?.scriptCooldownSeconds ?? 150,
         enabled: beat?.enabled ?? true,
         qqEnabled: poll?.enabled ?? true,
-        prompt: beat?.description?.startsWith('检查待处理的 QQ 消息和已有待办')
-          ? DEFAULT_BOT_BEAT_PROMPT
-          : beat?.description || DEFAULT_BOT_BEAT_PROMPT,
-        qqPrompt: poll?.description?.startsWith('QQ 有 {{script.count}} 条待处理消息。')
-          ? DEFAULT_QQ_HEARTBEAT_PROMPT
-          : poll?.description || DEFAULT_QQ_HEARTBEAT_PROMPT,
+        prompt:
+          !beat?.description || legacyBeatPrompt(beat.description)
+            ? resolvePrompt(DEFAULT_BOT_BEAT_PROMPT, botPromptPaths(directory, bot.id))
+            : beat.description,
+        qqPrompt:
+          !poll?.description || poll.description.startsWith('QQ 有 {{script.count}} 条待处理消息。')
+            ? DEFAULT_QQ_HEARTBEAT_PROMPT
+            : poll.description,
         beatName: beat?.name,
         qqName: poll?.name,
         cron: poll?.scriptCron || '',
@@ -333,7 +371,15 @@ export function createBots({
         avatar: info.avatar || (old?.appId === appId ? old.avatar : ''),
         conversationId
       }
-      updatePair(structuredClone(config.tasks), bot, input)
+      const paths = botPromptPaths(directory, id)
+      const taskInput = {
+        ...input,
+        ...paths,
+        extraMcp: Object.entries(config.mcpServers || {})
+          .filter(([, server]) => server?.type === 'builtin' && server.isActive !== false)
+          .map(([serverId]) => serverId)
+      }
+      updatePair(structuredClone(config.tasks), bot, taskInput)
       if (!conversationId) {
         const model = agent.model || data.resolveDefaultAssistantModel(config)
         if (!model) throw new Error('请先配置模型')
@@ -365,9 +411,15 @@ export function createBots({
         pending = null
       }
       const before = secrets
+      await fs.mkdir(paths.memoryDir, { recursive: true })
+      try {
+        await fs.writeFile(paths.stateFile, '{}\n', { flag: 'wx' })
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error
+      }
       await persist({ ...secrets, [id]: encrypt({ appId, conversationId, root, secret }) })
       try {
-        await data.mutateBotTasks((tasks) => updatePair(tasks, bot, input))
+        await data.mutateBotTasks((tasks) => updatePair(tasks, bot, taskInput))
       } catch (error) {
         await persist(before)
         throw error
@@ -468,7 +520,7 @@ export function createBots({
         task.conversationId === entry.bot.conversationId &&
         task.qqBot.appId === entry.bot.appId
       )
-        return entry.store.pending()
+        return { ...entry.store.pending(), sessions: entry.store.sessions() }
     },
     stop() {
       stopped = true

@@ -88,12 +88,27 @@ export class Messages {
   }
 
   sessions() {
-    return this.db
+    const rows = this.db
       .prepare(
         `SELECT scene,chat AS id,max(seq) AS last_seq,sum(pending) AS unread,max(stamp) AS updated
       FROM messages GROUP BY scene,chat ORDER BY updated DESC`
       )
       .all()
+    const latest = this.db.prepare(
+      "SELECT body FROM messages WHERE scene=? AND chat=? AND direction='in' ORDER BY seq DESC LIMIT 1"
+    )
+    return rows.map((row) => {
+      let name = row.id
+      if (row.scene === 'c2c') {
+        try {
+          const body = latest.get(row.scene, row.id)?.body
+          if (body) name = JSON.parse(body).from?.name || row.id
+        } catch {
+          /* keep id when cached message is malformed */
+        }
+      }
+      return { ...row, name }
+    })
   }
 
   trim() {

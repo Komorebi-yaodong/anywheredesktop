@@ -6,6 +6,7 @@ import path from 'node:path'
 import { createBots, updatePair } from '../main/core/bots/service.js'
 import { Messages } from '../main/core/bots/messages.js'
 import { prefix } from '../main/core/bots/tools.js'
+import { DEFAULT_BOT_BEAT_PROMPT, DEFAULT_QQ_HEARTBEAT_PROMPT } from '../shared/qqBotDefaults.js'
 import {
   createConversation,
   conversationExists,
@@ -128,6 +129,7 @@ test('robot store keeps 1000 per chat, merges WebDAV without new unread and vali
 test('robots are encrypted locally, bind tools by conversation and clean up without deleting chats', async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'anywhere-robots-'))
   const root = path.join(temp, 'chats')
+  const botsDir = path.join(temp, 'data', 'bots')
   await fs.mkdir(root)
   let config = {
     webdav: { localChatPath: root, url: 'https://example.invalid', data_path: '/data' },
@@ -162,7 +164,7 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
   }
   Client.instances = []
   const service = createBots({
-    directory: temp,
+    directory: botsDir,
     safeStorage,
     data,
     conversations: { conversationExists, listLocalConversations, createConversation },
@@ -185,11 +187,13 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
       config.tasks['task_qq_' + first.id].script,
       "async function main(ctx) {\n  const unread = ctx.bot?.count || 0\n  return {trigger: unread > 0, data: {count: unread}, message: '待处理：' + unread}\n}"
     )
+    assert.equal(config.tasks['task_bot_' + first.id].description, DEFAULT_BOT_BEAT_PROMPT)
+    assert.equal(config.tasks['task_qq_' + first.id].description, DEFAULT_QQ_HEARTBEAT_PROMPT)
     const created = config.tasks['task_bot_' + first.id].conversationId
     assert.ok(await conversationExists({ dirPath: root, conversationId: created }))
     assert.equal(JSON.stringify(config).includes('secret-a'), false)
     assert.equal(
-      (await fs.readFile(path.join(temp, 'credentials.json'), 'utf8')).includes('secret-a'),
+      (await fs.readFile(path.join(botsDir, 'credentials.json'), 'utf8')).includes('secret-a'),
       false
     )
     assert.ok(
@@ -262,7 +266,7 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
     assert.ok(await conversationExists({ dirPath: root, conversationId: created }))
     assert.equal(service.tools(created, root).length, 13)
     assert.equal(
-      (await fs.readFile(path.join(temp, 'credentials.json'), 'utf8')).includes(first.id),
+      (await fs.readFile(path.join(botsDir, 'credentials.json'), 'utf8')).includes(first.id),
       false
     )
 

@@ -1,7 +1,13 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, ArrowRight, Refresh, Delete, Service } from '@element-plus/icons-vue'
+import { Plus, ArrowRight, Refresh, Delete } from '@element-plus/icons-vue'
+import QqIcon from './QqIcon.vue'
+import {
+  QQ_BOT_DASHBOARD_URL,
+  DEFAULT_BOT_BEAT_PROMPT,
+  DEFAULT_QQ_HEARTBEAT_PROMPT
+} from '../../../shared/qqBotDefaults.js'
 
 const visible = ref(false)
 const page = ref('list')
@@ -20,6 +26,22 @@ const title = computed(
       edit: form.value.id ? '编辑 QQ 机器人' : '添加 QQ 机器人'
     })[page.value]
 )
+function emptyForm() {
+  return {
+    name: '',
+    appId: '',
+    secret: '',
+    conversationId: '',
+    agent: '',
+    minutes: 30,
+    seconds: 10,
+    cooldown: 150,
+    enabled: true,
+    qqEnabled: true,
+    prompt: DEFAULT_BOT_BEAT_PROMPT,
+    qqPrompt: DEFAULT_QQ_HEARTBEAT_PROMPT
+  }
+}
 async function run(work) {
   if (busy.value) return
   busy.value = true
@@ -43,17 +65,10 @@ function open() {
 }
 function edit(bot = {}) {
   form.value = {
-    name: '',
-    appId: '',
-    secret: '',
-    conversationId: '',
-    agent: '',
-    minutes: 30,
-    seconds: 10,
-    cooldown: 150,
-    enabled: true,
-    qqEnabled: true,
-    ...bot
+    ...emptyForm(),
+    ...bot,
+    prompt: bot.prompt || DEFAULT_BOT_BEAT_PROMPT,
+    qqPrompt: bot.qqPrompt || DEFAULT_QQ_HEARTBEAT_PROMPT
   }
   advanced.value = false
   page.value = 'edit'
@@ -61,6 +76,9 @@ function edit(bot = {}) {
 function back() {
   page.value = form.value.id || page.value === 'choose' ? 'list' : 'choose'
   form.value = {}
+}
+function openDashboard() {
+  window.api.shellOpenExternal(QQ_BOT_DASHBOARD_URL).catch(() => {})
 }
 async function change(action, input) {
   await window.api.robots(action, input)
@@ -105,26 +123,37 @@ defineExpose({ open })
 <template>
   <el-dialog
     v-model="visible"
-    :title="title"
-    width="min(500px, 92vw)"
-    top="9vh"
+    width="min(640px, 94vw)"
+    top="8vh"
+    class="robots-dialog"
     :close-on-click-modal="false"
     :show-close="!busy"
     :close-on-press-escape="!busy"
     destroy-on-close
     @closed="form = {}"
   >
+    <template #header>
+      <div class="dialog-heading">
+        <span class="qq-tile"><QqIcon :size="20" /></span>
+        <span>{{ title }}</span>
+      </div>
+    </template>
     <section class="robots" v-loading="busy">
       <template v-if="page === 'list'">
-        <div v-if="!data.bots.length" class="empty">暂无机器人</div>
+        <div v-if="!data.bots.length" class="empty">
+          <span class="empty-icon"><QqIcon :size="28" /></span>
+          <span>暂无机器人</span>
+        </div>
         <div class="row" v-for="bot in data.bots" :key="bot.id">
-          <el-avatar :src="bot.avatar" shape="square" :size="36">QQ</el-avatar>
+          <el-avatar :src="bot.avatar" shape="square" :size="40">
+            <QqIcon :size="24" />
+          </el-avatar>
           <button class="identity" @click="edit(bot)">
-            <strong>{{ bot.name }}</strong
-            ><small
-              >QQ · {{ bot.status }} ·
-              {{ chatTitles.get(bot.conversationId) || '会话不可用' }}</small
-            >
+            <strong>{{ bot.name }}</strong>
+            <small>
+              <i class="status-dot" :class="{ online: bot.status === '在线' }" />
+              {{ bot.status }} · {{ chatTitles.get(bot.conversationId) || '会话不可用' }}
+            </small>
           </button>
           <el-button
             text
@@ -147,92 +176,113 @@ defineExpose({ open })
         </div>
       </template>
       <button v-else-if="page === 'choose'" class="row choice" @click="edit()">
-        <el-icon :size="22"><Service /></el-icon>QQ 机器人<el-icon class="right"
-          ><ArrowRight
-        /></el-icon>
+        <span class="qq-tile"><QqIcon :size="22" /></span>
+        <span>QQ 机器人</span>
+        <el-icon class="right"><ArrowRight /></el-icon>
       </button>
-      <el-form v-else label-position="top" @submit.prevent="save">
-        <el-form-item label="名称"
-          ><el-input v-model.trim="form.name" maxlength="60" placeholder="留空同步 QQ 名称"
-        /></el-form-item>
-        <el-form-item label="App ID"
-          ><el-input v-model.trim="form.appId" inputmode="numeric" maxlength="32"
-        /></el-form-item>
-        <el-form-item label="App Secret"
-          ><el-input
-            v-model="form.secret"
-            type="password"
-            autocomplete="new-password"
-            show-password
-            :placeholder="form.id ? '留空保持不变' : ''"
-        /></el-form-item>
-        <el-form-item label="绑定会话">
-          <el-select v-model="form.conversationId" filterable :empty-values="[null, undefined]">
-            <el-option label="创建新会话" value="" />
-            <el-option
-              v-for="chat in data.chats"
-              :key="chat.conversationId"
-              :label="chat.title"
-              :value="chat.conversationId"
-              ><span>{{ chat.title }}</span
-              ><small class="right">{{ chat.conversationId.slice(0, 8) }}</small></el-option
-            >
-          </el-select>
-        </el-form-item>
-        <el-form-item v-if="!form.conversationId" label="Agent">
-          <el-select v-model="form.agent" filterable :empty-values="[null, undefined]"
-            ><el-option label="默认 Agent" value="" /><el-option
-              v-for="agent in data.agents"
-              :key="agent"
-              :label="agent"
-              :value="agent"
-          /></el-select>
-        </el-form-item>
+      <el-form v-else label-position="top" class="bot-form" @submit.prevent="save">
+        <div class="connect-hint">
+          <QqIcon :size="18" />
+          <span>
+            在
+            <button type="button" class="link" @click="openDashboard">QQ 开放平台</button>
+            获取 App ID 和 App Secret
+          </span>
+        </div>
+        <div class="form-grid">
+          <el-form-item label="名称">
+            <el-input v-model.trim="form.name" maxlength="60" placeholder="留空同步 QQ 名称" />
+          </el-form-item>
+          <el-form-item label="App ID">
+            <el-input v-model.trim="form.appId" inputmode="numeric" maxlength="32" />
+          </el-form-item>
+          <el-form-item label="App Secret">
+            <el-input
+              v-model="form.secret"
+              type="password"
+              autocomplete="new-password"
+              show-password
+              :placeholder="form.id ? '留空保持不变' : ''"
+            />
+          </el-form-item>
+          <el-form-item label="绑定会话">
+            <el-select v-model="form.conversationId" filterable :empty-values="[null, undefined]">
+              <el-option label="创建新会话" value="" />
+              <el-option
+                v-for="chat in data.chats"
+                :key="chat.conversationId"
+                :label="chat.title"
+                :value="chat.conversationId"
+              >
+                <span>{{ chat.title }}</span>
+                <small class="right">{{ chat.conversationId.slice(0, 8) }}</small>
+              </el-option>
+            </el-select>
+          </el-form-item>
+          <el-form-item v-if="!form.conversationId" label="Agent" class="span-2">
+            <el-select v-model="form.agent" filterable :empty-values="[null, undefined]">
+              <el-option label="默认 Agent" value="" />
+              <el-option v-for="agent in data.agents" :key="agent" :label="agent" :value="agent" />
+            </el-select>
+          </el-form-item>
+        </div>
         <button
           type="button"
           class="advanced"
           :aria-expanded="advanced"
           @click="advanced = !advanced"
         >
-          <el-icon :class="{ expanded: advanced }"><ArrowRight /></el-icon>高级设置
+          <el-icon :class="{ expanded: advanced }"><ArrowRight /></el-icon>
+          高级设置
         </button>
-        <div v-if="advanced" class="schedule">
-          <div class="line">
-            {{ form.beatName || '机器人心跳' }}<el-switch v-model="form.enabled" size="small" />
+        <div v-if="advanced" class="advanced-panel">
+          <div class="schedule-grid">
+            <section class="schedule-col">
+              <div class="schedule-head">
+                <span>{{ form.beatName || '机器人心跳' }}</span>
+                <el-switch v-model="form.enabled" size="small" />
+              </div>
+              <label class="field-row">
+                <span>间隔</span>
+                <el-input-number v-model="form.minutes" :min="1" :max="1440" size="small" />
+                <span>分钟</span>
+              </label>
+              <el-input
+                v-model="form.prompt"
+                type="textarea"
+                :rows="6"
+                resize="none"
+                placeholder="默认提示词"
+              />
+            </section>
+            <section class="schedule-col">
+              <div class="schedule-head">
+                <span>{{ form.qqName || 'QQ 心跳' }}</span>
+                <el-switch v-model="form.qqEnabled" size="small" />
+              </div>
+              <div v-if="form.cron" class="field-row">
+                <span>Cron</span>
+                <code>{{ form.cron }}</code>
+              </div>
+              <label v-else class="field-row">
+                <span>检查间隔</span>
+                <el-input-number v-model="form.seconds" :min="5" :max="86400" size="small" />
+                <span>秒</span>
+              </label>
+              <label class="field-row">
+                <span>触发后暂停</span>
+                <el-input-number v-model="form.cooldown" :min="0" :max="86400" size="small" />
+                <span>秒</span>
+              </label>
+              <el-input
+                v-model="form.qqPrompt"
+                type="textarea"
+                :rows="6"
+                resize="none"
+                placeholder="默认提示词"
+              />
+            </section>
           </div>
-          <label class="line"
-            >间隔（分钟）<el-input-number v-model="form.minutes" :min="1" :max="1440" size="small"
-          /></label>
-          <el-input
-            v-model="form.prompt"
-            type="textarea"
-            :rows="2"
-            placeholder="默认检查未读与待办"
-          />
-          <div class="line second">
-            {{ form.qqName || 'QQ 心跳' }}<el-switch v-model="form.qqEnabled" size="small" />
-          </div>
-          <div v-if="form.cron" class="line">Cron {{ form.cron }}</div>
-          <label v-else class="line"
-            >检查间隔（秒）<el-input-number
-              v-model="form.seconds"
-              :min="5"
-              :max="86400"
-              size="small"
-          /></label>
-          <label class="line"
-            >触发后暂停（秒）<el-input-number
-              v-model="form.cooldown"
-              :min="0"
-              :max="86400"
-              size="small"
-          /></label>
-          <el-input
-            v-model="form.qqPrompt"
-            type="textarea"
-            :rows="2"
-            placeholder="默认处理 QQ 未读消息"
-          />
         </div>
       </el-form>
     </section>
@@ -243,8 +293,9 @@ defineExpose({ open })
         type="primary"
         :disabled="busy"
         @click="page = 'choose'"
-        >添加</el-button
       >
+        添加
+      </el-button>
       <el-button v-else :disabled="busy" @click="back">返回</el-button>
       <el-button
         v-if="page === 'edit'"
@@ -252,17 +303,18 @@ defineExpose({ open })
         :loading="busy"
         :disabled="!form.appId || (!form.id && !form.secret)"
         @click="save"
-        >{{ form.id ? '保存' : '创建' }}</el-button
       >
+        {{ form.id ? '保存' : '创建' }}
+      </el-button>
     </template>
   </el-dialog>
 </template>
 
 <style scoped>
 .robots {
-  max-height: 62vh;
+  max-height: 68vh;
   overflow: auto;
-  padding: 4px 6px;
+  padding: 2px 2px 4px;
   color: var(--el-text-color-primary);
 }
 button:not(.el-button) {
@@ -272,20 +324,42 @@ button:not(.el-button) {
   color: inherit;
   text-align: left;
 }
-.empty {
-  text-align: center;
-  padding: 42px 0;
-  color: var(--el-text-color-secondary);
-}
-.row,
-.line,
-.advanced {
+.dialog-heading {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.qq-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 8px;
+  background: var(--el-fill-color-light);
+}
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 46px 0;
+  color: var(--el-text-color-secondary);
+}
+.empty-icon {
+  display: inline-flex;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--el-fill-color-light);
 }
 .row {
-  padding: 14px 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 2px;
   width: 100%;
 }
 .row + .row {
@@ -305,46 +379,133 @@ button:not(.el-button) {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-small {
+.identity small {
   color: var(--el-text-color-secondary);
   margin-top: 5px;
 }
+.status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 4px;
+  border-radius: 50%;
+  background: var(--el-text-color-placeholder);
+  vertical-align: 1px;
+}
+.status-dot.online {
+  background: var(--el-color-success);
+}
 .choice {
-  font-size: 15px;
+  width: 100%;
   gap: 12px;
+  font-size: 15px;
 }
 .right {
   margin-left: auto;
-  float: right;
 }
 button.choice:hover,
 .identity:hover strong {
   color: var(--el-color-primary);
+}
+.bot-form {
+  padding-top: 2px;
+}
+.connect-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 14px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.link {
+  padding: 0;
+  color: var(--el-color-primary);
+  font-size: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 16px;
+}
+.span-2 {
+  grid-column: 1 / -1;
 }
 .robots :deep(.el-form-item) {
   margin-bottom: 14px;
 }
 .robots :deep(.el-form-item__label) {
   margin-bottom: 4px;
+  line-height: 20px;
+}
+.robots :deep(.el-select),
+.robots :deep(.el-input-number) {
+  width: 100%;
 }
 button.advanced {
-  padding: 6px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 0;
   color: var(--el-text-color-secondary);
   font-size: 13px;
 }
 .expanded {
   transform: rotate(90deg);
 }
-.schedule {
-  font-size: 13px;
-  padding: 6px 0;
+.advanced-panel {
+  padding-top: 12px;
+  border-top: 1px solid var(--el-border-color-lighter);
 }
-.line {
+.schedule-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 18px;
+}
+.schedule-col {
+  min-width: 0;
+}
+.schedule-head,
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.schedule-head {
   justify-content: space-between;
-  margin: 9px 0;
-  overflow-wrap: anywhere;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
 }
-.second {
-  margin-top: 20px;
+.field-row {
+  justify-content: flex-start;
+  margin: 8px 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+.field-row .el-input-number {
+  width: 86px;
+  flex: 0 0 86px;
+}
+.field-row code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--el-text-color-primary);
+}
+.schedule-col .el-textarea {
+  margin-top: 8px;
+}
+.schedule-col :deep(.el-textarea__inner) {
+  font-size: 12px;
+  line-height: 1.5;
+}
+@media (max-width: 560px) {
+  .form-grid,
+  .schedule-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

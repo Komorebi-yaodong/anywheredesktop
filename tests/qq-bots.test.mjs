@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { createBots, updatePair } from '../main/core/bots/service.js'
 import { Messages } from '../main/core/bots/messages.js'
-import { prefix } from '../main/core/bots/tools.js'
+import { botServer, prefix } from '../main/core/bots/tools.js'
+import { serializeIpcPayload } from '../main/dataConverter.js'
 import { DEFAULT_BOT_BEAT_PROMPT, DEFAULT_QQ_HEARTBEAT_PROMPT } from '../shared/qqBotDefaults.js'
 import {
   createConversation,
@@ -77,6 +78,17 @@ test('robot heartbeats share unique names, retain edits and detach removal', () 
     Object.keys(tasks),
     pair.concat(Object.keys(tasks).filter((key) => !pair.includes(key)))
   )
+})
+
+test('serialized QQ tool schemas keep every property object without circular markers', async () => {
+  const bot = { id: '2c520d36164045669652e13ff4347094', name: '测试', appId: '12345', avatar: '' }
+  const serialized = await serializeIpcPayload(botServer(bot).tools)
+  assert.equal(JSON.stringify(serialized).includes('[Circular]'), false)
+  const tool = serialized.find((item) => item.function.name.endsWith('_get_session_messages'))
+  assert.equal(tool.function.parameters.properties.scene.type, 'string')
+  assert.equal(tool.function.parameters.properties.unread.type, 'boolean')
+  assert.deepEqual(tool.function.parameters.required, ['scene', 'chat_id'])
+  assert.match(tool.function.description, /读取指定会话收到的消息/)
 })
 
 test('robot store keeps 1000 per chat, merges WebDAV without new unread and validates identity', async () => {

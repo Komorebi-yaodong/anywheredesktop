@@ -1,9 +1,11 @@
 <script setup>
-defineProps({ size: { type: [Number, String], default: 22 } })
+import { computed } from 'vue'
+const props = defineProps({ size: { type: [Number, String], default: 22 } })
+const dimension = computed(() => (typeof props.size === 'number' ? `${props.size}px` : props.size))
 </script>
 
 <template>
-  <span class="robot-mark" :style="{ width: size, height: size }" aria-hidden="true">
+  <span class="robot-mark" :style="{ width: dimension, height: dimension }" aria-hidden="true">
     <span class="robot-eyes">
       <i class="robot-eye" />
       <i class="robot-eye" />
@@ -37,10 +39,10 @@ defineProps({ size: { type: [Number, String], default: 22 } })
   border-radius: 999px;
   background: #fff;
 }
-:global(html.dark) .robot-mark {
+:global(html.dark .robot-mark) {
   background: #fff;
 }
-:global(html.dark) .robot-eye {
+:global(html.dark .robot-eye) {
   background: #000;
 }
 @keyframes robot-look {

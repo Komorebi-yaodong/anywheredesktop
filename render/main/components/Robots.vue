@@ -1,11 +1,12 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, ArrowRight, Refresh, Delete } from '@element-plus/icons-vue'
+import { Plus, ArrowRight, Refresh, Delete, CopyDocument } from '@element-plus/icons-vue'
 import QqIcon from './QqIcon.vue'
 import RobotMark from './RobotMark.vue'
 import {
   QQ_BOT_DASHBOARD_URL,
+  QQ_BOT_INIT_PROMPT,
   DEFAULT_BOT_BEAT_PROMPT,
   DEFAULT_QQ_HEARTBEAT_PROMPT
 } from '../../../shared/qqBotDefaults.js'
@@ -81,6 +82,14 @@ function back() {
 function openDashboard() {
   window.api.shellOpenExternal(QQ_BOT_DASHBOARD_URL).catch(() => {})
 }
+async function copyInitPrompt() {
+  try {
+    await window.api.copyText(QQ_BOT_INIT_PROMPT)
+    ElMessage.success('初始化提示词已复制，请发送给机器人')
+  } catch (error) {
+    ElMessage.error(`复制失败：${error.message || error}`)
+  }
+}
 async function change(action, input) {
   await window.api.robots(action, input)
   form.value.secret = ''
@@ -135,7 +144,9 @@ defineExpose({ open })
   >
     <template #header>
       <div class="dialog-heading">
-        <span class="qq-tile"><component :is="page === 'edit' ? QqIcon : RobotMark" :size="20" /></span>
+        <span class="qq-tile"
+          ><component :is="page === 'edit' ? QqIcon : RobotMark" :size="20"
+        /></span>
         <span>{{ title }}</span>
       </div>
     </template>
@@ -156,6 +167,15 @@ defineExpose({ open })
               {{ bot.status }} · {{ chatTitles.get(bot.conversationId) || '会话不可用' }}
             </small>
           </button>
+          <el-button
+            text
+            :icon="CopyDocument"
+            aria-label="复制初始化提示词"
+            title="复制初始化提示词"
+            @click="copyInitPrompt"
+          >
+            复制
+          </el-button>
           <el-button
             text
             :icon="Refresh"

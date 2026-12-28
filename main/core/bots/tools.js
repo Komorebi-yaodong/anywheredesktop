@@ -131,8 +131,11 @@ export async function invokeQQ({ store, client }, method, args) {
     case 'get_info':
     case 'get_profile':
     case 'get_profiles': {
-      if (method === 'get_info' && scene === 'group' && !args.user_id)
-        return client.request(route + '/info')
+      if (method === 'get_info' && scene === 'group' && !args.user_id) {
+        const info = await client.request(route + '/info')
+        if (info?.group_name) store.setGroupName(chat_id, info.group_name)
+        return info
+      }
       const profiles = new Map()
       for (const row of db
         .prepare(

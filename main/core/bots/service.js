@@ -25,7 +25,13 @@ const pollScript = `async function main(ctx) {
   }
   const nextState = {seq: cur, at: new Date().toISOString()}
   if (!changed.length) return {trigger: false, nextState, message: '无新消息'}
-  const parts = changed.map(item => item.name + ' ' + (item.scene === 'group' ? '群聊' : '私聊'))
+  const parts = changed.map(item => {
+    const shortId = String(item.id).slice(0, 4)
+    if (item.scene === 'group') {
+      return item.name && item.name !== item.id ? '群「' + item.name + '」[' + shortId + ']' : '群聊[' + shortId + ']'
+    }
+    return (item.name || shortId) + ' 私聊'
+  })
   const summary = 'QQ 有新消息：' + parts.map((label, i) => label + ' seq 到 ' + changed[i].last_seq).join('；')
   return {trigger: true, data: {text: summary, changed, count: changed.length}, nextState, message: summary}
 }`
@@ -259,12 +265,33 @@ export function createBots({
       throw new Error('无法打开机器人消息数据库，请检查本地数据目录权限')
     }
   }
+  function loadGroupName(entry, chatId) {
+    if (
+      !entry?.store ||
+      !chatId ||
+      entry.store.hasGroupInfo(chatId) ||
+      entry.groupRequests.has(chatId)
+    )
+      return
+    entry.groupRequests.add(chatId)
+    Promise.resolve(entry.client.request(`/v2/groups/${encodeURIComponent(chatId)}/info`))
+      .then((info) => {
+        if (!entry.client.closed) entry.store.setGroupName(chatId, info?.group_name || '')
+      })
+      .catch(() => {
+        if (!entry.client.closed) entry.store.setGroupName(chatId, '')
+      })
+      .finally(() => entry.groupRequests.delete(chatId))
+  }
   function open(bot, secret) {
     const store = openStore(bot.appId)
-    const client = new Client(bot.appId, secret, (row) => {
-      if (!client.closed) store.append(row)
+    const entry = { bot, store, client: null, inflight: 0, groupRequests: new Set() }
+    entry.client = new Client(bot.appId, secret, (row) => {
+      if (entry.client.closed) return
+      if (row.scene === 'group') loadGroupName(entry, row.chat_id)
+      store.append(row)
     })
-    return { bot, store, client, inflight: 0 }
+    return entry
   }
   function reconcile(config) {
     const bots = botsOf(config.tasks)
@@ -287,6 +314,9 @@ export function createBots({
       const entry = open(bot, grant.secret)
       entry.root = grant.root
       live.set(bot.id, entry)
+      for (const session of entry.store.sessions()) {
+        if (session.scene === 'group') loadGroupName(entry, session.id)
+      }
       entry.client.connect().catch(() => entry.client.retry())
     }
   }
@@ -433,7 +463,10 @@ export function createBots({
       const client = new Client(appId, secret, (row) => {
         if (client.closed) return
         if (pending) pending.push(row)
-        else entry.store.append(row)
+        else {
+          entry.store.append(row)
+          if (row.scene === 'group') loadGroupName(entry, row.chat_id)
+        }
       })
       try {
         await client.connect()
@@ -441,7 +474,7 @@ export function createBots({
         client.close()
         throw new Error('QQ 连接失败，请检查 App ID、Secret 和 WebSocket 设置')
       }
-      entry = { client, root, inflight: 0 }
+      entry = { client, root, inflight: 0, groupRequests: new Set() }
     }
     try {
       let user = entry.client.profile
@@ -505,7 +538,10 @@ export function createBots({
       if (stopped) throw new Error('应用正在退出')
       if (reconnect) {
         entry.store = previous?.bot.appId === appId ? oldStore : openStore(appId)
-        for (const row of pending) entry.store.append(row)
+        for (const row of pending) {
+          entry.store.append(row)
+          if (row.scene === 'group') loadGroupName(entry, row.chat_id)
+        }
         pending = null
       }
       const before = secrets

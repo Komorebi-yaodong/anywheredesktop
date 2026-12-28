@@ -11,6 +11,7 @@ export class Messages {
       CREATE INDEX IF NOT EXISTS chat_time ON messages(scene,chat,stamp DESC,seq DESC);
       CREATE TABLE IF NOT EXISTS receipts(num INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE, state TEXT, mid TEXT);
       CREATE TABLE IF NOT EXISTS bot_state(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS group_info(chat TEXT PRIMARY KEY, name TEXT NOT NULL, updated_at TEXT NOT NULL);
       UPDATE receipts SET state='unknown' WHERE state='sending';`)
   }
 
@@ -65,6 +66,33 @@ export class Messages {
     return this.db
       .prepare('SELECT max(seq) AS seq,count(*) AS count FROM messages WHERE pending=1')
       .get()
+  }
+
+  hasGroupInfo(chat) {
+    return Boolean(this.db.prepare('SELECT 1 FROM group_info WHERE chat=?').get(chat))
+  }
+
+  getGroupName(chat) {
+    return this.db.prepare('SELECT name FROM group_info WHERE chat=?').get(chat)?.name || ''
+  }
+
+  setGroupName(chat, name) {
+    const now = new Date().toISOString()
+    this.db
+      .prepare(
+        `INSERT INTO group_info(chat,name,updated_at) VALUES(?,?,?)
+        ON CONFLICT(chat) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at`
+      )
+      .run(chat, String(name || '').trim(), now)
+  }
+
+  getGroups() {
+    return Object.fromEntries(
+      this.db
+        .prepare("SELECT chat,name FROM group_info WHERE name != ''")
+        .all()
+        .map((row) => [row.chat, row.name])
+    )
   }
 
   getState(key = 'heartbeat') {
@@ -131,7 +159,11 @@ export class Messages {
     )
     return rows.map((row) => {
       let name = row.id
-      if (row.scene === 'c2c') {
+      let group_name = ''
+      if (row.scene === 'group') {
+        group_name = this.getGroupName(row.id)
+        if (group_name) name = group_name
+      } else {
         try {
           const body = latest.get(row.scene, row.id)?.body
           if (body) name = JSON.parse(body).from?.name || row.id
@@ -139,7 +171,7 @@ export class Messages {
           /* keep id when cached message is malformed */
         }
       }
-      return { ...row, name }
+      return { ...row, name, ...(row.scene === 'group' ? { group_name } : {}) }
     })
   }
 
@@ -163,7 +195,12 @@ export class Messages {
         .prepare('SELECT body FROM messages ORDER BY seq')
         .all()
         .map((row) => JSON.parse(row.body))
-      const payload = JSON.stringify({ appId, messages, state: this.getState() })
+      const payload = JSON.stringify({
+        appId,
+        messages,
+        state: this.getState(),
+        groups: this.getGroups()
+      })
       const content = JSON.stringify({ payload, sha256: digest(payload) })
       const saved = await dav.writeBackup({ ...options, content, verifyRemote: true })
       if (!saved?.verification?.ok) throw new Error('消息备份校验失败')
@@ -187,6 +224,12 @@ export class Messages {
           ...snapshot.state,
           seq: { ...(snapshot.state.seq || {}), ...(current.seq || {}) }
         })
+      }
+      if (snapshot.groups && typeof snapshot.groups === 'object') {
+        for (const [chat, name] of Object.entries(snapshot.groups)) {
+          if (typeof name === 'string' && name.trim() && !this.getGroupName(chat))
+            this.setGroupName(chat, name)
+        }
       }
       this.db.exec('COMMIT')
       return added

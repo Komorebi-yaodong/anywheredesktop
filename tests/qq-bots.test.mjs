@@ -32,7 +32,9 @@ class Client {
     return this.profile
   }
   request(route) {
-    return route === '/users/@me' ? this.profile : { id: 'sent-1' }
+    if (route === '/users/@me') return this.profile
+    if (route.startsWith('/v2/groups/')) return { group_name: '老大和小的们' }
+    return { id: 'sent-1' }
   }
   close() {
     this.closed = true
@@ -261,10 +263,30 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
       service.pending('task_qq_' + first.id, config.tasks['task_qq_' + first.id]).sessions[0].name,
       'Komorebi'
     )
-    assert.equal(await service.manage('upload', { id: first.id }).then((result) => result.count), 1)
+    oldClient.receive({
+      ...incoming('group-1', '40DE930192FA4C41937A929150E56809'),
+      scene: 'group'
+    })
+    await flush()
+    const sessions = service.pending(
+      'task_qq_' + first.id,
+      config.tasks['task_qq_' + first.id]
+    ).sessions
+    const group = sessions.find((item) => item.scene === 'group')
+    assert.equal(group.name, '老大和小的们')
+    assert.equal(group.group_name, '老大和小的们')
+    const poll = new Function(`${config.tasks['task_qq_' + first.id].script}; return main`)()
+    const pollResult = await poll({
+      bot: {
+        sessions: [{ id: group.id, scene: 'group', name: group.name, last_seq: 2223 }]
+      },
+      state: { seq: { [group.id]: 1 } }
+    })
+    assert.equal(pollResult.data.text, 'QQ 有新消息：群「老大和小的们」[40DE] seq 到 2223')
+    assert.equal(await service.manage('upload', { id: first.id }).then((result) => result.count), 2)
     assert.equal(
       service.pending('task_qq_' + first.id, config.tasks['task_qq_' + first.id]).count,
-      1
+      2
     )
 
     Client.instances[0].profile = { username: '新头像', avatar: 'https://q.qlogo.cn/new' }

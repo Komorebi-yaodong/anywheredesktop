@@ -10,6 +10,7 @@ export class Messages {
       direction TEXT, pending INTEGER, body TEXT, UNIQUE(scene,chat,mid));
       CREATE INDEX IF NOT EXISTS chat_time ON messages(scene,chat,stamp DESC,seq DESC);
       CREATE TABLE IF NOT EXISTS receipts(num INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE, state TEXT, mid TEXT);
+      CREATE TABLE IF NOT EXISTS bot_state(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
       UPDATE receipts SET state='unknown' WHERE state='sending';`)
   }
 
@@ -64,6 +65,37 @@ export class Messages {
     return this.db
       .prepare('SELECT max(seq) AS seq,count(*) AS count FROM messages WHERE pending=1')
       .get()
+  }
+
+  getState(key = 'heartbeat') {
+    const row = this.db.prepare('SELECT value FROM bot_state WHERE key=?').get(key)
+    if (!row) return { seq: {}, updated_at: null }
+    try {
+      const value = JSON.parse(row.value)
+      return value && typeof value === 'object' && !Array.isArray(value)
+        ? value
+        : { seq: {}, updated_at: null }
+    } catch {
+      return { seq: {}, updated_at: null }
+    }
+  }
+
+  setState(value, key = 'heartbeat') {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('状态格式无效')
+    if (
+      value.seq !== undefined &&
+      (!value.seq || typeof value.seq !== 'object' || Array.isArray(value.seq))
+    )
+      throw new Error('状态 seq 格式无效')
+    const now = new Date().toISOString()
+    const next = { ...value, updated_at: now }
+    this.db
+      .prepare(
+        `INSERT INTO bot_state(key,value,updated_at) VALUES(?,?,?)
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`
+      )
+      .run(key, JSON.stringify(next), now)
+    return next
   }
 
   list({ scene = '', chat_id = '', after = 0, limit = 30, unread = false } = {}, inbound = false) {
@@ -131,7 +163,7 @@ export class Messages {
         .prepare('SELECT body FROM messages ORDER BY seq')
         .all()
         .map((row) => JSON.parse(row.body))
-      const payload = JSON.stringify({ appId, messages })
+      const payload = JSON.stringify({ appId, messages, state: this.getState() })
       const content = JSON.stringify({ payload, sha256: digest(payload) })
       const saved = await dav.writeBackup({ ...options, content, verifyRemote: true })
       if (!saved?.verification?.ok) throw new Error('消息备份校验失败')
@@ -149,6 +181,13 @@ export class Messages {
       let added = 0
       for (const row of snapshot.messages) added += this.append(row, true)
       this.trim()
+      if (snapshot.state && typeof snapshot.state === 'object') {
+        const current = this.getState()
+        this.setState({
+          ...snapshot.state,
+          seq: { ...(snapshot.state.seq || {}), ...(current.seq || {}) }
+        })
+      }
       this.db.exec('COMMIT')
       return added
     } catch (error) {

@@ -1103,7 +1103,7 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
   )
 
   handleInvoke('mcp:invokeTool', async (event, toolName = '', toolArgs = {}, context = null) => {
-    if (/^qq_[a-f0-9]{32}_/.test(toolName)) return await botRequest(event, toolName, toolArgs)
+    if (robots?.isBotTool?.(toolName)) return await botRequest(event, toolName, toolArgs)
     return mcpApi.invokeMcpTool(toolName, toolArgs, null, bindSubAgentImageCodec(event, context, getWindowRefByWebContentsId))
   })
 
@@ -1138,7 +1138,7 @@ handleInvoke('data:coderedirect', async (event, label = '', payload = null) => {
     }
 
     try {
-      if (/^qq_[a-f0-9]{32}_/.test(toolName)) return await botRequest(event, toolName, toolArgs, controller.signal)
+      if (robots?.isBotTool?.(toolName)) return await botRequest(event, toolName, toolArgs, controller.signal)
       return await mcpApi.invokeMcpTool(toolName, toolArgs, controller.signal, nextContext)
     } catch (error) {
       if (error?.name === 'AbortError') {

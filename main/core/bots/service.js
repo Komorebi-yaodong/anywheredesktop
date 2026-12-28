@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { pinyin } from 'pinyin-pro'
 import { writeDurableFile } from '../durableFiles.js'
 import { setCurrentTaskDeviceEnabled } from '../task_devices.js'
 import { scriptDefaults } from '../../../shared/scriptTrigger.js'
@@ -40,20 +41,34 @@ function bounded(value, min, max) {
 function resolvePrompt(text, input = {}) {
   return String(text || '')
     .replaceAll('{tz}', input.timezone || 'Asia/Shanghai')
-    .replaceAll('{memory_dir}', input.memoryDir || '{memory_dir}')
-    .replaceAll('{state_file}', input.stateFile || '{state_file}')
+    .replaceAll('{botName}', input.botName || '{botName}')
 }
 function legacyBeatPrompt(text) {
   return (
-    text.startsWith('检查待处理的 QQ 消息和已有待办') || text.startsWith('你是 {bot} 的值守助手')
+    text.startsWith('检查待处理的 QQ 消息和已有待办') ||
+    text.startsWith('你是 {bot} 的值守助手') ||
+    text.includes('{memory_dir}') ||
+    text.includes('router_state.json') ||
+    text.includes('\\bots\\')
   )
 }
-function botPromptPaths(directory, id) {
-  return {
-    timezone: 'Asia/Shanghai',
-    memoryDir: path.join(directory, id, 'memory'),
-    stateFile: path.join(directory, id, 'router_state.json')
+function shortToolPrefix(name) {
+  const segments = String(name || '').match(/[A-Za-z0-9]+|[\u3400-\u9fff]+/g) || []
+  let value = ''
+  for (const segment of segments) {
+    if (/^[A-Za-z0-9]+$/.test(segment)) value += segment.toLowerCase()
+    else value += pinyin(segment, { pattern: 'first', toneType: 'none', type: 'array' }).join('')
   }
+  value = value.replace(/[^a-zA-Z0-9_]/g, '')
+  if (!value) value = 'qq'
+  if (!/^[a-zA-Z_]/.test(value)) value = 'bot' + value
+  return value
+}
+function uniqueToolPrefix(name, others) {
+  const base = shortToolPrefix(name)
+  let candidate = base
+  for (let i = 2; others.some((bot) => bot.toolPrefix === candidate); i++) candidate = `${base}${i}`
+  return candidate
 }
 function profile(user) {
   const avatar = String(user?.avatar || '').replace(/^http:/i, 'https:')
@@ -275,8 +290,67 @@ export function createBots({
       entry.client.connect().catch(() => entry.client.retry())
     }
   }
+  async function ensureBotTasks() {
+    const config = (await data.getConfig()).config
+    const bots = botsOf(config.tasks)
+    const used = new Set()
+    const prefixes = {}
+    for (const bot of bots) {
+      let prefix = bot.toolPrefix
+      if (!prefix || used.has(prefix)) {
+        const base = shortToolPrefix(bot.name)
+        prefix = base
+        for (let i = 2; used.has(prefix); i++) prefix = `${base}${i}`
+      }
+      used.add(prefix)
+      prefixes[bot.id] = prefix
+    }
+    const builtinMcp = Object.entries(config.mcpServers || {})
+      .filter(([, server]) => server?.type === 'builtin' && server.isActive !== false)
+      .map(([serverId]) => serverId)
+    const changes = {}
+    for (const [key, task] of Object.entries(config.tasks || {})) {
+      if (!task?.qqBot) continue
+      const bot = task.qqBot
+      const patch = {}
+      const prefix = prefixes[bot.id]
+      if (prefix && bot.toolPrefix !== prefix) patch.toolPrefix = prefix
+      if ((!Array.isArray(task.extraMcp) || task.extraMcp.length === 0) && builtinMcp.length)
+        patch.extraMcp = [...builtinMcp]
+      if (key.startsWith('task_bot_') && legacyBeatPrompt(String(task.description || '')))
+        patch.description = resolvePrompt(DEFAULT_BOT_BEAT_PROMPT, {
+          botName: bot.name,
+          timezone: 'Asia/Shanghai'
+        })
+      if (key.startsWith('task_qq_')) {
+        if (
+          !task.description ||
+          String(task.description).startsWith('QQ 有 {{script.count}} 条待处理消息。')
+        )
+          patch.description = DEFAULT_QQ_HEARTBEAT_PROMPT
+        if (
+          typeof task.script === 'string' &&
+          (task.script.includes('ctx.bot?.count') || task.script.includes("message: '待处理：'"))
+        )
+          patch.script = pollScript
+      }
+      if (Object.keys(patch).length) changes[key] = patch
+    }
+    if (!Object.keys(changes).length) return config
+    await data.mutateBotTasks((tasks) => {
+      for (const [key, patch] of Object.entries(changes)) {
+        const task = tasks[key]
+        if (!task?.qqBot) continue
+        if (patch.toolPrefix) task.qqBot.toolPrefix = patch.toolPrefix
+        if (patch.extraMcp) task.extraMcp = patch.extraMcp
+        if (patch.description) task.description = patch.description
+        if (patch.script) task.script = patch.script
+      }
+    })
+    return (await data.getConfig()).config
+  }
   function refresh() {
-    return serial(async () => reconcile((await data.getConfig()).config))
+    return serial(async () => reconcile(await ensureBotTasks()))
   }
   function list(config) {
     return botsOf(config.tasks).map((bot) => {
@@ -289,6 +363,7 @@ export function createBots({
         name: bot.name,
         avatar: bot.avatar,
         conversationId: bot.conversationId,
+        toolPrefix: bot.toolPrefix,
         status: entry?.client.status || '请重新绑定凭据',
         minutes: beat?.intervalMinutes ?? 30,
         seconds: poll?.scriptIntervalSeconds ?? 10,
@@ -297,7 +372,7 @@ export function createBots({
         qqEnabled: poll?.enabled ?? true,
         prompt:
           !beat?.description || legacyBeatPrompt(beat.description)
-            ? resolvePrompt(DEFAULT_BOT_BEAT_PROMPT, botPromptPaths(directory, bot.id))
+            ? resolvePrompt(DEFAULT_BOT_BEAT_PROMPT, { botName: bot.name })
             : beat.description,
         qqPrompt:
           !poll?.description || poll.description.startsWith('QQ 有 {{script.count}} 条待处理消息。')
@@ -379,17 +454,24 @@ export function createBots({
       const name = unique(base.slice(0, 60), (candidate) =>
         others.some((item) => item.name === candidate)
       )
+      const toolPrefix =
+        old?.name === name &&
+        old?.toolPrefix &&
+        !others.some((item) => item.toolPrefix === old.toolPrefix)
+          ? old.toolPrefix
+          : uniqueToolPrefix(name, others)
       const bot = {
         id,
         appId,
         name,
         avatar: info.avatar || (old?.appId === appId ? old.avatar : ''),
-        conversationId
+        conversationId,
+        toolPrefix
       }
-      const paths = botPromptPaths(directory, id)
       const taskInput = {
         ...input,
-        ...paths,
+        botName: bot.name,
+        timezone: 'Asia/Shanghai',
         extraMcp: Object.entries(config.mcpServers || {})
           .filter(([, server]) => server?.type === 'builtin' && server.isActive !== false)
           .map(([serverId]) => serverId)
@@ -426,12 +508,6 @@ export function createBots({
         pending = null
       }
       const before = secrets
-      await fs.mkdir(paths.memoryDir, { recursive: true })
-      try {
-        await fs.writeFile(paths.stateFile, '{}\n', { flag: 'wx' })
-      } catch (error) {
-        if (error.code !== 'EEXIST') throw error
-      }
       await persist({ ...secrets, [id]: encrypt({ appId, conversationId, root, secret }) })
       try {
         await data.mutateBotTasks((tasks) => updatePair(tasks, bot, taskInput))
@@ -461,7 +537,7 @@ export function createBots({
   }
   function manage(action, input = {}) {
     return serial(async () => {
-      const { config } = await data.getConfig()
+      const config = await ensureBotTasks()
       if (action === 'list') return list(config)
       if (action === 'options') {
         const root = config.webdav?.localChatPath
@@ -524,15 +600,18 @@ export function createBots({
   return {
     manage,
     refresh,
+    isBotTool(name) {
+      return [...live.values()].some((entry) => name.startsWith(prefix(entry.bot)))
+    },
     tools(conversationId, root) {
       return bound(conversationId, root).flatMap((entry) => botServer(entry.bot).tools)
     },
     async invoke(conversationId, root, name, args = {}) {
-      const entry = bound(conversationId, root).find((item) => name.startsWith(prefix(item.bot.id)))
+      const entry = bound(conversationId, root).find((item) => name.startsWith(prefix(item.bot)))
       if (!entry) throw new Error('机器人未绑定当前会话')
       entry.inflight++
       try {
-        return await invokeQQ(entry, name.slice(prefix(entry.bot.id).length), args)
+        return await invokeQQ(entry, name.slice(prefix(entry.bot).length), args)
       } finally {
         if (!--entry.inflight && entry.retired) closeEntryStore(entry)
       }

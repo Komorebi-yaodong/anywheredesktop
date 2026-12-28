@@ -151,7 +151,8 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
     tasks: {},
     mcpServers: {
       builtin_time: { type: 'builtin', isActive: true },
-      builtin_filesystem: { type: 'builtin', isActive: true }
+      builtin_filesystem: { type: 'builtin', isActive: true },
+      builtin_memory: { type: 'builtin', isActive: true }
     }
   }
   const data = {
@@ -201,15 +202,25 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
     assert.equal(config.tasks['task_qq_' + first.id].name, '大肥鱼-QQ心跳')
     assert.match(config.tasks['task_qq_' + first.id].script, /QQ 有新消息：/)
     assert.match(config.tasks['task_qq_' + first.id].script, /ctx\.bot\?\.sessions/)
-    const expectedBeat = DEFAULT_BOT_BEAT_PROMPT.replaceAll('{tz}', 'Asia/Shanghai')
-      .replaceAll('{memory_dir}', path.join(botsDir, first.id, 'memory'))
-      .replaceAll('{state_file}', path.join(botsDir, first.id, 'router_state.json'))
+    const expectedBeat = DEFAULT_BOT_BEAT_PROMPT.replaceAll('{tz}', 'Asia/Shanghai').replaceAll(
+      '{botName}',
+      first.name
+    )
     assert.equal(config.tasks['task_bot_' + first.id].description, expectedBeat)
     assert.equal(config.tasks['task_qq_' + first.id].description, DEFAULT_QQ_HEARTBEAT_PROMPT)
+    assert.equal(expectedBeat.includes('router_state.json'), false)
+    assert.equal(expectedBeat.includes('C:\\'), false)
+    assert.match(expectedBeat, /get_memory_summary/)
+    assert.match(expectedBeat, /qq_get_heartbeat_state/)
+    assert.match(expectedBeat, /【发完消息后的三步确认】/)
     assert.ok(config.tasks['task_bot_' + first.id].extraMcp.includes('builtin_time'))
     assert.ok(config.tasks['task_bot_' + first.id].extraMcp.includes('builtin_filesystem'))
+    assert.ok(config.tasks['task_bot_' + first.id].extraMcp.includes('builtin_memory'))
+    assert.equal(first.toolPrefix, 'dfy')
     const created = config.tasks['task_bot_' + first.id].conversationId
+    assert.ok(service.tools(created, root).every((tool) => tool.function.name.startsWith('dfy_')))
     assert.ok(await conversationExists({ dirPath: root, conversationId: created }))
+    await assert.rejects(fs.stat(path.join(botsDir, first.id, 'router_state.json')), /ENOENT/)
     assert.equal(JSON.stringify(config).includes('secret-a'), false)
     assert.equal(
       (await fs.readFile(path.join(botsDir, 'credentials.json'), 'utf8')).includes('secret-a'),
@@ -217,16 +228,27 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
     )
     assert.ok(
       (await service.tools(created, root)).some((tool) =>
-        tool.function.name.startsWith(prefix(first.id))
+        tool.function.name.startsWith(prefix(first))
       )
     )
     assert.equal(service.tools('other', root).length, 0)
-    assert.equal(
-      (await service.invoke(created, root, prefix(first.id) + 'status', {})).status,
-      '在线'
+    assert.deepEqual(
+      await service.invoke(created, root, prefix(first) + 'get_heartbeat_state', {}),
+      { seq: {}, updated_at: null }
     )
+    const savedState = await service.invoke(created, root, prefix(first) + 'set_heartbeat_state', {
+      state: { seq: { u1: 1 }, extra: 'keep' }
+    })
+    assert.equal(savedState.extra, 'keep')
+    assert.equal(savedState.seq.u1, 1)
+    assert.ok(savedState.updated_at)
+    assert.equal(
+      (await service.invoke(created, root, prefix(first) + 'get_heartbeat_state', {})).seq.u1,
+      1
+    )
+    assert.equal((await service.invoke(created, root, prefix(first) + 'status', {})).status, '在线')
     await assert.rejects(
-      () => service.invoke('other', root, prefix(first.id) + 'status', {}),
+      () => service.invoke('other', root, prefix(first) + 'status', {}),
       /未绑定/
     )
     const oldClient = Client.instances[0]
@@ -280,7 +302,7 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
       config.tasks['task_bot_' + two.find((bot) => bot.appId === '10002').id].name,
       '新头像2-机器人心跳'
     )
-    assert.equal(service.tools(created, root).length, 26)
+    assert.equal(service.tools(created, root).length, 30)
     assert.equal(service.tools('other', root).length, 0)
 
     const dbFile = path.join(botsDir, 'qq-10001.sqlite')
@@ -290,7 +312,7 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
     assert.equal(Object.hasOwn(config.tasks, 'task_bot_' + first.id), false)
     assert.equal(Object.hasOwn(config.tasks, 'task_qq_' + first.id), false)
     assert.ok(await conversationExists({ dirPath: root, conversationId: created }))
-    assert.equal(service.tools(created, root).length, 13)
+    assert.equal(service.tools(created, root).length, 15)
     assert.equal(
       (await fs.readFile(path.join(botsDir, 'credentials.json'), 'utf8')).includes(first.id),
       false

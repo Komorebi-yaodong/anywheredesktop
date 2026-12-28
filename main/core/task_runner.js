@@ -90,13 +90,14 @@ export async function runTaskById({
     if (task.promptKey)
       return { success: false, reason: 'task_target_conflict', taskId: normalizedTaskId }
     if (task.qqBot) {
-      const toolPrefix = `qq_${String(task.qqBot.id).replaceAll('-', '')}_`
+      const toolPrefix = task.qqBot.toolPrefix || `qq_${String(task.qqBot.id).replaceAll('-', '')}`
       const label = `QQ ${task.qqBot.name} (App ID ${task.qqBot.appId}, ${toolPrefix})`
       const description = String(task.description || '')
         .replaceAll('{bot}', () => label)
+        .replaceAll('{botName}', () => task.qqBot.name)
         .replace(
-          /\bqq_(status|get_capabilities|list_sessions|get_messages|get_session_messages|get_session_history|ack_message|get_profiles|get_profile|get_info|upload_media|send_message|get_send_result)\b/g,
-          (_, name) => toolPrefix + name
+          /\bqq_(status|get_capabilities|list_sessions|get_messages|get_session_messages|get_session_history|ack_message|get_heartbeat_state|set_heartbeat_state|get_profiles|get_profile|get_info|upload_media|send_message|get_send_result)\b/g,
+          (_, name) => toolPrefix + '_' + name
         )
       task = { ...task, description }
     }

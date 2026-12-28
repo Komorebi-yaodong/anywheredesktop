@@ -216,15 +216,30 @@ export function createBots({
     await writeDurableFile(vault, JSON.stringify(next), JSON.parse)
     secrets = next
   }
+  function databaseFile(appId) {
+    return path.join(directory, `qq-${appId}.sqlite`)
+  }
+  function closeEntryStore(entry) {
+    if (entry.storeClosed) return
+    entry.storeClosed = true
+    entry.store.close()
+    entry.onRetired?.()
+  }
   function retire(entry) {
     entry.client.close()
-    if (!entry.inflight) entry.store.close()
-    else entry.retired = true
+    if (!entry.inflight) {
+      closeEntryStore(entry)
+      return Promise.resolve()
+    }
+    entry.retired = true
+    return new Promise((resolve) => {
+      entry.onRetired = resolve
+    })
   }
   function openStore(appId) {
     try {
       mkdirSync(directory, { recursive: true })
-      return new Messages(path.join(directory, `qq-${appId}.sqlite`))
+      return new Messages(databaseFile(appId))
     } catch (error) {
       throw new Error('无法打开机器人消息数据库，请检查本地数据目录权限')
     }
@@ -466,16 +481,26 @@ export function createBots({
       if (action === 'save') await save(config, input)
       else if (action === 'remove' && botsOf(config.tasks).some((item) => item.id === input.id)) {
         const id = input.id
+        const bot = botsOf(config.tasks).find((item) => item.id === id)
         await data.mutateBotTasks((tasks) => {
           delete tasks[beatId(id)]
           delete tasks[pollId(id)]
         })
         const entry = live.get(id)
         live.delete(id)
-        if (entry) retire(entry)
+        if (entry) await retire(entry)
         const next = { ...secrets }
         delete next[id]
         await persist(next)
+        const file = databaseFile(bot.appId)
+        for (const suffix of ['', '-wal', '-shm', '-journal']) {
+          try {
+            await fs.rm(file + suffix, { force: true, maxRetries: 5, retryDelay: 80 })
+          } catch (error) {
+            if (error.code !== 'ENOENT')
+              throw new Error('机器人已移除，但消息数据库删除失败，请稍后手动清理')
+          }
+        }
       } else if (['upload', 'download'].includes(action)) {
         const entry = live.get(input.id)
         if (!entry) throw new Error('请先绑定机器人')
@@ -509,7 +534,7 @@ export function createBots({
       try {
         return await invokeQQ(entry, name.slice(prefix(entry.bot.id).length), args)
       } finally {
-        if (!--entry.inflight && entry.retired) entry.store.close()
+        if (!--entry.inflight && entry.retired) closeEntryStore(entry)
       }
     },
     pending(key, task) {

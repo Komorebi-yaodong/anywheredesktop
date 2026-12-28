@@ -283,7 +283,10 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
     assert.equal(service.tools(created, root).length, 26)
     assert.equal(service.tools('other', root).length, 0)
 
+    const dbFile = path.join(botsDir, 'qq-10001.sqlite')
+    assert.ok(await fs.stat(dbFile))
     await service.manage('remove', { id: first.id })
+    await assert.rejects(fs.stat(dbFile), /ENOENT/)
     assert.equal(Object.hasOwn(config.tasks, 'task_bot_' + first.id), false)
     assert.equal(Object.hasOwn(config.tasks, 'task_qq_' + first.id), false)
     assert.ok(await conversationExists({ dirPath: root, conversationId: created }))

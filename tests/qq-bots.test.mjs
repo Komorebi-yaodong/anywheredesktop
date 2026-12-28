@@ -283,6 +283,13 @@ test('robots are encrypted locally, bind tools by conversation and clean up with
       state: { seq: { [group.id]: 1 } }
     })
     assert.equal(pollResult.data.text, 'QQ 有新消息：群「老大和小的们」[40DE] seq 到 2223')
+    const privateResult = await poll({
+      bot: {
+        sessions: [{ id: 'ABCD1234', scene: 'c2c', name: 'Komorebi', last_seq: 2203 }]
+      },
+      state: { seq: { ABCD1234: 1 } }
+    })
+    assert.equal(privateResult.data.text, 'QQ 有新消息：Komorebi 私聊[ABCD] seq 到 2203')
     assert.equal(await service.manage('upload', { id: first.id }).then((result) => result.count), 2)
     assert.equal(
       service.pending('task_qq_' + first.id, config.tasks['task_qq_' + first.id]).count,

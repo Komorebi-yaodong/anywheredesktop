@@ -33,7 +33,7 @@ const dimension = computed(() => (typeof props.size === 'number' ? `${props.size
 .robot-eyes {
   transform-box: fill-box;
   transform-origin: center;
-  animation: robot-look 24s ease-in-out infinite;
+  animation: robot-look 6s ease-in-out infinite;
 }
 .robot-eye {
   fill: #fff;
@@ -46,29 +46,17 @@ const dimension = computed(() => (typeof props.size === 'number' ? `${props.size
 }
 @keyframes robot-look {
   0%,
-  78%,
+  15%,
   100% {
     transform: translate(0, 0);
   }
-  82% {
+  4% {
     transform: translate(-1.8px, 0);
   }
-  86% {
-    transform: translate(0, 0);
-  }
-  89% {
+  8% {
     transform: translate(1.8px, 0);
   }
-  93% {
-    transform: translate(0, 0);
-  }
-  95.5% {
-    transform: translate(0, -1.4px);
-  }
-  97% {
-    transform: translate(0, 0);
-  }
-  98.5% {
+  12% {
     transform: translate(0, 1.4px);
   }
 }

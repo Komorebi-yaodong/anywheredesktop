@@ -30,7 +30,7 @@ const pollScript = `async function main(ctx) {
     if (item.scene === 'group') {
       return item.name && item.name !== item.id ? '群「' + item.name + '」[' + shortId + ']' : '群聊[' + shortId + ']'
     }
-    return (item.name || shortId) + ' 私聊'
+    return item.name && item.name !== item.id ? item.name + ' 私聊[' + shortId + ']' : '私聊[' + shortId + ']'
   })
   const summary = 'QQ 有新消息：' + parts.map((label, i) => label + ' seq 到 ' + changed[i].last_seq).join('；')
   return {trigger: true, data: {text: summary, changed, count: changed.length}, nextState, message: summary}

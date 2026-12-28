@@ -5,83 +5,71 @@ const dimension = computed(() => (typeof props.size === 'number' ? `${props.size
 </script>
 
 <template>
-  <span class="robot-mark" :style="{ width: dimension, height: dimension }" aria-hidden="true">
-    <span class="robot-eyes">
-      <i class="robot-eye" />
-      <i class="robot-eye" />
-    </span>
-  </span>
+  <svg
+    class="robot-mark"
+    :width="dimension"
+    :height="dimension"
+    viewBox="0 0 24 24"
+    aria-hidden="true"
+  >
+    <circle class="mark-bg" cx="12" cy="12" r="12" />
+    <g class="robot-eyes">
+      <rect class="robot-eye" x="7.7" y="8.5" width="2.8" height="7" rx="1.4" />
+      <rect class="robot-eye" x="13.5" y="8.5" width="2.8" height="7" rx="1.4" />
+    </g>
+  </svg>
 </template>
 
 <style scoped>
 .robot-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  display: block;
   flex: none;
   overflow: hidden;
   border-radius: 50%;
-  background: #000;
+}
+.mark-bg {
+  fill: #000;
 }
 .robot-eyes {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 18%;
-  width: 100%;
-  height: 100%;
-  animation: robot-look 10s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: robot-look 24s ease-in-out infinite;
 }
 .robot-eye {
-  display: block;
-  width: 14%;
-  height: 30%;
-  border-radius: 999px;
-  background: #fff;
+  fill: #fff;
 }
-:global(html.dark .robot-mark) {
-  background: #fff;
+:global(html.dark .robot-mark .mark-bg) {
+  fill: #fff;
 }
-:global(html.dark .robot-eye) {
-  background: #000;
+:global(html.dark .robot-mark .robot-eye) {
+  fill: #000;
 }
 @keyframes robot-look {
   0%,
-  12%,
+  78%,
   100% {
     transform: translate(0, 0);
   }
-  16%,
-  26% {
-    transform: translate(-15%, 0);
+  82% {
+    transform: translate(-1.8px, 0);
   }
-  30%,
-  36% {
+  86% {
     transform: translate(0, 0);
   }
-  40%,
-  50% {
-    transform: translate(15%, 0);
+  89% {
+    transform: translate(1.8px, 0);
   }
-  54%,
-  58% {
+  93% {
     transform: translate(0, 0);
   }
-  62%,
-  70% {
-    transform: translate(0, -13%);
+  95.5% {
+    transform: translate(0, -1.4px);
   }
-  74%,
-  78% {
+  97% {
     transform: translate(0, 0);
   }
-  82%,
-  90% {
-    transform: translate(0, 13%);
-  }
-  94%,
-  100% {
-    transform: translate(0, 0);
+  98.5% {
+    transform: translate(0, 1.4px);
   }
 }
 @media (prefers-reduced-motion: reduce) {

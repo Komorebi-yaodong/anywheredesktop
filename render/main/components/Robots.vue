@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, ArrowRight, Refresh, Delete, CopyDocument } from '@element-plus/icons-vue'
+import { Plus, ArrowRight, Refresh, Delete, Edit, ChatDotRound } from '@element-plus/icons-vue'
 import QqIcon from './QqIcon.vue'
 import RobotMark from './RobotMark.vue'
 import {
@@ -82,12 +82,28 @@ function back() {
 function openDashboard() {
   window.api.shellOpenExternal(QQ_BOT_DASHBOARD_URL).catch(() => {})
 }
-async function copyInitPrompt() {
+async function initializeBot(bot) {
   try {
     await window.api.copyText(QQ_BOT_INIT_PROMPT)
-    ElMessage.success('初始化提示词已复制，请发送给机器人')
+    const { config } = await window.api.getConfig()
+    const dirPath = config?.webdav?.localChatPath
+    if (!dirPath) throw new Error('未设置本地会话目录')
+    const opened = await window.api.openConversation({
+      dirPath,
+      reference: bot.conversationId,
+      activeOnly: true
+    })
+    if (!opened?.sessionData || !opened?.descriptor) throw new Error('打开绑定会话失败')
+    await window.api.openWindow('window', {
+      code: opened.sessionData?.CODE || 'AI',
+      type: 'conversation',
+      conversation: { descriptor: opened.descriptor, sessionData: opened.sessionData },
+      conversationTitle: opened.descriptor.title
+    })
+    visible.value = false
+    ElMessage.success('初始化提示词已复制，请在打开的会话中发送给机器人')
   } catch (error) {
-    ElMessage.error(`复制失败：${error.message || error}`)
+    ElMessage.error(`初始化失败：${error.message || error}`)
   }
 }
 async function change(action, input) {
@@ -118,7 +134,7 @@ function save() {
 async function remove(bot) {
   try {
     await ElMessageBox.confirm(
-      `移除「${bot.name}」和两个心跳任务？会话和消息记录将保留。`,
+      `移除「${bot.name}」和两个心跳任务？绑定的会话会保留；对应 QQ 消息数据库（qq-${bot.appId}.sqlite）会删除。`,
       '移除机器人',
       { confirmButtonText: '移除', cancelButtonText: '取消', type: 'warning' }
     )
@@ -169,13 +185,11 @@ defineExpose({ open })
           </button>
           <el-button
             text
-            :icon="CopyDocument"
-            aria-label="复制初始化提示词"
-            title="复制初始化提示词"
-            @click="copyInitPrompt"
-          >
-            复制
-          </el-button>
+            :icon="ChatDotRound"
+            aria-label="初始化"
+            title="初始化"
+            @click="initializeBot(bot)"
+          />
           <el-button
             text
             :icon="Refresh"
@@ -192,7 +206,7 @@ defineExpose({ open })
               )
             "
           />
-          <el-button text @click="edit(bot)">编辑</el-button>
+          <el-button text :icon="Edit" aria-label="编辑" title="编辑" @click="edit(bot)" />
           <el-button text :icon="Delete" aria-label="移除机器人" @click="remove(bot)" />
         </div>
       </template>

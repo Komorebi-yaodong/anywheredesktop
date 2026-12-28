@@ -445,7 +445,8 @@ export function createBots({
     }
     try {
       let user = entry.client.profile
-      if (input.sync || !user?.username) user = await entry.client.request('/users/@me')
+      if (input.sync || !input.editing || !user?.username)
+        user = await entry.client.request('/users/@me')
       const info = profile(user)
       const base =
         (input.sync ? info.name || old?.name : input.name?.trim() || old?.name) ||

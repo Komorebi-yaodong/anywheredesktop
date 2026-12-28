@@ -164,6 +164,22 @@ export function reconcileTaskDeviceStates(tasks, currentDevice = getCurrentTaskD
   return { changed }
 }
 
+// Backups describe tasks, not permission to schedule them on this machine.
+export function restoreTaskDeviceStates(importedTasks, localTasks = {}, currentDevice = getCurrentTaskDevice()) {
+  if (!importedTasks || typeof importedTasks !== 'object' || Array.isArray(importedTasks)) return
+  for (const [id, task] of Object.entries(importedTasks)) {
+    if (!task || typeof task !== 'object' || Array.isArray(task)) continue
+    const enabled = Object.hasOwn(localTasks, id) && localTasks[id]?.enabled === true
+    if (!enabled) {
+      // Removing just the first match can expose a second hostname or machine-code match.
+      task.appliedDevices = normalizeAppliedDevices(task.appliedDevices).filter(
+        device => findAppliedDeviceMatch([device], currentDevice) < 0
+      )
+    }
+    setCurrentTaskDeviceEnabled(task, enabled, currentDevice)
+  }
+}
+
 export function serializeTasksForSharedStorage(tasks) {
   const storedTasks = {}
   const source = tasks && typeof tasks === 'object' && !Array.isArray(tasks) ? tasks : {}

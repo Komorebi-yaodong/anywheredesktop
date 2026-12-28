@@ -19,6 +19,7 @@ import {
   getCurrentTaskDevice,
   reconcileTaskDeviceState,
   reconcileTaskDeviceStates,
+  restoreTaskDeviceStates,
   removeTaskAppliedDevice as removeTaskAppliedDeviceEntry,
   serializeTasksForSharedStorage,
   setCurrentTaskDeviceEnabled
@@ -1418,6 +1419,7 @@ export async function restoreImportedConfig(importedConfig = {}) {
   const currentResult = await getConfig()
   const currentConfig = ensureObject(currentResult?.config, {})
 
+  restoreTaskDeviceStates(importedRoot.tasks, currentConfig.tasks)
   const mergedConfig = {
     ...currentConfig,
     ...importedRoot

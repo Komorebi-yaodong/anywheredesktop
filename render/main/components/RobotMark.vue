@@ -1,7 +1,57 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+
 const props = defineProps({ size: { type: [Number, String], default: 22 } })
 const dimension = computed(() => (typeof props.size === 'number' ? `${props.size}px` : props.size))
+const offset = ref({ x: 0, y: 0 })
+const eyesStyle = computed(() => ({
+  transform: `translate(${offset.value.x}px, ${offset.value.y}px)`
+}))
+let timer
+
+const directions = [
+  { x: -1.8, y: 0 },
+  { x: 1.8, y: 0 },
+  { x: 0, y: -1.4 },
+  { x: 0, y: 1.4 }
+]
+
+function shuffled(list) {
+  const next = [...list]
+  for (let i = next.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[next[i], next[j]] = [next[j], next[i]]
+  }
+  return next
+}
+
+function wait(ms, work) {
+  timer = window.setTimeout(work, ms)
+}
+
+function startLook() {
+  const order = shuffled(directions)
+  let index = 0
+  const step = () => {
+    if (index < order.length) {
+      offset.value = order[index++]
+      wait(1250, step)
+      return
+    }
+    offset.value = { x: 0, y: 0 }
+    wait(5000, startLook)
+  }
+  wait(1250, step)
+}
+
+onMounted(() => {
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+  wait(5000, startLook)
+})
+
+onBeforeUnmount(() => {
+  window.clearTimeout(timer)
+})
 </script>
 
 <template>
@@ -13,7 +63,7 @@ const dimension = computed(() => (typeof props.size === 'number' ? `${props.size
     aria-hidden="true"
   >
     <circle class="mark-bg" cx="12" cy="12" r="12" />
-    <g class="robot-eyes">
+    <g class="robot-eyes" :style="eyesStyle">
       <rect class="robot-eye" x="7.5" y="8.5" width="3" height="7" rx="1.5" />
       <rect class="robot-eye" x="13.5" y="8.5" width="3" height="7" rx="1.5" />
     </g>
@@ -33,7 +83,7 @@ const dimension = computed(() => (typeof props.size === 'number' ? `${props.size
 .robot-eyes {
   transform-box: fill-box;
   transform-origin: center;
-  animation: robot-look 6s ease-in-out infinite;
+  transition: transform 0.45s ease-in-out;
 }
 .robot-eye {
   fill: #fff;
@@ -44,25 +94,9 @@ const dimension = computed(() => (typeof props.size === 'number' ? `${props.size
 :global(html.dark .robot-mark .robot-eye) {
   fill: #000;
 }
-@keyframes robot-look {
-  0%,
-  15%,
-  100% {
-    transform: translate(0, 0);
-  }
-  4% {
-    transform: translate(-1.8px, 0);
-  }
-  8% {
-    transform: translate(1.8px, 0);
-  }
-  12% {
-    transform: translate(0, 1.4px);
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .robot-eyes {
-    animation: none;
+    transition: none;
   }
 }
 </style>

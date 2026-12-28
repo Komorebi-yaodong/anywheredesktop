@@ -1013,7 +1013,7 @@ watch(locale, () => {
           </el-tooltip>
           <el-tooltip content="机器人" placement="bottom">
             <el-button class="tab-button" text aria-label="机器人" @click="robotsRef.open()">
-              <RobotMark :size="21" />
+              <RobotMark :size="20" />
             </el-button>
           </el-tooltip>
         </el-col>

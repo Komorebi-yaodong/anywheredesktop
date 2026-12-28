@@ -133,11 +133,11 @@ function save() {
 }
 async function remove(bot) {
   try {
-    await ElMessageBox.confirm(
-      `移除「${bot.name}」和两个心跳任务？绑定的会话会保留；对应 QQ 消息数据库（qq-${bot.appId}.sqlite）会删除。`,
-      '移除机器人',
-      { confirmButtonText: '移除', cancelButtonText: '取消', type: 'warning' }
-    )
+    await ElMessageBox.confirm(`移除「${bot.name}」和两个心跳任务？会话将保留。`, '移除机器人', {
+      confirmButtonText: '移除',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
   } catch {
     return
   }

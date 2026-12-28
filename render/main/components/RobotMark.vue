@@ -14,8 +14,8 @@ const dimension = computed(() => (typeof props.size === 'number' ? `${props.size
   >
     <circle class="mark-bg" cx="12" cy="12" r="12" />
     <g class="robot-eyes">
-      <rect class="robot-eye" x="7.7" y="8.5" width="2.8" height="7" rx="1.4" />
-      <rect class="robot-eye" x="13.5" y="8.5" width="2.8" height="7" rx="1.4" />
+      <rect class="robot-eye" x="7.5" y="8.5" width="3" height="7" rx="1.5" />
+      <rect class="robot-eye" x="13.5" y="8.5" width="3" height="7" rx="1.5" />
     </g>
   </svg>
 </template>

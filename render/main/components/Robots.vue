@@ -160,22 +160,19 @@ defineExpose({ open })
   >
     <template #header>
       <div class="dialog-heading">
-        <span class="qq-tile"
-          ><component :is="page === 'edit' ? QqIcon : RobotMark" :size="20"
-        /></span>
+        <component :is="page === 'edit' ? QqIcon : RobotMark" :size="page === 'edit' ? 28 : 22" />
         <span>{{ title }}</span>
       </div>
     </template>
     <section class="robots" v-loading="busy">
       <template v-if="page === 'list'">
         <div v-if="!data.bots.length" class="empty">
-          <span class="empty-icon"><RobotMark :size="28" /></span>
+          <RobotMark :size="34" />
           <span>暂无机器人</span>
         </div>
         <div class="row" v-for="bot in data.bots" :key="bot.id">
-          <el-avatar :src="bot.avatar" shape="square" :size="40">
-            <QqIcon :size="24" />
-          </el-avatar>
+          <el-avatar v-if="bot.avatar" :src="bot.avatar" shape="square" :size="40" />
+          <QqIcon v-else :size="34" />
           <button class="identity" @click="edit(bot)">
             <strong>{{ bot.name }}</strong>
             <small>
@@ -211,13 +208,13 @@ defineExpose({ open })
         </div>
       </template>
       <button v-else-if="page === 'choose'" class="row choice" @click="edit()">
-        <span class="qq-tile"><QqIcon :size="22" /></span>
+        <QqIcon :size="30" />
         <span>QQ 机器人</span>
         <el-icon class="right"><ArrowRight /></el-icon>
       </button>
       <el-form v-else label-position="top" class="bot-form" @submit.prevent="save">
         <div class="connect-hint">
-          <QqIcon :size="18" />
+          <QqIcon :size="20" />
           <span>
             在
             <button type="button" class="link" @click="openDashboard">QQ 开放平台</button>
@@ -366,16 +363,6 @@ button:not(.el-button) {
   font-size: 16px;
   font-weight: 600;
 }
-.qq-tile {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  flex: 0 0 30px;
-  border-radius: 8px;
-  background: var(--el-fill-color-light);
-}
 .empty {
   display: flex;
   flex-direction: column;
@@ -383,12 +370,6 @@ button:not(.el-button) {
   gap: 10px;
   padding: 46px 0;
   color: var(--el-text-color-secondary);
-}
-.empty-icon {
-  display: inline-flex;
-  padding: 12px;
-  border-radius: 10px;
-  background: var(--el-fill-color-light);
 }
 .row {
   display: flex;

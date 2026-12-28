@@ -238,7 +238,13 @@ defineExpose({ open })
             />
           </el-form-item>
           <el-form-item label="绑定会话">
-            <el-select v-model="form.conversationId" filterable :empty-values="[null, undefined]">
+            <el-select
+              v-model="form.conversationId"
+              filterable
+              fit-input-width
+              popper-class="robot-chat-select"
+              :empty-values="[null, undefined]"
+            >
               <el-option label="创建新会话" value="" />
               <el-option
                 v-for="chat in data.chats"
@@ -246,8 +252,11 @@ defineExpose({ open })
                 :label="chat.title"
                 :value="chat.conversationId"
               >
-                <span>{{ chat.title }}</span>
-                <small class="right">{{ chat.conversationId.slice(0, 8) }}</small>
+                <span class="chat-option">
+                  <span class="chat-option-title">{{ chat.title }}</span>
+                  <span class="chat-option-dot">·</span>
+                  <small class="chat-option-id">{{ chat.conversationId.slice(0, 8) }}</small>
+                </span>
               </el-option>
             </el-select>
           </el-form-item>
@@ -517,6 +526,29 @@ button.advanced {
 .schedule-col :deep(.el-textarea__inner) {
   font-size: 12px;
   line-height: 1.5;
+}
+:global(.robot-chat-select .chat-option) {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  width: 100%;
+}
+:global(.robot-chat-select .chat-option-title) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:global(.robot-chat-select .chat-option-dot) {
+  flex: none;
+  color: var(--el-text-color-placeholder);
+}
+:global(.robot-chat-select .chat-option-id) {
+  flex: none;
+  color: var(--el-text-color-secondary);
+  font-size: 11px;
+  line-height: 1.2;
 }
 @media (max-width: 560px) {
   .form-grid,

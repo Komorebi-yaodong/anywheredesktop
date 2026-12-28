@@ -12,6 +12,14 @@ const showJsonDialog = ref(false);
 const isNewServer = ref(false);
 const jsonEditorContent = ref('');
 const searchQuery = ref('');
+const hideSearch = ref(false);
+let lastScrollTop = 0;
+function handleMainScroll(event) {
+    const top = Number(event?.scrollTop ?? event?.target?.scrollTop) || 0;
+    if (top > lastScrollTop && top > 20) hideSearch.value = true;
+    else if (top < lastScrollTop || top <= 4) hideSearch.value = false;
+    lastScrollTop = top;
+}
 const advancedCollapse = ref([]);
 
 // 测试相关状态
@@ -746,13 +754,13 @@ async function loadTools(server, preferCache) {
 
 <template>
     <div class="page-container">
-        <el-scrollbar class="main-content-scrollbar">
+        <el-scrollbar class="main-content-scrollbar" @scroll="handleMainScroll">
             <div class="content-wrapper">
                 <div v-if="mcpServersList.length === 0" class="empty-state">
                     <el-empty :description="t('mcp.noServers')" />
                 </div>
                 <div v-else>
-                    <div class="search-bar-container">
+                    <div class="search-bar-container" :class="{ 'is-hidden': hideSearch }">
                         <el-input v-model="searchQuery" :placeholder="t('mcp.searchPlaceholder')" :prefix-icon="Search"
                             clearable />
                     </div>
@@ -1288,6 +1296,13 @@ html.dark .main-content-scrollbar :deep(.el-scrollbar__thumb:hover) {
     padding: 4px 0 0px;
     margin: 0 0 12px;
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.88) 72%, rgba(255, 255, 255, 0) 100%);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.search-bar-container.is-hidden {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-110%);
 }
 
 html.dark .search-bar-container {
@@ -1299,16 +1314,16 @@ html.dark .search-bar-container {
     padding: 0 18px;
     border-radius: 20px;
     background: rgba(255, 255, 255, 0.92) !important;
-    box-shadow: 0 0 0 1px rgba(228, 228, 231, 0.95) inset, 0 10px 20px -18px rgba(24, 24, 27, 0.16) !important;
+    box-shadow: 0 0 0 0px rgba(228, 228, 231, 0.95) inset, 0 10px 20px -18px rgba(24, 24, 27, 0.16) !important;
 }
 
 html.dark .search-bar-container :deep(.el-input__wrapper) {
     background: rgba(39, 39, 42, 0.92) !important;
-    box-shadow: 0 0 0 1px rgba(82, 82, 91, 0.66) inset, 0 12px 22px -18px rgba(0, 0, 0, 0.46) !important;
+    box-shadow: 0 0 0 0px rgba(82, 82, 91, 0.66) inset, 0 12px 22px -18px rgba(0, 0, 0, 0.46) !important;
 }
 
 .search-bar-container :deep(.el-input__wrapper.is-focus) {
-    box-shadow: 0 0 0 1px var(--bg-accent) inset, 0 12px 22px -18px rgba(24, 24, 27, 0.22) !important;
+    box-shadow: 0 0 0 0px var(--bg-accent) inset, 0 12px 22px -18px rgba(24, 24, 27, 0.22) !important;
 }
 
 .search-bar-container :deep(.el-input__inner) {
@@ -1344,7 +1359,7 @@ html.dark .empty-state {
     position: relative;
     overflow: hidden;
     background-color: var(--bg-secondary);
-    border: 1px solid var(--border-primary);
+    border: none;
     border-radius: var(--radius-lg);
     padding: 10px 16px 8px;
     display: flex;
@@ -1359,18 +1374,12 @@ html.dark .empty-state {
 
 html.dark .mcp-card {
     background-color: var(--bg-secondary);
-    border-color: var(--border-primary);
     box-shadow: none;
 }
 
 .mcp-card:hover {
     transform: translateY(-4px);
     box-shadow: var(--shadow-md);
-    border-color: var(--border-accent);
-}
-
-html.dark .mcp-card:hover {
-    border-color: var(--border-accent);
 }
 
 .mcp-card-header {
@@ -1565,7 +1574,6 @@ html.dark .mcp-actions .el-button:hover {
     background-color: rgba(255, 255, 255, 0.7);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
-    border-top: 1px solid var(--border-primary);
     z-index: 20;
 }
 

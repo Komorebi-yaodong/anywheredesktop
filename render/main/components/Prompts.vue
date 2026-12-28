@@ -9,6 +9,14 @@ const { t } = useI18n();
 
 const currentConfig = inject('config');
 const activeTabName = ref('__ALL_PROMPTS__');
+const hideSearch = ref(false);
+let lastScrollTop = 0;
+function handleMainScroll(event) {
+  const top = Number(event?.scrollTop ?? event?.target?.scrollTop) || 0;
+  if (top > lastScrollTop && top > 20) hideSearch.value = true;
+  else if (top < lastScrollTop || top <= 4) hideSearch.value = false;
+  lastScrollTop = top;
+}
 const searchQueries = reactive({});
 const tabsContainerRef = ref(null);
 const availableSkills = ref([]);
@@ -65,6 +73,7 @@ const openPromptWindow = (promptKey) => {
   }
 };
 watch(activeTabName, (newTabName) => {
+  hideSearch.value = false;
   nextTick(() => {
     if (!tabsContainerRef.value) return;
     const scrollContainer = tabsContainerRef.value.$el.querySelector('.el-tabs__nav-wrap');
@@ -924,9 +933,9 @@ async function refreshPromptsConfig() {
       </div>
     </div>
 
-    <el-scrollbar class="main-content-scrollbar">
+    <el-scrollbar class="main-content-scrollbar" @scroll="handleMainScroll">
       <div class="content-wrapper">
-        <div class="search-input-container">
+        <div class="search-input-container" :class="{ 'is-hidden': hideSearch }">
           <el-input v-model="searchQueries[activeTabName]" :placeholder="t('prompts.searchPlaceholder')" clearable />
         </div>
         <div class="prompts-grid-container">
@@ -1474,7 +1483,6 @@ async function refreshPromptsConfig() {
   align-items: center;
   height: 45px;
   padding: 0 12px;
-  border-bottom: 1px solid var(--border-primary);
   position: sticky;
   top: 0;
   z-index: 10;
@@ -1631,6 +1639,13 @@ async function refreshPromptsConfig() {
     padding: 4px 0px 0px 0px;
     margin: 0 0 12px;
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(255, 255, 255, 0.88) 72%, rgba(255, 255, 255, 0) 100%);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.search-input-container.is-hidden {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-110%);
 }
 
 html.dark .search-input-container {
@@ -1642,16 +1657,16 @@ html.dark .search-input-container {
     padding: 0 18px;
     border-radius: 20px;
     background: rgba(255, 255, 255, 0.92) !important;
-    box-shadow: 0 0 0 1px rgba(228, 228, 231, 0.95) inset, 0 10px 20px -18px rgba(24, 24, 27, 0.16) !important;
+    box-shadow: 0 0 0 0px rgba(228, 228, 231, 0.95) inset, 0 10px 20px -18px rgba(24, 24, 27, 0.16) !important;
 }
 
 html.dark .search-input-container :deep(.el-input__wrapper) {
     background: rgba(39, 39, 42, 0.92) !important;
-    box-shadow: 0 0 0 1px rgba(82, 82, 91, 0.66) inset, 0 12px 22px -18px rgba(0, 0, 0, 0.46) !important;
+    box-shadow: 0 0 0 0px rgba(82, 82, 91, 0.66) inset, 0 12px 22px -18px rgba(0, 0, 0, 0.46) !important;
 }
 
 .search-input-container :deep(.el-input__wrapper.is-focus) {
-    box-shadow: 0 0 0 1px var(--bg-accent) inset, 0 12px 22px -18px rgba(24, 24, 27, 0.22) !important;
+    box-shadow: 0 0 0 0px var(--bg-accent) inset, 0 12px 22px -18px rgba(24, 24, 27, 0.22) !important;
 }
 
 .search-input-container :deep(.el-input__inner) {
@@ -1671,7 +1686,7 @@ html.dark .search-input-container :deep(.el-input__wrapper) {
 
 .prompt-card {
   background-color: var(--bg-secondary);
-  border: 1px solid var(--border-primary);
+  border: none;
   border-radius: var(--radius-md);
   padding: 10px 16px 10px 16px;
   transition: all 0.25s ease;
@@ -1683,7 +1698,6 @@ html.dark .search-input-container :deep(.el-input__wrapper) {
 .prompt-card:hover {
   transform: translateY(-3px);
   box-shadow: var(--shadow-sm);
-  border-color: var(--text-accent);
 }
 
 .prompt-card-header {
@@ -1773,7 +1787,6 @@ html.dark .search-input-container :deep(.el-input__wrapper) {
   background-color: rgba(255, 255, 255, 0.7);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  border-top: 1px solid var(--border-primary);
   z-index: 20;
 }
 

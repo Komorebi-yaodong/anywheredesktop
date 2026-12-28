@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, ArrowRight, Refresh, Delete } from '@element-plus/icons-vue'
 import QqIcon from './QqIcon.vue'
+import RobotMark from './RobotMark.vue'
 import {
   QQ_BOT_DASHBOARD_URL,
   DEFAULT_BOT_BEAT_PROMPT,
@@ -134,14 +135,14 @@ defineExpose({ open })
   >
     <template #header>
       <div class="dialog-heading">
-        <span class="qq-tile"><QqIcon :size="20" /></span>
+        <span class="qq-tile"><component :is="page === 'edit' ? QqIcon : RobotMark" :size="20" /></span>
         <span>{{ title }}</span>
       </div>
     </template>
     <section class="robots" v-loading="busy">
       <template v-if="page === 'list'">
         <div v-if="!data.bots.length" class="empty">
-          <span class="empty-icon"><QqIcon :size="28" /></span>
+          <span class="empty-icon"><RobotMark :size="28" /></span>
           <span>暂无机器人</span>
         </div>
         <div class="row" v-for="bot in data.bots" :key="bot.id">

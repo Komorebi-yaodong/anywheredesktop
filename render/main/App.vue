@@ -2,7 +2,7 @@
 import { ref, watch, onMounted, nextTick, provide, onBeforeUnmount, computed, defineAsyncComponent } from 'vue'
 import Chats from './components/Chats.vue'
 import Robots from './components/Robots.vue'
-import QqIcon from './components/QqIcon.vue'
+import RobotMark from './components/RobotMark.vue'
 import RemoteConnections from './components/RemoteConnections.vue'
 
 import { useI18n } from 'vue-i18n'
@@ -1013,7 +1013,7 @@ watch(locale, () => {
           </el-tooltip>
           <el-tooltip content="机器人" placement="bottom">
             <el-button class="tab-button" text aria-label="机器人" @click="robotsRef.open()">
-              <QqIcon :size="21" />
+              <RobotMark :size="21" />
             </el-button>
           </el-tooltip>
         </el-col>

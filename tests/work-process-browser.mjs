@@ -327,10 +327,18 @@ try {
   assert.ok(await evaluate(`(() => { const b = document.querySelector('.chat-virtual-row:last-child .turn-surface').getBoundingClientRect(); const f = document.querySelector('.chat-virtual-row:last-child .turn-footer').getBoundingClientRect(); return f.top >= b.bottom - 1; })()`), 'Footer must sit below the bubble')
   await evaluate(`document.querySelector('.timeline-node-wrapper:last-child').click()`)
   await wait(`document.querySelector('.timeline-node-wrapper:last-child .timeline-node').classList.contains('active')`, 'AI navigation node did not jump')
-  assert.equal(await evaluate(`document.querySelectorAll('.turn-collapse-btn, .footer-actions, .turn-footer button').length`), 0)
+  assert.equal(await evaluate(`document.querySelectorAll('.turn-collapse-btn, .footer-actions, .turn-footer > button').length`), 0)
   assert.equal(await evaluate(`document.querySelectorAll('.message-actions[data-role="user"]').length`), 2)
   assert.equal(await evaluate(`document.querySelectorAll('.message-actions[data-role="assistant"]').length`), 1)
   const finalActions = '.chat-virtual-row:last-child .message-actions'
+  const finalFooter = await evaluate(`(() => {
+    const row = document.querySelector('.chat-virtual-row:last-child');
+    const surface = row.querySelector('.turn-surface');
+    const actions = row.querySelector('.message-actions');
+    const usage = row.querySelector('.turn-token-usage');
+    return { outside: !surface.contains(actions), sameRow: Math.abs(actions.getBoundingClientRect().bottom - usage.getBoundingClientRect().bottom) < 8 && usage.getBoundingClientRect().left > actions.getBoundingClientRect().right };
+  })()`)
+  assert.deepEqual(finalFooter, { outside: true, sameRow: true })
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('${finalActions} button')].map(b => b.title)`),
     ['复制文本', '复制为图片', '编辑', '分叉', '重问', '删除'])
   await click(finalActions + ' [aria-label="复制文本"]')

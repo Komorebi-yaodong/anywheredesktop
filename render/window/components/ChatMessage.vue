@@ -40,6 +40,7 @@ const props = defineProps({
   joined: Boolean,
   hideReasoning: Boolean,
   isSelected: Boolean,
+  actionsTarget: String,
 });
 
 const emit = defineEmits(['copy-text', 're-ask', 'delete-message', 'avatar-click', 'edit-message', 'edit-message-requested', 'fork-message', 'edit-finished', 'cancel-tool-call', 'restore-compact', 'select-message']);
@@ -1180,7 +1181,15 @@ const handleMarkdownLinkClick = async (event) => {
         </template>
       </Bubble>
     </div>
-    <div v-if="processMode ? isSelected && !contextPosition : !isEditing"
+    <Teleport v-if="actionsTarget" :to="actionsTarget" defer>
+      <div class="message-footer message-actions" :data-role="message.role" role="group" aria-label="消息操作">
+        <button v-for="action in actions" :key="action.name" type="button" :title="action.name" :aria-label="action.name"
+          :class="{ 'delete-action': action.run === onDelete }" @click.stop="runAction(action)">
+          <el-icon><component :is="action.icon" /></el-icon>
+        </button>
+      </div>
+    </Teleport>
+    <div v-else-if="processMode ? isSelected && !contextPosition : !isEditing"
       :class="processMode ? 'message-side-actions' : 'message-footer message-actions'"
       :data-role="message.role" role="group" aria-label="消息操作">
       <button v-for="action in actions" :key="action.name" type="button" :title="action.name" :aria-label="action.name"
@@ -2199,7 +2208,7 @@ html.dark .user-name {
     }
     &.delete-action:hover { color: var(--el-color-danger); }
   }
-  .token-usage-row { margin-left: 6px; }
+  .token-usage-row { margin-left: 10px; }
 }
 .chat-message--joined .message-actions { margin-inline: 0; }
 

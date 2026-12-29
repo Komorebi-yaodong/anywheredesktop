@@ -12458,6 +12458,7 @@ const scrollToMessageByIndex = async (index) => {
               :ref="el => setMessageRef(el, row.reply.message.id)" :message="row.reply.message"
               :index="row.reply.index" :is-last-message="row.reply.index === chat_show.length - 1" :is-loading="loading"
               :user-avatar="UserAvart" :user-nickname="userNickname" :ai-avatar="AIAvart" :is-collapsed="isCollapsed(row.reply.index)"
+              :actions-target="row.kind === 'work' ? `#turn-actions-${row.reply.index}` : ''"
               :hide-reasoning="row.reply.hideReasoning" :is-selected="selectedTimelineMessageId === row.reply.message.id && !selectedTimelineMode"
               @select-message="selectTimelineMessage(row.reply.message.id)"
               :is-dark-mode="currentConfig.isDarkMode" @delete-message="handleDeleteMessage" @copy-text="handleCopyText"
@@ -12466,8 +12467,9 @@ const scrollToMessageByIndex = async (index) => {
               @edit-message="handleEditMessage" @cancel-tool-call="handleCancelToolCall"
               @restore-compact="handleRestoreCompact" />
               </div>
-              <div v-if="row.kind === 'work' && turnTokenUsageText(row)" class="turn-footer">
-                <span class="turn-token-usage">{{ turnTokenUsageText(row) }}</span>
+              <div v-if="row.kind === 'work' && (row.reply || turnTokenUsageText(row))" class="turn-footer">
+                <div v-if="row.reply" :id="`turn-actions-${row.reply.index}`" class="turn-actions-target"></div>
+                <span v-if="turnTokenUsageText(row)" class="turn-token-usage">{{ turnTokenUsageText(row) }}</span>
               </div>
             </div>
             </div>
@@ -14355,6 +14357,8 @@ html.dark .turn-surface {
   margin-top: 6px;
   padding: 0 2px;
 }
+.turn-actions-target { display: flex; align-items: center; flex: none; }
+.turn-footer .turn-actions-target .message-actions { margin: 0 !important; flex-wrap: nowrap !important; width: max-content !important; }
 .turn-token-usage {
   font-size: 11px;
   line-height: 1.2;

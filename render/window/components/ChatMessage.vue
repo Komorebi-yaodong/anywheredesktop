@@ -2190,14 +2190,20 @@ html.dark .user-name {
 .user-wrapper:has(.file-card-container) {
   width: 90%;
   .message-footer--outside {
-    width: 50%;
+    width: auto;
+    max-width: 100%;
     padding: 0;
-    position: relative;
+    gap: 8px;
+    align-items: flex-start;
+  }
+  :deep(.file-card-container) {
+    width: auto;
+    max-width: 100%;
   }
   .footer-actions {
-    position: absolute;
-    right: calc(100% + 8px);
-    top: 0;
+    order: -1;
+    flex: none;
+    margin-top: 2px;
   }
 }
 .user-wrapper .message-footer--outside {

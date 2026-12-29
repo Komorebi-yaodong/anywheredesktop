@@ -14241,6 +14241,10 @@ body .app-container.has-bg {
   background: transparent !important;
 }
 
+.app-container:not(.has-bg) {
+  --chat-bubble-border: 1px solid var(--chat-surface-edge);
+}
+
 .app-container :deep(.title-bar),
 .app-container :deep(.model-header),
 .app-container :deep(.input-footer) {
@@ -14339,7 +14343,7 @@ html.dark .app-container :deep(.el-thinking .trigger) {
   max-width: 100%;
   box-sizing: border-box;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.58) 0%, rgba(255, 255, 255, 0.34) 100%);
-  border: none;
+  border: var(--chat-bubble-border, none);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 10px 28px rgba(31, 35, 45, 0.08);
   backdrop-filter: blur(16px) saturate(135%);
   -webkit-backdrop-filter: blur(16px) saturate(135%);

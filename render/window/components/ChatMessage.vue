@@ -1393,7 +1393,7 @@ html.dark .message-side-actions button:hover, html.dark .message-context-menu bu
   :deep(.el-bubble-content-wrapper .el-bubble-content) {
     border-radius: var(--bubble-radius);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.58) 0%, rgba(248, 246, 241, 0.42) 100%);
-    border: none;
+    border: var(--chat-bubble-border, none);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
     backdrop-filter: blur(8px) saturate(118%);
     -webkit-backdrop-filter: blur(8px) saturate(118%);
@@ -1410,7 +1410,7 @@ html.dark .message-side-actions button:hover, html.dark .message-context-menu bu
   :deep(.el-bubble-content-wrapper .el-bubble-content) {
     border-radius: calc(var(--bubble-radius) + 2px);
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.18) 100%);
-    border: none;
+    border: var(--chat-bubble-border, none);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
     backdrop-filter: blur(8px) saturate(118%);
     -webkit-backdrop-filter: blur(8px) saturate(118%);

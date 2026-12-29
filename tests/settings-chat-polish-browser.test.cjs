@@ -344,18 +344,10 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     await frame()
     assertCodeFrame(await findCodeStyles(), dark)
     const surfaces = await runJs(
-      `['.user-bubble .el-bubble-content','.ai-bubble .el-bubble-content','.chat-input-area-vertical','.model-header .expandable-pill','.model-header .prompt-pill','.model-header .task-pill'].map(selector=>getComputedStyle(document.querySelector(selector)).borderTopColor)`
+      `['.user-bubble .el-bubble-content','.ai-bubble .el-bubble-content','.chat-input-area-vertical','.model-header .expandable-pill','.model-header .prompt-pill','.model-header .task-pill'].map(selector=>{const s=getComputedStyle(document.querySelector(selector));return [s.borderTopStyle,s.borderTopWidth,s.borderTopColor]})`
     )
-    assert.deepEqual(
-      surfaces,
-      dark
-        ? ['0.1', '0.08', '0.08', '0.12', '0.12', '0.12'].map(
-            (alpha) => 'rgba(255, 255, 255, ' + alpha + ')'
-          )
-        : ['0.27', '0.2', '0.27', '0.2', '0.2', '0.2'].map(
-            (alpha) => 'rgba(0, 0, 0, ' + alpha + ')'
-          )
-    )
+    assert.ok(surfaces.slice(0, 3).every(([style, width]) => style === 'none' && width === '0px'), 'Wallpaper must keep chat surfaces borderless')
+    assert.deepEqual(surfaces.slice(3).map(([, , color]) => color), Array(3).fill(dark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.2)'))
     await assertPaintedCorners(dark)
   }
   const quote = await runJs(
@@ -411,54 +403,19 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
       `(() => {const btn=[...document.querySelectorAll('.input-actions-bar button')].find(b=>b.getAttribute('aria-label')?.includes(${JSON.stringify(label)}) || b.getAttribute('data-fixture-tool')===${JSON.stringify(label)});if(!btn)throw Error(${JSON.stringify('Missing ' + label)});btn.click()})()`
     )
   await runJs('window.toolFixture.value=true')
-  await wait('.tool-collapse .el-collapse-item__header')
-  const toolStyles = () =>
-    runJs(`(() => {
-    const header=document.querySelector('.tool-collapse .el-collapse-item__header');
-    const wrap=document.querySelector('.tool-collapse .el-collapse-item__wrap');
-    const head=getComputedStyle(header), panel=getComputedStyle(wrap);
-    return {top:head.borderTopColor,bottom:head.borderBottomColor,side:head.borderLeftColor,wrap:panel.borderLeftColor,wrapBottom:panel.borderBottomColor,active:header.classList.contains('is-active'),blur:head.backdropFilter,headerFill:head.backgroundColor,panelFill:panel.backgroundColor};
-  })()`)
+  await wait('.tool-trigger')
   for (const dark of [false, true]) {
-    await runJs(
-      `window.dark.value=${dark};document.documentElement.classList.toggle('dark',${dark})`
-    )
+    await runJs(`window.dark.value=${dark};document.documentElement.classList.toggle('dark',${dark})`)
     await frame()
-    const collapsed = await toolStyles()
-    assert.deepEqual(
-      await runJs(`(() => {
-        const style=getComputedStyle(document.querySelector('.tool-calls-container'));
-        return [style.marginTop,style.marginBottom,style.rowGap];
-      })()`),
-      ['4px', '4px', '12px']
-    )
-    assert.equal(collapsed.active, false)
-    assert.equal(collapsed.top, dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.27)')
-    assert.equal(collapsed.side, collapsed.top)
-    assert.equal(collapsed.bottom, collapsed.top)
-    await runJs(`document.querySelector('.tool-collapse .el-collapse-item__header').click()`)
-    await wait('.tool-collapse .el-collapse-item__header.is-active')
-    const expanded = await toolStyles()
-    assert.equal(expanded.top, collapsed.top)
-    assert.match(expanded.blur, /blur\(16px\)/)
-    assert.equal(expanded.headerFill, collapsed.headerFill, 'opening the card must not add a fill')
-    assert.equal(expanded.panelFill, 'rgba(0, 0, 0, 0)')
-    const thumb = await runJs(`(() => {
-      const pre=document.querySelector('.tool-detail-section pre');
-      const thumb=getComputedStyle(pre,'::-webkit-scrollbar-thumb');
-      return [thumb.borderLeftColor,thumb.backgroundColor,getComputedStyle(pre,'::-webkit-scrollbar-track').backgroundColor,pre.scrollHeight>pre.clientHeight];
-    })()`)
-    assert.equal(thumb[0], 'rgba(0, 0, 0, 0)')
-    assert.equal(thumb[1], dark ? 'rgba(235, 235, 235, 0.38)' : 'rgba(38, 38, 38, 0.35)')
-    assert.equal(thumb[2], 'rgba(0, 0, 0, 0)')
-    assert.equal(thumb[3], true)
-    assert.equal(expanded.bottom, 'rgba(0, 0, 0, 0)')
-    assert.equal(expanded.wrap, collapsed.top)
-    assert.equal(expanded.wrapBottom, collapsed.top)
-    await runJs(`document.querySelector('.tool-collapse .el-collapse-item__header').click()`)
-    await wait('.tool-collapse .el-collapse-item__header:not(.is-active)')
-    const closedAgain = await toolStyles()
-    assert.equal(closedAgain.bottom, collapsed.top)
+    assert.equal(await runJs(`document.querySelector('.tool-trigger').getAttribute('aria-expanded')`), 'false')
+    assert.deepEqual(await runJs(`(() => {const s=getComputedStyle(document.querySelector('.tool-calls-container'));return [s.marginTop,s.marginBottom]})()`), ['2px', '2px'])
+    await runJs(`document.querySelector('.tool-trigger').click()`)
+    await wait('.tool-call-details')
+    assert.equal(await runJs(`document.querySelector('.tool-trigger').getAttribute('aria-expanded')`), 'true')
+    assert.equal(await runJs(`document.querySelectorAll('.tool-detail-section').length`), 2)
+    assert.ok(await runJs(`[...document.querySelectorAll('.tool-detail-section')].every(e=>getComputedStyle(e).borderTopStyle==='solid' && e.clientHeight>100)`))
+    await runJs(`document.querySelector('.tool-trigger').click()`)
+    await wait('.tool-trigger[aria-expanded="false"]')
   }
   await runJs('window.toolFixture.value=false')
   await wait('.chat-textarea-vertical textarea')
@@ -488,6 +445,18 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     for (const wallpaper of wallpapers) {
       await runJs(`window.wallpaper.value=${JSON.stringify(wallpaper)}`)
       await frame()
+      const borders = await runJs(`['.user-bubble', '.ai-bubble'].map(selector => {
+        const style = getComputedStyle(document.querySelector(selector + ' .el-bubble-content'));
+        return [style.borderTopStyle, style.borderTopWidth, style.borderTopColor];
+      })`)
+      for (const [style, width, color] of borders) {
+        if (wallpaper === 'none') {
+          assert.deepEqual([style, width], ['solid', '1px'])
+          assert.equal(color, dark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(0, 0, 0, 0.2)')
+        } else {
+          assert.deepEqual([style, width], ['none', '0px'])
+        }
+      }
       const bareStyles = await runJs(
         `${JSON.stringify(bareChrome)}.map(selector=>{const style=getComputedStyle(document.querySelector(selector));return [style.backgroundColor,style.backgroundImage,style.backdropFilter]})`
       )
@@ -539,7 +508,7 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     await runJs(
       `['.file-card-container','.custom-file-card'].flatMap(sel=>{const s=getComputedStyle(document.querySelector(sel));return [s.paddingTop,s.paddingBottom]})`
     ),
-    ['0px', '0px', '0px', '0px']
+    ['0px', '4px', '0px', '0px']
   )
   // The icon buttons use Element Plus tooltips; their order and labels are
   // exercised on the real composer rather than a separate mock component.

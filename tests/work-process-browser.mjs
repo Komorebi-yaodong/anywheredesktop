@@ -327,7 +327,21 @@ try {
   assert.ok(await evaluate(`(() => { const b = document.querySelector('.chat-virtual-row:last-child .turn-surface').getBoundingClientRect(); const f = document.querySelector('.chat-virtual-row:last-child .turn-footer').getBoundingClientRect(); return f.top >= b.bottom - 1; })()`), 'Footer must sit below the bubble')
   await evaluate(`document.querySelector('.timeline-node-wrapper:last-child').click()`)
   await wait(`document.querySelector('.timeline-node-wrapper:last-child .timeline-node').classList.contains('active')`, 'AI navigation node did not jump')
-  await click('.chat-virtual-row:last-child .turn-footer button')
+  assert.equal(await evaluate(`document.querySelectorAll('.turn-collapse-btn, .footer-actions, .turn-footer button').length`), 0)
+  assert.equal(await evaluate(`document.querySelectorAll('.message-actions[data-role="user"]').length`), 2)
+  assert.equal(await evaluate(`document.querySelectorAll('.message-actions[data-role="assistant"]').length`), 1)
+  const finalActions = '.chat-virtual-row:last-child .message-actions'
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${finalActions} button')].map(b => b.title)`),
+    ['复制文本', '复制为图片', '编辑', '分叉', '重问', '删除'])
+  await click(finalActions + ' [aria-label="复制文本"]')
+  assert.match(await evaluate('window.fixtureState.copied.at(-1)'), /^Fixture final reply/)
+  await click('.user-avatar')
+  assert.equal(await evaluate(`document.querySelectorAll('.user-wrapper .markdown-wrapper.collapsed').length`), 1)
+  await click('.turn-author img')
+  await wait(`document.querySelector('.work-steps')`, 'Avatar on work without a reply did not open its group')
+  assert.equal(await evaluate(`document.querySelectorAll('.markdown-wrapper.collapsed').length`), 1)
+  await click('.turn-author img')
+  await click('.chat-virtual-row:last-child .turn-author img')
   const lineRatio = await wait(`(() => {
     const e = document.querySelector('.chat-virtual-row:last-child .markdown-wrapper.collapsed .elx-xmarkdown-container');
     if (!e) return null;
@@ -335,7 +349,10 @@ try {
     return parseFloat(css.maxHeight) / parseFloat(css.lineHeight);
   })()`, 'Final reply did not collapse')
   assert.ok(Math.abs(lineRatio - 3) < 0.05, 'Collapsed final reply must display three lines')
-  await click('.chat-virtual-row:last-child .turn-footer button')
+  await click('.chat-virtual-row:last-child .turn-author img')
+  assert.equal(await evaluate(`document.querySelectorAll('.markdown-wrapper.collapsed').length`), 1)
+  await click('.user-avatar')
+  assert.equal(await evaluate(`document.querySelectorAll('.markdown-wrapper.collapsed').length`), 0)
   await click('button[aria-label="当前会话"]')
   await wait(`document.querySelector('.compact-dialog-footer')`, 'Compact dialog not visible')
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.compact-dialog-footer button')].map(button=>button.innerText)`),
@@ -351,7 +368,7 @@ try {
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('.work-selection-menu button')].map(b => b.textContent)`), ['展开', '全部删除'])
   await clickText('.work-selection-menu button', '展开')
   await wait('document.querySelector(".work-process")?.innerText.includes("Fixture process text")', 'Opening process did not show body')
-  assert.equal(await evaluate('document.querySelectorAll(".work-process .footer-actions--ordinary").length'), 0)
+  assert.equal(await evaluate('document.querySelectorAll(".work-process .message-actions").length'), 0)
   await wait('document.querySelector(".work-process-collapse")', 'Expanded process has no bottom collapse action')
   assert.deepEqual(await evaluate(`(() => { const e = document.querySelector('.work-process-collapse'); const s = getComputedStyle(e); return [s.borderTopStyle, s.borderTopWidth, s.borderRadius, s.backgroundColor]; })()`), ['none', '0px', '0px', 'rgba(0, 0, 0, 0)'])
   const collapseAlign = await evaluate(`(() => { const b = document.querySelector('.work-process-collapse'); const t = b.querySelector('span'); const i = b.querySelector('svg'); const br = b.getBoundingClientRect(); const tr = t.getBoundingClientRect(); const ir = i.getBoundingClientRect(); return {offset: Math.abs((tr.left + tr.right) / 2 - (br.left + br.right) / 2), gap: tr.left - ir.right}; })()`)
@@ -493,6 +510,7 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.is-draft .custom-file-card').length`), 9)
   assert.equal(await evaluate(`document.querySelectorAll('.user-bubble').length`), 2, 'No empty attachment-only bubble')
   assert.equal(await evaluate(`document.querySelectorAll('.user-wrapper').length`), 3)
+  assert.equal(await evaluate(`document.querySelectorAll('.message-actions[data-role="user"]').length`), 3)
   assert.equal(await evaluate(`document.querySelectorAll('.user-bubble img, .user-bubble audio').length`), 0)
   assert.equal(await evaluate(`document.querySelectorAll('.user-wrapper audio').length`), 0)
   assert.doesNotMatch(await evaluate(`document.body.innerText`), /private fixture text/)
@@ -506,20 +524,25 @@ try {
     })`)
     assert.equal(grids.length, 3)
     for (const grid of grids) {
-      assert.ok(grid.square && grid.fits, JSON.stringify(grid))
+      assert.ok(grid.width > 0 && grid.square && grid.fits, JSON.stringify(grid))
       if (grid.draft) assert.ok(grid.wrap === 'nowrap' && grid.rows === 1 && grid.width >= grid.limit * 0.89, JSON.stringify(grid))
       else assert.ok(grid.wrap === 'wrap' && grid.width <= grid.limit / 2 + 1 && grid.overflow <= 1 && (grid.count === 1 || grid.rows > 1), JSON.stringify(grid))
     }
   }
   await checkGrids()
-  await evaluate(`document.querySelector('.chat-main').scrollTop = 0`)
-  await new Promise(resolve => setTimeout(resolve, 350))
-  const cardPoint = await evaluate(`(() => {
-    const card = document.querySelector('.user-wrapper .custom-file-card:nth-child(4)')
-
+  await click('.chat-message[data-source-index="1"] .user-avatar')
+  assert.equal(await evaluate(`document.querySelectorAll('.user-wrapper .custom-file-card').length`), 9)
+  await click('.chat-message[data-source-index="1"] .user-avatar')
+  await wait(`document.querySelectorAll('.user-wrapper .custom-file-card').length === 10`, 'Single attachment did not return')
+  const cardSelector = '.user-wrapper .custom-file-card:nth-child(4) .card-face'
+  await evaluate(`document.querySelector('${cardSelector}').scrollIntoView({block:'center', behavior:'instant'})`)
+  await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+  const cardPoint = await wait(`(() => {
+    const card = document.querySelector('${cardSelector}')
     const rect = card.getBoundingClientRect()
-    return {x:rect.left + 12, y:rect.top + 18}
-  })()`)
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2
+    return card.contains(document.elementFromPoint(x, y)) && {x, y}
+  })()`, 'Attachment card is not visible')
   await call('Input.dispatchMouseEvent', {type:'mouseMoved', ...cardPoint})
   await wait(`[...document.querySelectorAll('.el-popper')].some(p => p.innerText.includes('project-notes-final-0.txt') && p.offsetWidth)`, 'No full name over card icon')
   if (process.env.WORK_PREVIEW) {
@@ -567,11 +590,11 @@ try {
   await wait(`!document.querySelector('.el-image-viewer__wrapper')`, 'Image preview did not close')
   await evaluate(`document.querySelector('.chat-main').scrollTop = document.querySelector('.chat-main').scrollHeight; void 0`)
   await new Promise(resolve => setTimeout(resolve, 100))
-  await evaluate(`Array.from(document.querySelectorAll('.user-wrapper')).at(-1).querySelector('.markdown-wrapper').click(); void 0`)
-  await wait(`Array.from(document.querySelectorAll('.user-wrapper')).at(-1).closest('.chat-message').querySelector('.message-side-actions [aria-label="重问"]')`, 'Latest user message has no reask action')
+  await wait(`Array.from(document.querySelectorAll('.user-wrapper')).at(-1).closest('.chat-message').querySelector('.message-actions [aria-label="重问"]')`, 'Latest user message has no reask action')
   await evaluate(`(() => { window.fixtureState.error(); return true; })()`)
   await wait(`document.body.innerText.includes('HTTP 429')`, 'Terminal error did not render in the visible body')
   assert.equal(await evaluate(`Boolean(document.querySelector('.work-process')?.innerText.includes('HTTP 429'))`), false)
+  await wait(`document.querySelector('.ai-wrapper + .message-actions [aria-label="复制文本"]')`, 'Standalone reply missing its actions')
   await evaluate('window.fixtureState.batch()')
   await wait(`document.querySelector('.work-process-toggle[aria-expanded="false"]') && document.body.innerText.includes('Keep final')`, 'Missing batch fixture')
   await click('.work-process-toggle')

@@ -7,7 +7,7 @@ import { buildRuntimeInstructions, withRuntimeInstructions } from '../../shared/
 import { DEFAULT_SUMMARY_PREFIX, buildNamingInstructions, buildScheduledMessage } from '../../shared/prompts/tasks.js';
 import { ref, shallowRef, onMounted, onBeforeUnmount, nextTick, watch, h, computed, defineAsyncComponent, getCurrentInstance, render } from 'vue';
 import { ElContainer, ElMain, ElDialog, ElImageViewer, ElMessage, ElMessageBox, ElInput, ElButton, ElCheckbox, ElButtonGroup, ElTag, ElTooltip, ElIcon, ElAvatar, ElSwitch, ElSelect, ElOption } from 'element-plus';
-import { DocumentCopy, QuestionFilled, Download, Search, Tools, CaretRight, CaretTop, CaretBottom, Collection, Warning, Cpu, ArrowUp, ArrowDown, Refresh } from '@element-plus/icons-vue';
+import { DocumentCopy, QuestionFilled, Download, Search, Tools, CaretRight, Collection, Warning, Cpu, ArrowUp, ArrowDown, Refresh } from '@element-plus/icons-vue';
 
 import TitleBar from './components/TitleBar.vue';
 import ChatHeader from './components/ChatHeader.vue';
@@ -415,7 +415,6 @@ const focusedMessageIndex = ref(null);
 const navTimelineScrollerRef = ref(null);
 
 const turnTokenUsageText = (row) => formatTokenUsageText(row?.reply?.message?.tokenUsage || row?.tokenUsage);
-const canCollapseTurn = (row) => Boolean(row?.reply) && !(row.reply.index === chat_show.value.length - 1 && loading.value);
 
 const getLastNavigableMessageIndex = () => {
   const rows = timelineEntries.value || [];
@@ -5949,31 +5948,13 @@ const handleShowSystemPrompt = () => {
   systemPromptContent.value = currentSystemPrompt.value;
   systemPromptDialogVisible.value = true;
 };
-const handleToggleCollapse = async (index, event) => {
-  const messageElement = event.currentTarget?.closest('.chat-message') || event.currentTarget?.closest('.assistant-turn')?.querySelector('.chat-message--joined');
-  if (!messageElement) return;
-
-  const isExpanding = isCollapsed(index);
-  await keepMessageAnchor(messageElement, async () => {
-    if (isExpanding) {
-      collapsedMessages.value.delete(index);
-    } else {
-      collapsedMessages.value.add(index);
-    }
+const onAvatarClick = (index, event) => {
+  const anchor = event.currentTarget.closest('.chat-message, .assistant-turn');
+  if (!anchor || !chat_show.value[index]) return;
+  return keepMessageAnchor(anchor, () => {
+    if (isCollapsed(index)) collapsedMessages.value.delete(index);
+    else collapsedMessages.value.add(index);
   }, index === chat_show.value.length - 1);
-};
-const onAvatarClick = async (role, event) => {
-  const messageElement = event.currentTarget.closest('.chat-message, .assistant-turn');
-  if (!messageElement) return;
-
-  const roleMessageIndices = timelineEntries.value.filter(row => row.reply?.message.role === role).map(row => row.reply.index);
-  if (roleMessageIndices.length === 0) return;
-
-  const anyExpanded = roleMessageIndices.some(index => !collapsedMessages.value.has(index));
-  await keepMessageAnchor(messageElement, async () => {
-    if (anyExpanded) roleMessageIndices.forEach(index => collapsedMessages.value.add(index));
-    else roleMessageIndices.forEach(index => collapsedMessages.value.delete(index));
-  }, roleMessageIndices.includes(chat_show.value.length - 1));
 };
 
 const canInterruptAssistantTurn = () => loading.value && !compacting.value && !isPreparingSend.value &&
@@ -12433,7 +12414,9 @@ const scrollToMessageByIndex = async (index) => {
               :data-timeline-row-id="row.id" class="chat-virtual-row" :class="{ 'chat-virtual-row--selected': selectedTimelineMessageId === row.reply?.message.id || selectedTimelineMessageId === row.message.id || row.items?.some(entry => entry.message.id === selectedTimelineMessageId) }" :style="{top: `${row.top}px`}">
             <div :class="{ 'assistant-turn': row.kind === 'work' }">
               <header v-if="row.kind === 'work'" class="turn-author">
-                <img :src="AIAvart" alt="AI" @click="onAvatarClick('assistant', $event)" />
+                <img :src="AIAvart" alt="AI"
+                  :title="row.reply ? (isCollapsed(row.reply.index) ? '展开消息' : '折叠消息') : '展开或折叠工作过程'"
+                  @click.stop="row.reply ? onAvatarClick(row.reply.index, $event) : toggleWork(row.id, $event)" />
                 <div>
                   <strong>{{ row.identity.aiName || row.reply?.message.aiName || CODE || 'Assistant' }}</strong>
                   <span v-if="row.identity.voiceName"> ({{ row.identity.voiceName }})</span>
@@ -12478,17 +12461,13 @@ const scrollToMessageByIndex = async (index) => {
               :hide-reasoning="row.reply.hideReasoning" :is-selected="selectedTimelineMessageId === row.reply.message.id && !selectedTimelineMode"
               @select-message="selectTimelineMessage(row.reply.message.id)"
               :is-dark-mode="currentConfig.isDarkMode" @delete-message="handleDeleteMessage" @copy-text="handleCopyText"
-              @re-ask="handleReAsk" @toggle-collapse="handleToggleCollapse" @show-system-prompt="handleShowSystemPrompt"
+              @re-ask="handleReAsk" @show-system-prompt="handleShowSystemPrompt"
               @avatar-click="onAvatarClick" @fork-message="onForkMessage" @edit-message-requested="handleEditStart" @edit-finished="handleEditEnd"
               @edit-message="handleEditMessage" @cancel-tool-call="handleCancelToolCall"
               @restore-compact="handleRestoreCompact" />
               </div>
-              <div v-if="row.kind === 'work'" class="turn-footer">
-                <el-button v-if="row.reply && canCollapseTurn(row)" class="turn-collapse-btn" size="small" circle
-                  :aria-label="isCollapsed(row.reply.index) ? '展开消息' : '折叠消息'"
-                  :icon="isCollapsed(row.reply.index) ? CaretBottom : CaretTop"
-                  @click="handleToggleCollapse(row.reply.index, $event)" />
-                <span v-if="turnTokenUsageText(row)" class="turn-token-usage">{{ turnTokenUsageText(row) }}</span>
+              <div v-if="row.kind === 'work' && turnTokenUsageText(row)" class="turn-footer">
+                <span class="turn-token-usage">{{ turnTokenUsageText(row) }}</span>
               </div>
             </div>
             </div>
@@ -14375,15 +14354,6 @@ html.dark .turn-surface {
   gap: 10px;
   margin-top: 6px;
   padding: 0 2px;
-}
-.turn-collapse-btn.el-button.is-circle {
-  width: 24px;
-  height: 24px;
-  border: 0;
-  background: transparent;
-  color: var(--chat-ink-secondary, var(--el-text-color-secondary));
-  box-shadow: none;
-  &:hover, &:focus-visible { color: var(--chat-ink, var(--el-text-color-primary)); background: var(--chat-action-hover, var(--el-fill-color-light)); }
 }
 .turn-token-usage {
   font-size: 11px;

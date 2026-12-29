@@ -2,7 +2,7 @@
 import { computed, ref, nextTick, watch, onMounted, onBeforeUnmount } from 'vue';
 import { Bubble, XMarkdown } from 'vue-element-plus-x';
 import { ElButton, ElInput, ElCollapse, ElCollapseItem, ElIcon, ElTag, ElMessage } from 'element-plus';
-import { DocumentCopy, Refresh, Delete, CaretTop, CaretBottom, Edit, Check, Close, Picture } from '@element-plus/icons-vue';
+import { DocumentCopy, Refresh, Delete, Edit, Check, Close, Picture } from '@element-plus/icons-vue';
 import 'katex/dist/katex.min.css';
 import DOMPurify from 'dompurify';
 import AttachmentGrid from './AttachmentGrid.vue';
@@ -42,7 +42,7 @@ const props = defineProps({
   isSelected: Boolean,
 });
 
-const emit = defineEmits(['copy-text', 're-ask', 'delete-message', 'toggle-collapse', 'avatar-click', 'edit-message', 'edit-message-requested', 'fork-message', 'edit-finished', 'cancel-tool-call', 'restore-compact', 'select-message']);
+const emit = defineEmits(['copy-text', 're-ask', 'delete-message', 'avatar-click', 'edit-message', 'edit-message-requested', 'fork-message', 'edit-finished', 'cancel-tool-call', 'restore-compact', 'select-message']);
 const openedToolIds = ref(new Set());
 const isToolDetailsOpen = (tool) => props.processMode ? openedToolIds.value.has(tool.id) : showConversationToolDetails(tool, openedToolIds.value, props.isAutoApprove);
 const updateToolDetails = (tool, names) => {
@@ -913,13 +913,6 @@ const hasContentToShow = computed(() => {
   return hasText || hasTools || Boolean(preparingStatusText.value) || isEditing.value || showBubbleLoading.value;
 });
 
-const shouldShowCollapseButton = computed(() => {
-  if (props.processMode) return false;
-  if (!props.isLastMessage) return true;
-  if (props.isLastMessage) return !props.isLoading;
-  return false;
-});
-
 const getCopyText = () => {
   const message = props.message;
   const text = props.processMode === 'reasoning' ? reasoningContent.value
@@ -932,8 +925,7 @@ const onCopy = () => emit('copy-text', getCopyText(), props.index);
 defineExpose({ switchToEditMode, switchToShowMode, getCopyText, snapshotMessage, onCopyImage });
 const onReAsk = () => emit('re-ask', props.message?.id);
 const onDelete = () => emit('delete-message', props.index);
-const onToggleCollapse = (event) => emit('toggle-collapse', props.index, event);
-const onAvatarClick = (role, event) => emit('avatar-click', role, event);
+const onAvatarClick = (event) => emit('avatar-click', props.index, event);
 const contextPosition = ref(null);
 const contextMenuRef = ref(null);
 const sourceAction = (name) => props.processMode === 'reasoning' ? name + '原消息' : name;
@@ -970,7 +962,7 @@ watch(contextPosition, (position, _old, cleanup) => {
   cleanup(() => window.removeEventListener('pointerdown', close, true));
 });
 const selectMessage = (event) => {
-  if (!event.target.closest('a, button, input, textarea, video, audio, img, .inline-code-tag, .sent-image') &&
+  if (props.processMode && !event.target.closest('a, button, input, textarea, video, audio, img, .inline-code-tag, .sent-image') &&
     !window.getSelection()?.toString()) emit('select-message', event);
 };
 
@@ -1010,10 +1002,6 @@ const handleMarkdownLinkClick = async (event) => {
   <div class="chat-message" v-if="message.role !== 'system'" :data-source-index="index"
     :class="{ 'chat-message--process': processMode, 'chat-message--joined': joined || processMode, 'chat-message--selected': isSelected }"
     @click="selectMessage" @contextmenu="showContextMenu">
-    <div v-if="isSelected && !contextPosition" class="message-side-actions" aria-label="消息操作">
-      <button v-for="action in actions" :key="action.name" type="button" :title="action.name" :aria-label="action.name"
-        @click.stop="runAction(action)"><el-icon><component :is="action.icon" /></el-icon></button>
-    </div>
     <Teleport to="body">
       <div v-if="contextPosition" ref="contextMenuRef" class="message-context-menu" aria-label="消息操作"
         :style="{left: contextPosition.left + 'px', top: contextPosition.top + 'px'}"
@@ -1070,7 +1058,7 @@ const handleMarkdownLinkClick = async (event) => {
           </div>
           <span class="timestamp-row" v-if="message.timestamp">{{ formatTimestamp(message.timestamp) }}</span>
         </div>
-        <img :src="userAvatar" alt="User Avatar" @click="onAvatarClick('user', $event)"
+        <img :src="userAvatar" alt="User Avatar" @click.stop="onAvatarClick" :title="isCollapsed ? '展开消息' : '折叠消息'"
           class="chat-avatar-top user-avatar">
       </div>
 
@@ -1092,11 +1080,9 @@ const handleMarkdownLinkClick = async (event) => {
           </div>
         </template>
       </Bubble>
-      <div v-if="!processMode" class="message-footer message-footer--outside">
-        <AttachmentGrid v-if="userCards.length" :files="userCards" />
-        <div v-if="shouldShowCollapseButton && renderedMarkdownContent.trim()" class="footer-actions footer-actions--ordinary">
-          <el-button :icon="isCollapsed ? CaretBottom : CaretTop" @click="onToggleCollapse($event)" size="small" circle />
-        </div>
+      <div v-if="!processMode && userCards.length" class="message-footer message-footer--outside">
+        <span v-if="isCollapsed" class="attachment-count">{{ userCards.length }} 个附件</span>
+        <AttachmentGrid v-else :files="userCards" />
       </div>
     </div>
 
@@ -1109,7 +1095,7 @@ const handleMarkdownLinkClick = async (event) => {
     <!-- AI 消息 -->
     <div v-if="message.role === 'assistant'" class="message-wrapper ai-wrapper" ref="messageWrapperRef">
       <div class="message-meta-header ai-meta-header">
-        <img :src="aiAvatar" alt="AI Avatar" @click="onAvatarClick('assistant', $event)"
+        <img :src="aiAvatar" alt="AI Avatar" @click.stop="onAvatarClick" :title="isCollapsed ? '展开消息' : '折叠消息'"
           class="chat-avatar-top ai-avatar">
         <div class="meta-info-column">
           <div class="meta-name-row">
@@ -1193,13 +1179,15 @@ const handleMarkdownLinkClick = async (event) => {
           </div>
         </template>
       </Bubble>
-      <div v-if="!processMode && !joined" class="message-footer message-footer--outside">
-        <div class="footer-actions" :class="{ 'footer-actions--ordinary': !processMode }">
-          <el-button v-if="shouldShowCollapseButton" :icon="isCollapsed ? CaretBottom : CaretTop"
-            @click="onToggleCollapse($event)" size="small" circle />
-        </div>
-        <span v-if="tokenUsageDisplay" class="token-usage-row">{{ tokenUsageDisplay }}</span>
-      </div>
+    </div>
+    <div v-if="processMode ? isSelected && !contextPosition : !isEditing"
+      :class="processMode ? 'message-side-actions' : 'message-footer message-actions'"
+      :data-role="message.role" role="group" aria-label="消息操作">
+      <button v-for="action in actions" :key="action.name" type="button" :title="action.name" :aria-label="action.name"
+        :class="{ 'delete-action': action.run === onDelete }" @click.stop="runAction(action)">
+        <el-icon><component :is="action.icon" /></el-icon>
+      </button>
+      <span v-if="!processMode && !joined && tokenUsageDisplay" class="token-usage-row">{{ tokenUsageDisplay }}</span>
     </div>
   </div>
 </template>
@@ -1241,7 +1229,6 @@ const handleMarkdownLinkClick = async (event) => {
     outline-offset: 0px;
   }
 }
-.chat-message--process .footer-actions { display: none; }
 .chat-message--selected { overflow: visible; }
 .chat-message--selected { z-index: 4; }
 .message-side-actions { position: absolute; z-index: 3; top: auto; right: 4px; bottom: 4px; display: flex; flex-direction: row; align-items: center; gap: 2px; padding: 4px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--el-border-color) 68%, transparent); background: linear-gradient(145deg, color-mix(in srgb, var(--el-bg-color-overlay) 76%, transparent), color-mix(in srgb, var(--el-bg-color-overlay) 54%, transparent)); backdrop-filter: blur(20px) saturate(145%); -webkit-backdrop-filter: blur(20px) saturate(145%); box-shadow: 0 12px 32px rgba(17, 24, 39, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
@@ -2172,65 +2159,49 @@ html.dark .user-name {
   margin-right: 8px;
 }
 
-.message-footer {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  width: 100%;
-}
+.user-wrapper:has(.file-card-container) { width: 90%; }
 .message-footer--outside {
-  width: auto;
-  max-width: 100%;
-  margin-top: 6px;
-  padding: 0 2px;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.ai-wrapper .message-footer--outside { justify-content: flex-start; }
-.user-wrapper:has(.file-card-container) {
-  width: 90%;
-  .message-footer--outside {
-    width: auto;
-    max-width: 100%;
-    padding: 0;
-    gap: 8px;
-    align-items: flex-start;
-  }
-  :deep(.file-card-container) {
-    width: auto;
-    max-width: 100%;
-  }
-  .footer-actions {
-    order: -1;
-    flex: none;
-    margin-top: 2px;
-  }
-}
-.user-wrapper .message-footer--outside {
-  box-sizing: border-box;
+  width: 50%;
   min-width: 0;
-  flex-wrap: nowrap;
-  justify-content: flex-end;
-  .footer-actions { flex: none; }
+  margin-top: 6px;
+  text-align: right;
 }
-
-.footer-actions .el-button.is-circle {
-  --el-button-text-color: var(--chat-ink);
-  --el-button-hover-text-color: var(--chat-ink);
-  --el-button-active-text-color: var(--chat-ink);
-  background-color: transparent;
-  border-color: transparent;
-  box-shadow: none;
+.attachment-count {
+  font-size: 12px;
+  color: var(--chat-ink-secondary);
 }
-
-.footer-actions .el-button.is-circle:hover {
-  background-color: var(--chat-action-hover);
+.message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin: 4px 5% 0;
+  color: var(--chat-ink-secondary, var(--el-text-color-regular));
+  &[data-role='user'] {
+    justify-content: flex-end;
+    margin-right: 4%;
+  }
+  button {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-size: 15px;
+    &:hover, &:focus-visible {
+      background: var(--chat-action-hover, var(--el-fill-color-light));
+      color: var(--chat-ink, var(--el-text-color-primary));
+    }
+    &.delete-action:hover { color: var(--el-color-danger); }
+  }
+  .token-usage-row { margin-left: 6px; }
 }
-
-.footer-actions .el-button.is-circle:focus-visible {
-  outline: 2px solid var(--chat-ink);
-  outline-offset: -2px;
-}
+.chat-message--joined .message-actions { margin-inline: 0; }
 
 .token-usage-row {
   font-size: 11px;
@@ -2241,16 +2212,6 @@ html.dark .user-name {
   padding-top: 1px;
 }
 
-
-.footer-actions {
-  display: flex;
-  align-items: center;
-  gap: 0px;
-}
-
-.ai-bubble .footer-actions {
-  margin-right: auto;
-}
 
 .timestamp {
   margin-top: 12px;

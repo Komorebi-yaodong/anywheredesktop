@@ -92,7 +92,7 @@ async function run() {
   assert.deepEqual(windowTemplate.errors, [])
   assert.match(
     descriptor.template.content,
-    /<\/el-main>\s*<div class="chat-edge-feather chat-edge-feather--top" aria-hidden="true">/
+    /<\/el-main>\s*(?:<Teleport[^>]*>[\s\S]*?<\/Teleport>\s*)?<div class="chat-edge-feather chat-edge-feather--top" aria-hidden="true">/
   )
   const entry = '/__settings_chat_polish__'
   const html = `<!doctype html><meta charset="utf-8"><style>${glassCss}
@@ -177,7 +177,7 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
   const runJs = (source) => win.webContents.executeJavaScript(source)
   for (
     let i = 0;
-    i < 120 && !(await runJs('!!document.querySelector(".footer-actions button")'));
+    i < 120 && !(await runJs('!!document.querySelector(".ai-bubble .el-bubble-content")'));
     i++
   )
     await new Promise((resolve) => setTimeout(resolve, 100))
@@ -190,17 +190,13 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     )
     await frame()
     const styles = await runJs(`(() => {
-      const area=document.querySelector('.chat-main'), btn=document.querySelector('.ai-bubble .footer-actions button');
+      const area=document.querySelector('.chat-main');
       area.scrollTop=area.scrollHeight;
-      const s=getComputedStyle(btn), a=getComputedStyle(area), stage=getComputedStyle(area.parentElement), f=getComputedStyle(document.querySelector('.chat-edge-feather--bottom')),t=getComputedStyle(document.querySelector('.chat-edge-feather--top'));
+      const a=getComputedStyle(area), stage=getComputedStyle(area.parentElement), f=getComputedStyle(document.querySelector('.chat-edge-feather--bottom')),t=getComputedStyle(document.querySelector('.chat-edge-feather--top'));
       const footer=document.querySelector('.input-footer'), composer=footer.querySelector('.chat-input-area-vertical');
-      const br=btn.getBoundingClientRect();
       const bubbles=[...document.querySelectorAll('.chat-message .el-bubble-content')];
-      return {shadow:s.boxShadow,backdrop:s.backdropFilter,bg:s.backgroundColor,mask:a.maskImage,stageMask:stage.maskImage,feather:[f.maskImage,f.backdropFilter,f.pointerEvents],topFeather:[t.maskImage,t.backdropFilter,t.pointerEvents],headerGap:area.getBoundingClientRect().top-document.querySelector('.model-header .model-pill').getBoundingClientRect().bottom,padding:parseFloat(a.paddingBottom),distance:area.getBoundingClientRect().bottom-br.bottom,hit:document.elementFromPoint(br.x+br.width/2,br.y+br.height/2)?.closest('button')===btn,bubbles:bubbles.map(el=>[getComputedStyle(el).backdropFilter,getComputedStyle(el).boxShadow]),composer:getComputedStyle(composer).boxShadow,footerPaddingTop:getComputedStyle(footer).paddingTop,composerGap:composer.getBoundingClientRect().top-area.getBoundingClientRect().bottom};
+      return {mask:a.maskImage,stageMask:stage.maskImage,feather:[f.maskImage,f.backdropFilter,f.pointerEvents],topFeather:[t.maskImage,t.backdropFilter,t.pointerEvents],headerGap:area.getBoundingClientRect().top-document.querySelector('.model-header .model-pill').getBoundingClientRect().bottom,padding:parseFloat(a.paddingBottom),bubbles:bubbles.map(el=>[getComputedStyle(el).backdropFilter,getComputedStyle(el).boxShadow]),composer:getComputedStyle(composer).boxShadow,footerPaddingTop:getComputedStyle(footer).paddingTop,composerGap:composer.getBoundingClientRect().top-area.getBoundingClientRect().bottom};
     })()`)
-    assert.equal(styles.shadow, 'none')
-    assert.equal(styles.backdrop, 'none')
-    assert.equal(styles.bg, 'rgba(0, 0, 0, 0)')
     assert.equal(styles.mask, 'none')
     assert.equal(styles.stageMask, 'none')
     assert.match(styles.feather[0], /linear-gradient/)
@@ -216,20 +212,8 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
       Math.abs(styles.composerGap) < 1,
       'the composer must sit against the feathered scroll edge'
     )
-    assert.ok(styles.distance >= 15)
-    assert.equal(styles.hit, true)
     assert.equal(styles.bubbles.length, 2)
-    const footerGaps = await runJs(`['.user-bubble', '.ai-bubble'].map(selector => {
-      const bubble = document.querySelector(selector)
-      const content = bubble.querySelector('.el-bubble-content').getBoundingClientRect()
-      const button = bubble.querySelector('.footer-actions button').getBoundingClientRect()
-      return Math.round(button.top - content.bottom)
-    })`)
-    assert.deepEqual(
-      footerGaps,
-      [4, 4],
-      'only the bubble footer should contribute vertical spacing'
-    )
+    assert.equal(await runJs(`document.querySelectorAll('.footer-actions button, .turn-collapse-btn').length`), 0)
     for (const [blur, shadow] of styles.bubbles) {
       assert.match(blur, /blur/)
       assert.match(shadow, /inset/)
@@ -260,9 +244,7 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     verifiedBackdropPixels ||= delta / (plain.length * 0.75) > 5
   }
   assert.ok(verifiedBackdropPixels, 'bubble must sample and blur wallpaper pixels')
-  await runJs(
-    `document.querySelector('.ai-bubble .footer-actions button').click();document.getElementById('composer').focus()`
-  )
+  await runJs(`document.querySelector('.message-actions[data-role="assistant"] [aria-label="复制文本"]').click();document.getElementById('composer').focus()`)
   assert.ok(await runJs(`window.clicks===1 && document.activeElement.id==='composer'`))
   const sampleCode =
     '> A readable synthetic quote.\n\n```html\n<!doctype html>\n<p class="fixture">Sample</p>\n```'
@@ -496,8 +478,8 @@ ${css}</style><style>html,body{margin:0}.el-checkbox__inner,.el-button,.el-switc
     '.model-header .task-pill',
     '.ai-meta-header .meta-info-column',
     '.user-meta-header .meta-info-column',
-    '.ai-bubble .message-footer',
-    '.user-bubble .message-footer'
+    '.message-actions[data-role="assistant"]',
+    '.message-actions[data-role="user"]'
   ]
   for (const dark of [false, true]) {
     await runJs(

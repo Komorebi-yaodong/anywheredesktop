@@ -12170,7 +12170,8 @@ const handleGlobalKeyDown = (event) => {
   const isCtrl = event.ctrlKey || event.metaKey;
 
   // 1. 保存功能 (Ctrl + S) - 保持原有逻辑
-  if (isCtrl && event.key.toLowerCase() === 's') {
+  const isSaveKey = event.key?.toLowerCase() === 's' || event.code === 'KeyS';
+  if (isCtrl && isSaveKey) {
     event.preventDefault();
 
     if (loading.value) {
@@ -12178,7 +12179,8 @@ const handleGlobalKeyDown = (event) => {
       return;
     }
 
-    if (document.querySelector('.el-dialog, .el-message-box')) {
+    // Element Plus keeps closed dialogs mounted; only a visible modal may block.
+    if (hasVisibleElement('.el-dialog, .el-message-box')) {
       return;
     }
     handleSaveAction();

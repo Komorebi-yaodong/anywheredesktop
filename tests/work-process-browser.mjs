@@ -232,8 +232,15 @@ try {
   assert.deepEqual(await evaluate(`[...document.querySelectorAll(".work-process-toggle")].map(e => e.getAttribute("aria-expanded"))`), ['false', 'false'])
   assert.match(await evaluate('document.querySelector(".work-process-time")?.textContent'), /13\s*秒/)
   assert.doesNotMatch(await evaluate('document.body.innerText'), /Fixture process text|Fixture compaction summary|Fixture visible reasoning summary/)
-  await click('.conversation-info')
-  await wait('document.querySelector(".save-options-dialog .save-option-item")', 'Save panel missing')
+  await evaluate(`(() => {
+    const stale = document.createElement('div');
+    stale.className = 'el-dialog';
+    stale.style.display = 'none';
+    document.body.appendChild(stale);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', ctrlKey: true, bubbles: true }));
+  })()`)
+  await wait('document.querySelector(".save-options-dialog .save-option-item")', 'Ctrl+S was blocked by a hidden dialog')
+  await evaluate(`document.querySelector('.el-dialog[style*="display: none"]')?.remove()`)
   await wait('document.activeElement?.classList.contains("local")', 'Local save is not focused by default')
   const panelState = await evaluate(`(() => {
     const panel = document.querySelector('.save-options-dialog');

@@ -60,5 +60,5 @@ test('local and cloud save dialogs no longer show a .json suffix', () => {
     assert.doesNotMatch(dialog, /input-suffix-display' \}, '\.json'/)
     assert.match(dialog, /placeholder: '会话名称'/)
   }
-  assert.match(local, /text: '请输入会话名称。'/)
+  assert.match(local, /text: '会话名称'/)
 })

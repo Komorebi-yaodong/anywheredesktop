@@ -234,14 +234,16 @@ try {
   assert.doesNotMatch(await evaluate('document.body.innerText'), /Fixture process text|Fixture compaction summary|Fixture visible reasoning summary/)
   await click('.conversation-info')
   await wait('document.querySelector(".save-options-dialog .save-option-item")', 'Save panel missing')
+  await wait('document.activeElement?.classList.contains("local")', 'Local save is not focused by default')
   const panelState = await evaluate(`(() => {
     const panel = document.querySelector('.save-options-dialog');
     const buttons = [...panel.querySelectorAll('.save-option-item')];
-    return { labels: buttons.map(b => b.textContent.trim()), cloudDisabled: buttons[0].disabled,
+    return { labels: buttons.map(b => b.textContent.trim()), cloudDisabled: buttons[1].disabled, focused: document.activeElement?.classList.contains('local'),
       widths: buttons.map(b => b.offsetWidth), overflow: panel.scrollWidth > panel.clientWidth };
   })()`)
-  assert.deepEqual(panelState.labels, ['保存到云端', '保存到本地', 'Markdown', 'HTML', '图片', '分享会话', '重命名此会话'])
+  assert.deepEqual(panelState.labels, ['保存到本地', '保存到云端', 'Markdown', 'HTML', '图片', '分享会话', '重命名此会话'])
   assert.equal(panelState.cloudDisabled, true)
+  assert.equal(panelState.focused, true)
   assert.equal(panelState.overflow, false)
   assert.ok(panelState.widths[5] > panelState.widths[0] && panelState.widths[0] > panelState.widths[2])
   if (process.env.SAVE_PREVIEW) {
@@ -265,6 +267,38 @@ try {
   })()`), true)
   await click('.save-options-dialog .el-message-box__headerbtn')
   await wait('!document.querySelector(".save-options-dialog")', 'Save panel did not close')
+  await click('.conversation-info')
+  await wait('document.querySelector(".save-options-dialog .save-option-item.local")', 'Save panel missing on reopen')
+  await click('.save-options-dialog .save-option-item.local')
+  await wait('document.querySelector(".filename-prompt-dialog")', 'Local save dialog did not open')
+  const localDialog = await evaluate(`(() => {
+    const box = document.querySelector('.filename-prompt-dialog');
+    const input = box.querySelector('.el-input__wrapper');
+    const select = box.querySelector('.el-select__wrapper');
+    const save = box.querySelector('.el-message-box__btns .el-button--primary');
+    const cancel = box.querySelector('.el-message-box__btns .el-button:not(.el-button--primary)');
+    return { title: box.querySelector('.el-message-box__title')?.textContent.trim(),
+      inputHeight: Math.round(input.getBoundingClientRect().height),
+      inputShadow: getComputedStyle(input).boxShadow, selectShadow: getComputedStyle(select).boxShadow,
+      saveBg: getComputedStyle(save).backgroundColor, saveColor: getComputedStyle(save).color,
+      cancelBg: getComputedStyle(cancel).backgroundColor, radius: getComputedStyle(box).borderRadius };
+  })()`)
+  assert.equal(localDialog.title, '保存到本地')
+  assert.equal(localDialog.inputHeight, 48)
+  assert.ok(!/rgba\(64, 158, 255|rgb\(10, 132, 255/.test(localDialog.inputShadow + localDialog.selectShadow + localDialog.saveBg), 'Save dialog must not use blue accents')
+  if (process.env.SAVE_PREVIEW) {
+    const { writeFile } = await import('node:fs/promises')
+    for (const dark of [false, true]) {
+      await evaluate(`document.documentElement.classList.toggle('dark', ${dark})`)
+      await new Promise(resolve => setTimeout(resolve, 420))
+      const clip = await evaluate(`(() => { const {x,y,width,height} = document.querySelector('.filename-prompt-dialog').getBoundingClientRect(); return {x,y,width,height,scale:1} })()`)
+      const shot = await call('Page.captureScreenshot', {format: 'png', clip})
+      await writeFile(`${process.env.SAVE_PREVIEW}-local-${dark}.png`, Buffer.from(shot.data, 'base64'))
+    }
+    await evaluate(`document.documentElement.classList.remove('dark')`)
+  }
+  await click('.filename-prompt-dialog .el-message-box__headerbtn')
+  await wait('!document.querySelector(".filename-prompt-dialog")', 'Local save dialog did not close')
   const initialOrder = await evaluate(`[...document.querySelectorAll('.chat-virtual-row')].map(e => e.innerText)`)
   assert.match(initialOrder[0], /Fixture user starts/)
   assert.match(initialOrder[1], /工作了/)

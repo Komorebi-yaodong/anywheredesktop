@@ -8615,7 +8615,7 @@ const saveSessionToCloud = async () => {
       title: '保存到云端',
       message: () => h('div', null, [
         renderFilenamePromptTitleRow({
-          text: '请输入要保存到云端的会话名称。',
+          text: '会话名称',
           isAutoNaming,
           onClick: handleManualAutoNaming
         }),
@@ -8784,7 +8784,7 @@ const saveSessionAsMarkdown = async () => {
       title: '保存为 Markdown',
       message: () => h('div', null, [
         renderFilenamePromptTitleRow({
-          text: '请输入文件名。',
+          text: '文件名',
           isAutoNaming,
           onClick: handleManualAutoNaming
         }),
@@ -9188,7 +9188,7 @@ const saveSessionAsHtml = async () => {
       title: '保存为 HTML',
       message: () => h('div', null, [
         renderFilenamePromptTitleRow({
-          text: '请输入文件名。',
+          text: '文件名',
           isAutoNaming,
           onClick: handleManualAutoNaming
         }),
@@ -9245,7 +9245,7 @@ const saveSessionAsJson = async () => {
       title: '保存到本地',
       message: () => h('div', null, [
         renderFilenamePromptTitleRow({
-          text: '请输入会话名称。',
+          text: '会话名称',
           isAutoNaming,
           onClick: handleManualAutoNaming
         }),
@@ -9370,7 +9370,7 @@ const handleRenameSession = async () => {
     await ElMessageBox({
       title: '重命名对话',
       message: () => h('div', null, [
-        renderFilenamePromptTitleRow({ text: '请输入新的会话名称', isAutoNaming, onClick: handleManualAutoNaming }),
+        renderFilenamePromptTitleRow({ text: '会话名称', isAutoNaming, onClick: handleManualAutoNaming }),
         h(ElInput, {
           modelValue: inputValue.value,
           'onUpdate:modelValue': (val) => { inputValue.value = val; },
@@ -9440,7 +9440,7 @@ const saveSessionAsImage = async () => {
       title: '保存为图片',
       message: () => h('div', null, [
         renderFilenamePromptTitleRow({
-          text: '请输入文件名。',
+          text: '文件名',
           isAutoNaming,
           onClick: handleManualAutoNaming
         }),
@@ -9779,8 +9779,8 @@ const handleSaveAction = async () => {
   if (autoCloseOnBlur.value) handleTogglePin();
   const isCloudEnabled = currentConfig.value.webdav?.url && currentConfig.value.webdav?.data_path;
   const saveOptions = [
-    { id: 'cloud', group: 'save', title: '保存到云端', action: saveSessionToCloud, disabled: !isCloudEnabled },
     { id: 'local', group: 'save', title: '保存到本地', action: saveSessionAsJson },
+    { id: 'cloud', group: 'save', title: '保存到云端', action: saveSessionToCloud, disabled: !isCloudEnabled },
     { id: 'markdown', title: 'Markdown', action: saveSessionAsMarkdown },
     { id: 'html', title: 'HTML', action: saveSessionAsHtml },
     { id: 'image', title: '图片', action: saveSessionAsImage },
@@ -9803,6 +9803,9 @@ const handleSaveAction = async () => {
     customClass: 'save-options-dialog',
     showClose: true
   }).catch(() => { });
+  setTimeout(() => {
+    document.querySelector('.save-options-dialog .save-option-item.local')?.focus();
+  }, 100);
 };
 
 const loadSession = async (jsonData) => {
@@ -13140,6 +13143,196 @@ html.dark .filename-prompt-dialog .el-input-group__append {
 .filename-project-select {
   flex: 1;
   min-width: 0;
+}
+
+/* Monochrome save-session sheet */
+.el-message-box.filename-prompt-dialog {
+  --fp-ink: #18181b;
+  --fp-muted: #7a7a7a;
+  --fp-line: #dedee1;
+  --fp-soft: #f4f4f5;
+  --fp-on-ink: #fff;
+  width: min(520px, 92vw);
+  max-width: none;
+  padding: 26px 28px 20px;
+  border: 1px solid #e4e4e7 !important;
+  border-radius: 22px !important;
+  background: #fff !important;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.16), 0 4px 14px rgba(0, 0, 0, 0.05) !important;
+  backdrop-filter: none !important;
+  overflow: hidden;
+}
+html.dark .el-message-box.filename-prompt-dialog {
+  --fp-ink: #f4f4f5;
+  --fp-muted: #a1a1aa;
+  --fp-line: #45454b;
+  --fp-soft: #2b2b30;
+  --fp-on-ink: #18181b;
+  border-color: #3d3d43 !important;
+  background: #222226 !important;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.48), 0 4px 14px rgba(0, 0, 0, 0.24) !important;
+}
+.filename-prompt-dialog .el-message-box__header {
+  position: relative;
+  padding: 0 0 20px;
+}
+.filename-prompt-dialog .el-message-box__title {
+  color: var(--fp-ink);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.filename-prompt-dialog .el-message-box__headerbtn {
+  top: 0;
+  right: 0;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--fp-line);
+  border-radius: 10px;
+  background: transparent;
+  transition: background-color 0.15s ease;
+}
+.filename-prompt-dialog .el-message-box__headerbtn:hover {
+  background: var(--fp-soft);
+}
+.filename-prompt-dialog .el-message-box__headerbtn .el-message-box__close {
+  color: var(--fp-ink);
+  font-size: 17px;
+}
+.filename-prompt-dialog .el-message-box__content {
+  display: block;
+  padding: 0 0 16px;
+}
+.filename-prompt-dialog .el-message-box__container,
+.filename-prompt-dialog .el-message-box__message,
+.filename-prompt-dialog .el-message-box__message > div {
+  width: 100%;
+  max-width: none;
+}
+.filename-prompt-dialog .filename-prompt-title-row {
+  width: 100%;
+  max-width: none;
+  margin-bottom: 8px;
+}
+.filename-prompt-dialog .filename-prompt-title-text {
+  color: var(--fp-muted);
+  font-size: 14px;
+  line-height: 20px;
+}
+.filename-prompt-dialog .filename-auto-name-button.el-button {
+  height: 24px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--fp-ink);
+  font-size: 14px;
+  font-weight: 500;
+  box-shadow: none;
+}
+.filename-prompt-dialog .filename-auto-name-button.el-button:hover {
+  color: var(--fp-muted);
+  background: transparent;
+}
+.filename-prompt-dialog .el-input {
+  width: 100%;
+  max-width: none;
+}
+.filename-prompt-dialog .el-input__wrapper {
+  height: 48px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: transparent !important;
+  box-shadow: 0 0 0 1px var(--fp-line) inset !important;
+}
+.filename-prompt-dialog .el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 1px var(--fp-ink) inset !important;
+}
+.filename-prompt-dialog .el-input__inner {
+  color: var(--fp-ink);
+  font-size: 15px;
+}
+.filename-prompt-dialog .el-input__inner::placeholder {
+  color: var(--fp-muted);
+}
+.filename-prompt-dialog .el-input-group .el-input__wrapper {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.filename-prompt-dialog .el-input-group__append {
+  height: 48px;
+  border: 0;
+  border-radius: 0 10px 10px 0;
+  background: var(--fp-soft) !important;
+  box-shadow: 0 0 0 1px var(--fp-line) inset !important;
+  color: var(--fp-muted);
+  font-size: 14px;
+}
+.filename-prompt-dialog .filename-project-row {
+  width: 100%;
+  max-width: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin-top: 16px;
+}
+.filename-prompt-dialog .filename-project-label {
+  color: var(--fp-muted);
+  font-size: 14px;
+  line-height: 20px;
+}
+.filename-prompt-dialog .filename-project-select {
+  width: 100%;
+}
+.filename-prompt-dialog .el-select__wrapper {
+  min-height: 48px;
+  border-radius: 10px;
+  background: transparent !important;
+  box-shadow: 0 0 0 1px var(--fp-line) inset !important;
+}
+.filename-prompt-dialog .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px var(--fp-ink) inset !important;
+}
+.filename-prompt-dialog .el-select__selected-item {
+  color: var(--fp-ink);
+  font-size: 15px;
+}
+.filename-prompt-dialog .el-select__caret {
+  color: var(--fp-muted);
+}
+.filename-prompt-dialog .el-message-box__btns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--fp-line);
+}
+.filename-prompt-dialog .el-message-box__btns .el-button {
+  min-width: 88px;
+  height: 42px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.filename-prompt-dialog .el-message-box__btns .el-button:not(.el-button--primary) {
+  border-color: var(--fp-line) !important;
+  background: transparent !important;
+  color: var(--fp-ink) !important;
+}
+.filename-prompt-dialog .el-message-box__btns .el-button:not(.el-button--primary):hover {
+  background: var(--fp-soft) !important;
+}
+.filename-prompt-dialog .el-message-box__btns .el-button--primary {
+  border-color: var(--fp-ink) !important;
+  background: var(--fp-ink) !important;
+  color: var(--fp-on-ink) !important;
+}
+.filename-prompt-dialog .el-message-box__btns .el-button--primary:hover {
+  opacity: 0.86;
+}
+.filename-project-popper .el-select-dropdown__item.is-selected {
+  color: var(--el-text-color-primary);
+  font-weight: 600;
 }
 
 

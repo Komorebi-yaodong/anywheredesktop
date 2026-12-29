@@ -40,13 +40,17 @@ const icons = { local: Download, image: Picture, rename: EditPen }
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 12px;
   width: 100%;
-  --accent: #0a84ff;
+  --accent: #18181b;
+  --accent-hover: #303034;
+  --on-accent: #fff;
   --tile: #fff;
   --line: rgb(0 0 0 / 9%);
 }
 html.dark .save-options-list {
   --tile: rgb(255 255 255 / 9%);
-  --accent: #56afff;
+  --accent: #f4f4f5;
+  --accent-hover: #e4e4e7;
+  --on-accent: #18181b;
   --line: rgb(255 255 255 / 12%);
 }
 .save-option-item {
@@ -93,8 +97,8 @@ html.dark .save-options-list {
   font-weight: 600;
 }
 .save svg { width: 20px; height: 20px; }
-.save-option-item.cloud:enabled { background: #0a84ff; color: white; }
-.cloud:enabled svg { color: white; }
+.save-option-item.local:enabled { background: var(--accent); color: var(--on-accent); }
+.local:enabled svg { color: var(--on-accent); }
 .export-label, .save-divider, .share { grid-column: 1 / -1; }
 .export-label {
   display: flex;
@@ -131,7 +135,7 @@ kbd {
 }
 .save-option-item:disabled { opacity: .55; cursor: not-allowed; }
 .save-option-item:enabled:hover { background: color-mix(in srgb, var(--accent) 12%, var(--tile)); }
-.save-option-item.cloud:enabled:hover { background: #0076ee; }
+.save-option-item.local:enabled:hover { background: var(--accent-hover); }
 .save-option-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 390px) {
   .save-options-list { gap: 8px; }

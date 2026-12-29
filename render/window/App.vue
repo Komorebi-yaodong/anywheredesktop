@@ -1,5 +1,7 @@
 <script setup>
 import ChoiceCard from './components/ChoiceCard.vue';
+import SaveOptions from './components/SaveOptions.vue';
+import { useWorkSelection } from './utils/useWorkSelection.js';
 import { buildTurnRows, projectWorkProcess, workProcessHeading } from './utils/workProcess.mjs';
 import { buildRuntimeInstructions, withRuntimeInstructions } from '../../shared/prompts/runtime.js';
 import { DEFAULT_SUMMARY_PREFIX, buildNamingInstructions, buildScheduledMessage } from '../../shared/prompts/tasks.js';
@@ -2532,6 +2534,23 @@ const viewportRows = computed(() => chatViewport.rows.value.map(row => row.kind 
   heading: workProcessHeading(row, activeWorkMessageId.value,
     row.items.at(-1)?.message.id === activeWorkMessageId.value ? workNow.value : null),
 })));
+const workSelection = useWorkSelection(viewportRows, expandedWork, selectTimelineMessage);
+const { menu: workMenu, selected: selectedSteps, range: workRange } = workSelection;
+
+function expandSelectedWork() {
+  const id = workRange.value?.id;
+  workSelection.cancel();
+  if (id) setWorkExpanded(id, true);
+}
+
+function copySelectedWork(image = false) {
+  const parts = selectedSteps.value.map(item => workSelection.components.get(item.message));
+  if (!parts.length || parts.some(part => !part)) return;
+  if (image) parts[0].onCopyImage(parts.map(part => part.snapshotMessage));
+  else handleCopyText(parts.map(part => part.getCopyText()).filter(Boolean).join('\n\n'));
+  workSelection.cancel();
+}
+
 const viewportHeight = computed(() => chatViewport.layout.value.total);
 const compactArchives = ref([]);
 const promptTokenBreakdown = ref({
@@ -2559,6 +2578,7 @@ const currentConversationStorage = ref(null);
 const temporaryConversation = ref(false);
 watch(() => currentConversationStorage.value?.conversationId, (id, previous) => {
   if (previous && id !== previous) {
+    workSelection.clear();
     expandedWork.value = new Set();
     selectTimelineMessage(null);
   }
@@ -9759,53 +9779,30 @@ const handleSaveAction = async () => {
   if (autoCloseOnBlur.value) handleTogglePin();
   const isCloudEnabled = currentConfig.value.webdav?.url && currentConfig.value.webdav?.data_path;
   const saveOptions = [
-    { title: '重新命名', action: handleRenameSession, disabled: !defaultConversationName.value, wide: true },
-    { title: '保存到云端', action: saveSessionToCloud, disabled: !isCloudEnabled, primary: true },
-    { title: '保存到本地', action: saveSessionAsJson, primary: true },
-    { title: '分享会话', action: shareSession, primary: true },
-    { title: '保存为 Markdown', action: saveSessionAsMarkdown },
-    { title: '保存为 HTML', action: saveSessionAsHtml },
-    { title: '保存为图片', action: saveSessionAsImage }
+    { id: 'cloud', group: 'save', title: '保存到云端', action: saveSessionToCloud, disabled: !isCloudEnabled },
+    { id: 'local', group: 'save', title: '保存到本地', action: saveSessionAsJson },
+    { id: 'markdown', title: 'Markdown', action: saveSessionAsMarkdown },
+    { id: 'html', title: 'HTML', action: saveSessionAsHtml },
+    { id: 'image', title: '图片', action: saveSessionAsImage },
+    { id: 'share', title: '分享会话', action: shareSession },
+    { id: 'rename', title: '重命名此会话', action: handleRenameSession, disabled: !defaultConversationName.value }
   ];
-
-  const messageVNode = h('div', { class: 'save-options-list' }, saveOptions.map((opt, index) => {
-    const trigger = () => {
-      if (opt.disabled) return;
+  const messageVNode = h(SaveOptions, {
+    options: saveOptions,
+    onChoose(option) {
+      if (option.disabled) return;
       ElMessageBox.close();
-      void opt.action();
-    };
-    return h('div', {
-      class: ['save-option-item', opt.wide ? 'is-wide' : '', opt.primary ? 'is-primary' : '', opt.disabled ? 'is-disabled' : ''],
-      role: 'button',
-      tabindex: opt.disabled ? -1 : 0,
-      'aria-disabled': String(Boolean(opt.disabled)),
-      onClick: trigger,
-      onKeydown: (event) => {
-        if (!opt.disabled && (event.key === 'Enter' || event.key === ' ')) {
-          event.preventDefault();
-          trigger();
-        }
-      }
-    }, [
-      h('div', { class: 'save-option-text' }, [
-        h('h4', null, opt.title)
-      ])
-    ]);
-  }));
-
+      void option.action();
+    }
+  });
   ElMessageBox({
-    title: '',
+    title: '保存与导出',
     message: messageVNode,
     showConfirmButton: false,
     showCancelButton: false,
-    customClass: 'save-options-dialog no-header-msgbox',
-    width: '410px',
+    customClass: 'save-options-dialog',
     showClose: true
   }).catch(() => { });
-
-  setTimeout(() => {
-    document.querySelector('.save-option-item[tabindex="0"]')?.focus();
-  }, 100);
 };
 
 const loadSession = async (jsonData) => {
@@ -11906,68 +11903,43 @@ const deleteMessage = (index, remoteCommand = null, recovered = false) => {
     return;
   }
 
-  // 级联压缩后：chat_show 是完整 UI 真源，history 只是 AI 投影（更短）。
-  // 不能再按 1:1 索引映射；以 chat_show 删除为准，再重算 history。
-  let show_start_idx = index;
-  let show_delete_count = 1;
-
-  // 若删除的是带 tool_calls 的 assistant，尽量把紧随其后的 tool 气泡一并删掉（若 UI 有展示）
-  if (
-    msgToDeleteInShow?.role === 'assistant' &&
-    Array.isArray(msgToDeleteInShow.tool_calls) &&
-    msgToDeleteInShow.tool_calls.length > 0
-  ) {
-    let end = index;
-    const calledIds = new Set(msgToDeleteInShow.tool_calls.map((call) => call?.id).filter(Boolean));
-    while (chat_show.value[end + 1]?.role === 'tool' && calledIds.has(chat_show.value[end + 1]?.tool_call_id)) {
-      end += 1;
-    }
-    while (isToolMediaMessage(chat_show.value[end + 1]) && calledIds.has(chat_show.value[end + 1]?.sourceToolCallId)) {
-      end += 1;
-    }
-    show_delete_count = end - index + 1;
-  }
-
-  // 删除压缩检查点本身：仅移除 marker；被它“覆盖”的旧消息本来就在列表里
-  if (msgToDeleteInShow?.role === 'compaction') {
-    show_start_idx = index;
-    show_delete_count = 1;
-  }
-
-  const fullStartIndex = resolveLiveConversationMutationTarget(show_start_idx);
-  if (fullStartIndex < 0) {
+  const fullIndex = resolveLiveConversationMutationTarget(index);
+  if (fullIndex < 0) {
     if (!recovered && currentConversationStorage.value?.conversationId) return conversationMutationRecovery.recover(msgToDeleteInShow, remoteCommand);
     showDismissibleMessage.warning('消息关联无法唯一确认，已阻止删除；未保存内容保持不变');
     return;
   }
-  {
-    let fullDeleteCount = 1;
-    if (fullHistory.value[fullStartIndex]?.role === 'assistant') {
-      const calledIds = new Set((fullHistory.value[fullStartIndex]?.tool_calls || []).map((call) => call?.id).filter(Boolean));
-      let cursor = fullStartIndex + 1;
-      while (cursor < fullHistory.value.length && fullHistory.value[cursor]?.role === 'tool') {
-        if (!calledIds.has(fullHistory.value[cursor]?.tool_call_id)) break;
-        fullDeleteCount += 1;
-        cursor += 1;
-      }
-      while (isToolMediaMessage(fullHistory.value[cursor]) && calledIds.has(fullHistory.value[cursor]?.sourceToolCallId)) {
-        fullDeleteCount += 1;
-        cursor += 1;
-      }
-    }
-    fullHistory.value.splice(fullStartIndex, fullDeleteCount);
-  }
-  chat_show.value.splice(show_start_idx, show_delete_count);
-  markOutermostCanRestore();
+  const ui = new Set();
+  const full = new Set();
+  collectDeletion(chat_show.value, index, ui);
+  collectDeletion(fullHistory.value, fullIndex, full);
+  return applyDeletion(ui, full);
+};
 
-  const deletedIndexInShow = index;
+// Both projections can contain different numbers of tool results and media rows.
+function collectDeletion(messages, index, indices) {
+  indices.add(index);
+  const message = messages[index];
+  if (message?.role !== 'assistant' || !message.tool_calls?.length) return;
+  const calls = new Set(message.tool_calls.map(call => call?.id).filter(Boolean));
+  let cursor = index + 1;
+  while (messages[cursor]?.role === 'tool' && calls.has(messages[cursor].tool_call_id)) {
+    indices.add(cursor++);
+  }
+  while (isToolMediaMessage(messages[cursor]) && calls.has(messages[cursor].sourceToolCallId)) {
+    indices.add(cursor++);
+  }
+}
+
+function applyDeletion(ui, full) {
+  const descending = (a, b) => b - a;
+  const deleted = [...ui].sort(descending);
+  for (const index of [...full].sort(descending)) fullHistory.value.splice(index, 1);
+  for (const index of deleted) chat_show.value.splice(index, 1);
+  markOutermostCanRestore();
   const newCollapsedMessages = new Set();
-  for (const collapsedIdx of collapsedMessages.value) {
-    if (collapsedIdx < deletedIndexInShow) {
-      newCollapsedMessages.add(collapsedIdx);
-    } else if (collapsedIdx >= deletedIndexInShow + show_delete_count) {
-      newCollapsedMessages.add(collapsedIdx - show_delete_count);
-    }
+  for (const index of collapsedMessages.value) {
+    if (!ui.has(index)) newCollapsedMessages.add(index - deleted.filter(i => i < index).length);
   }
   collapsedMessages.value = newCollapsedMessages;
 
@@ -11975,6 +11947,44 @@ const deleteMessage = (index, remoteCommand = null, recovered = false) => {
   scheduleAutoSave({ reason: 'message-deleted', immediate: true });
   return true;
 };
+
+async function deleteSelectedWork() {
+  const items = selectedSteps.value;
+  const folded = workMenu.value?.folded;
+  if (!items.length || !ensureLocalConversationWriteAccess(true)) return;
+  const busy = () => loading.value || compacting.value || editingMessageId.value != null;
+  if (busy()) return showDismissibleMessage.warning('请先完成回复、压缩或编辑再删除');
+  workSelection.cancel();
+  try {
+    await ElMessageBox.confirm(folded ? '删除这组工作过程？正式回复将保留。' : `删除选中的 ${items.length} 条工作消息及关联工具结果？`,
+      '删除工作过程', { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' });
+  } catch {
+    return;
+  }
+  if (!ensureLocalConversationWriteAccess(true)) return;
+  const changed = () => showDismissibleMessage.warning('无法确认所选消息，未删除。请重新选择');
+  if (busy() || items.some(item => chat_show.value[item.index] !== item.message)) return changed();
+  const ui = new Set();
+  const full = new Set();
+  let reasoning = null;
+  for (const { message, index, mode } of items) {
+    if (ui.has(index)) continue; // Already covered by its selected tool call.
+    const target = resolveLiveConversationMutationTarget(index);
+    if (target < 0 || full.has(target) || message.role === 'system') return changed();
+    if (mode === 'reasoning') {
+      reasoning = { message, source: fullHistory.value[target] };
+      continue;
+    }
+    collectDeletion(chat_show.value, index, ui);
+    collectDeletion(fullHistory.value, target, full);
+  }
+  // A final answer and its work-only reasoning share one source record.
+  if (reasoning) {
+    reasoning.message.reasoning_content = '';
+    reasoning.source.reasoning_content = null;
+  }
+  applyDeletion(ui, full);
+}
 
 const clearHistory = async () => {
   if (!ensureLocalConversationWriteAccess(true)) return;
@@ -12426,7 +12436,7 @@ const scrollToMessageByIndex = async (index) => {
                 </div>
               </header>
               <div :class="{ 'turn-surface': row.kind === 'work' }">
-              <section v-if="row.kind === 'work'" :data-work-index="row.index" class="work-process">
+              <section v-if="row.kind === 'work'" :data-work-index="row.index" class="work-process" @contextmenu="workSelection.context(row, $event)">
                 <button type="button" class="work-process-toggle" :aria-expanded="expandedWork.has(row.id)"
                   :class="{ 'is-running': row.heading.active }" aria-label="工作过程" @click="toggleWork(row.id, $event)">
                   <svg class="work-chevron" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
@@ -12435,14 +12445,15 @@ const scrollToMessageByIndex = async (index) => {
                   <span class="work-process-label">{{ row.heading.text === '工作过程' && row.heading.elapsed ? '工作了' : row.heading.text }}</span>
                   <span v-if="row.heading.elapsed" class="work-process-time">{{ row.heading.elapsed }}</span>
                 </button>
-                <div v-if="expandedWork.has(row.id)" class="work-steps">
-                <ChatMessage v-for="{ message, index, mode } in row.items" :key="message.id"
-                  :ref="el => mode !== 'reasoning' && setMessageRef(el, message.id)" :message="message"
+                <div v-if="expandedWork.has(row.id)" class="work-steps" @pointerdown.capture="workSelection.begin(row, $event)">
+                <ChatMessage v-for="({ message, index, mode }, step) in row.items" :key="message.id"
+                  :ref="el => { workSelection.bindStep(message, el); if (mode !== 'reasoning') setMessageRef(el, message.id) }"
+                  :class="{ 'work-selected': selectedSteps.length > 1 && workRange.id === row.id && step >= workRange.start && step <= workRange.end }" :message="message"
                   :process-mode="mode" :index="index" :is-last-message="index === chat_show.length - 1"
                   :is-loading="loading" :is-auto-approve="isAutoApproveTools" :is-dark-mode="currentConfig.isDarkMode"
                   :user-avatar="UserAvart" :user-nickname="userNickname" :ai-avatar="AIAvart"
                   :is-selected="selectedTimelineMessageId === message.id && selectedTimelineMode === mode"
-                  @select-message="selectTimelineMessage(message.id, mode)"
+                  @select-message="workSelection.click(row, step, $event)"
                   @delete-message="handleDeleteMessage" @copy-text="handleCopyText" @re-ask="handleReAsk"
                   @fork-message="onForkMessage" @edit-message-requested="handleEditStart" @edit-finished="handleEditEnd"
                   @edit-message="handleEditMessage" @cancel-tool-call="handleCancelToolCall" @restore-compact="handleRestoreCompact" />
@@ -12478,6 +12489,17 @@ const scrollToMessageByIndex = async (index) => {
             </div>
             </div>
           </el-main>
+          <Teleport to="body">
+            <div v-if="workMenu && selectedSteps.length" class="work-selection-menu" :class="{ folded: workMenu.folded }"
+              :style="{ left: workMenu.left, top: workMenu.top }" @contextmenu.prevent>
+              <button v-if="workMenu.folded" @click="expandSelectedWork">展开</button>
+              <template v-else>
+                <button @click="copySelectedWork()">复制</button>
+                <button @click="copySelectedWork(true)">截图</button>
+              </template>
+              <button class="danger" @click="deleteSelectedWork">{{ workMenu.folded ? '全部删除' : '删除' }}</button>
+            </div>
+          </Teleport>
           <div class="chat-edge-feather chat-edge-feather--top" aria-hidden="true"></div>
           <div class="chat-edge-feather chat-edge-feather--bottom" aria-hidden="true"></div>
         </div>
@@ -12957,97 +12979,28 @@ html.dark {
 }
 
 /* Save Options Dialog */
-.save-options-dialog.el-dialog {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  margin: 0 !important;
+.el-message-box.save-options-dialog {
+  width: min(420px, 94vw);
+  max-width: none;
+  max-height: 94vh;
+  overflow-y: auto;
+  padding: 26px clamp(14px, 5vw, 24px) 22px;
+  border-radius: 21px !important;
+  background: rgba(245, 245, 247, .86) !important;
+  backdrop-filter: blur(24px) saturate(130%);
 }
-
+html.dark .el-message-box.save-options-dialog {
+  background: rgba(34, 35, 40, .91) !important;
+}
+.save-options-dialog .el-message-box__header { position: relative; padding: 0 0 20px; }
+.save-options-dialog .el-message-box__title { font-size: 17px; font-weight: 700; line-height: 26px; }
+.save-options-dialog .el-message-box__headerbtn { top: 0; right: 0; width: 28px; height: 28px; }
+.save-options-dialog .el-message-box__content { padding: 0; }
+.save-options-dialog .el-message-box__btns { display: none; }
 .save-options-dialog .el-message-box__message {
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
-}
-
-.save-options-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  width: 100%;
-  box-sizing: border-box;
-  padding: 2px 0;
-  margin: 0;
-}
-
-.save-option-item {
-  min-height: 68px;
-  padding: 16px 18px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 5px;
-  cursor: pointer;
-  outline: none;
-  transition: border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
-}
-
-.save-option-item.is-wide {
-  grid-column: 1 / -1;
-  min-height: auto;
-}
-
-.save-option-item:hover,
-.save-option-item:focus-visible {
-  border-color: var(--el-color-primary);
-  background-color: var(--el-fill-color-light);
-  box-shadow: var(--el-box-shadow-light);
-}
-
-.save-option-item.is-disabled {
-  cursor: not-allowed;
-  opacity: 0.65;
-}
-
-.save-option-item.is-disabled:hover {
-  border-color: var(--el-border-color-lighter);
-  background-color: transparent;
-  box-shadow: none;
-}
-
-.save-option-text h4 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
-}
-
-html.dark .save-option-item {
-  border-color: var(--el-border-color-dark);
-}
-
-html.dark .save-option-item:hover,
-html.dark .save-option-item:focus-visible {
-  border-color: var(--el-color-primary);
-  background-color: var(--el-fill-color-dark);
-}
-
-html.dark .save-option-item.is-disabled:hover {
-  border-color: var(--el-border-color-dark);
-  background-color: transparent;
-}
-
-@media (max-width: 460px) {
-  .save-options-list {
-    grid-template-columns: 1fr;
-  }
-
-  .save-option-item.is-wide {
-    grid-column: auto;
-  }
 }
 
 /* System Prompt Dialog */
@@ -14264,6 +14217,33 @@ html.dark .turn-surface {
 .work-chevron, .work-process-time { flex: none; }
 .work-process-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .work-process-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.work-dragging, .work-dragging * { user-select: none !important; }
+.work-steps .work-selected {
+  background: color-mix(in srgb, var(--el-color-primary) 16%, transparent);
+  border-radius: 8px;
+}
+.work-selection-menu {
+  position: fixed;
+  z-index: 2050;
+  display: flex;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--el-bg-color-overlay);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, .18);
+}
+.work-selection-menu.folded { flex-direction: column; width: 134px; }
+.work-selection-menu button {
+  padding: 7px 11px;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: left;
+  color: var(--el-text-color-primary);
+  cursor: pointer;
+}
+.work-selection-menu button:hover { background: var(--el-fill-color-light); }
+.work-selection-menu .danger { color: var(--el-color-danger); }
 .work-steps { padding: 1px 0 2px 14px; }
 .work-process-collapse {
   display: flex;

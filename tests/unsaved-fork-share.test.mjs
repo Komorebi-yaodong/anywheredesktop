@@ -96,11 +96,12 @@ test('unsaved fork produces plain structured-clone-safe IPC data from reactive s
   assert.doesNotThrow(() => structuredClone({sessionData, title: 'fork-源会话', storageMode: 'temporary', unsaved: true}))
 })
 
-test('save option titles are centered', async () => {
+test('save dialog groups destinations, centered exports and full-width sharing', async () => {
   const app = await fs.readFile(new URL('../render/window/App.vue', import.meta.url), 'utf8')
-  const rule = app.slice(app.indexOf('.save-option-item {'), app.indexOf('.save-option-item.is-wide'))
-  assert.match(rule, /justify-content:\s*center/)
-  assert.match(rule, /text-align:\s*center/)
+  const panel = await fs.readFile(new URL('../render/window/components/SaveOptions.vue', import.meta.url), 'utf8')
+  assert.match(panel, /\.save-option-item \{[^}]*grid-column: span 2[^}]*justify-content: center/s)
+  assert.match(panel, /\.save-option-item\.save \{[^}]*grid-column: span 3/s)
+  assert.match(panel, /\.share \{ grid-column: 1 \/ -1/)
   assert.match(app, /\.save-options-dialog \.el-message-box__message \{[^}]*flex:\s*1 1 auto[^}]*width:\s*100%[^}]*\}/s)
-  assert.match(app, /\.save-options-list \{[^}]*width:\s*100%[^}]*\}/s)
+  assert.match(panel, /\.save-options-list \{[^}]*width:\s*100%[^}]*\}/s)
 })

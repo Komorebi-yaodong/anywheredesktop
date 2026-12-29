@@ -405,7 +405,29 @@ const canvasToPngBytes = async (canvas) => {
   return new Uint8Array(arrayBuffer);
 };
 
-const onCopyImage = async () => {
+const snapshotMessage = async (theme) => {
+  const role = props.message.role === 'user' ? 'user' : 'assistant';
+  // The collapsed compaction preview deliberately does not mount Markdown.
+  // Mount it for one clone operation, then restore exactly the previous state.
+  const captureCompaction = props.message.role === 'compaction' && !isCompactionExpanded.value;
+  const captureReasoning = props.processMode === 'reasoning' && !isThinkingExpanded.value;
+  let clone;
+  try {
+    if (captureCompaction) isCompactionExpanded.value = true;
+    if (captureReasoning) isThinkingExpanded.value = true;
+    if (captureCompaction || captureReasoning) await nextTick();
+    clone = messageWrapperRef.value?.cloneNode(true);
+  } finally {
+    if (captureCompaction) isCompactionExpanded.value = false;
+    if (captureReasoning) isThinkingExpanded.value = false;
+  }
+  if (!clone) throw new Error('message_snapshot_unavailable');
+  applyMessageScreenshotStyles(clone, theme, role);
+  forceScreenshotExportStyles(clone, theme);
+  return clone;
+};
+
+const onCopyImage = async (snapshots = [snapshotMessage]) => {
   if (!messageWrapperRef.value) return;
 
   const loadingMsg = ElMessage.info({ message: '正在生成图片...', duration: 0 });
@@ -418,7 +440,6 @@ const onCopyImage = async () => {
     try {
       const isDark = document.documentElement.classList.contains('dark');
       const theme = isDark ? SCREENSHOT_THEME.dark : SCREENSHOT_THEME.light;
-      const role = props.message.role === 'user' ? 'user' : 'assistant';
       const sourceWidth = Math.ceil(messageWrapperRef.value.clientWidth || 0);
       const targetWidth = Math.min(Math.max(sourceWidth + 24, 560), 960);
 
@@ -438,24 +459,8 @@ const onCopyImage = async () => {
         background: ${theme.background};
       `;
 
-      // The collapsed compaction preview deliberately does not mount Markdown.
-      // Mount it for one clone operation, then restore exactly the previous state.
-      const captureCompaction = props.message.role === 'compaction' && !isCompactionExpanded.value;
-      const captureReasoning = props.processMode === 'reasoning' && !isThinkingExpanded.value;
-      let clone;
-      try {
-        if (captureCompaction) isCompactionExpanded.value = true;
-        if (captureReasoning) isThinkingExpanded.value = true;
-        if (captureCompaction || captureReasoning) await nextTick();
-        clone = messageWrapperRef.value?.cloneNode(true);
-      } finally {
-        if (captureCompaction) isCompactionExpanded.value = false;
-        if (captureReasoning) isThinkingExpanded.value = false;
-      }
-      if (!clone) throw new Error('message_snapshot_unavailable');
-      applyMessageScreenshotStyles(clone, theme, role);
-      forceScreenshotExportStyles(clone, theme);
-      wrapper.appendChild(clone);
+      const clones = await Promise.all(snapshots.map(snapshot => snapshot(theme)));
+      wrapper.append(...clones);
       document.body.appendChild(wrapper);
 
       await waitForScreenshotImages(wrapper);
@@ -708,7 +713,6 @@ const switchToShowMode = () => {
   isEditing.value = false;
 };
 
-defineExpose({ switchToEditMode, switchToShowMode });
 
 const finishEdit = (action) => {
   isEditing.value = false;
@@ -916,14 +920,16 @@ const shouldShowCollapseButton = computed(() => {
   return false;
 });
 
-const onCopy = () => {
+const getCopyText = () => {
   const message = props.message;
   const text = props.processMode === 'reasoning' ? reasoningContent.value
     : message.role === 'compaction' ? message.summary || formatMessageText(message.content)
     : [formatMessageText(message.content), ...(message.tool_calls || []).map(tool =>
       [tool.name, tool.args && formatToolArgs(tool.args), tool.result && formatToolResult(tool.result)].filter(Boolean).join('\n'))].filter(Boolean).join('\n\n');
-  emit('copy-text', text, props.index);
+  return text;
 };
+const onCopy = () => emit('copy-text', getCopyText(), props.index);
+defineExpose({ switchToEditMode, switchToShowMode, getCopyText, snapshotMessage, onCopyImage });
 const onReAsk = () => emit('re-ask', props.message?.id);
 const onDelete = () => emit('delete-message', props.index);
 const onToggleCollapse = (event) => emit('toggle-collapse', props.index, event);
@@ -947,7 +953,7 @@ const showContextMenu = async (event) => {
     left: Math.max(0, Math.min(event.clientX, window.innerWidth - 160)),
     top: Math.max(0, Math.min(event.clientY, window.innerHeight - 240)),
   };
-  emit('select-message');
+  emit('select-message', event);
   await nextTick();
   contextMenuRef.value?.querySelector('button')?.focus();
 };
@@ -965,7 +971,7 @@ watch(contextPosition, (position, _old, cleanup) => {
 });
 const selectMessage = (event) => {
   if (!event.target.closest('a, button, input, textarea, video, audio, img, .inline-code-tag, .sent-image') &&
-    !window.getSelection()?.toString()) emit('select-message');
+    !window.getSelection()?.toString()) emit('select-message', event);
 };
 
 const messageLinkPlugins = [preserveLocalFileLinks];

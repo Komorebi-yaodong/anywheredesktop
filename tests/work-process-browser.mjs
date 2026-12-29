@@ -129,6 +129,17 @@ try {
                   {id: 23, role:'user', content:[{type:'text',text:'这是最新用户消息。'}]}
                 ];
               };
+              window.fixtureState.batch = () => {
+                const messages = Array.from({length: 32}, (_, index) => ({
+                  id: 100 + index, storageId: 'record-' + index, role: 'assistant',
+                  content: 'Step ' + index, answerStage: 'process'
+                }));
+                messages.push({id: 132, storageId: 'final', role: 'assistant', content: 'Keep final',
+                  answerStage: 'final', reasoning_content: 'Thinking only'});
+                fullHistory.value = structuredClone(messages);
+                chat_show.value = messages;
+                window.fixtureState.counts = () => [chat_show.value.length, fullHistory.value.length];
+              };
               window.fixtureState.review = () => {
                 window.fixtureState.decisions = [];
                 for (const name of ['first_tool', 'second_tool']) {
@@ -221,6 +232,39 @@ try {
   assert.deepEqual(await evaluate(`[...document.querySelectorAll(".work-process-toggle")].map(e => e.getAttribute("aria-expanded"))`), ['false', 'false'])
   assert.match(await evaluate('document.querySelector(".work-process-time")?.textContent'), /13\s*秒/)
   assert.doesNotMatch(await evaluate('document.body.innerText'), /Fixture process text|Fixture compaction summary|Fixture visible reasoning summary/)
+  await click('.conversation-info')
+  await wait('document.querySelector(".save-options-dialog .save-option-item")', 'Save panel missing')
+  const panelState = await evaluate(`(() => {
+    const panel = document.querySelector('.save-options-dialog');
+    const buttons = [...panel.querySelectorAll('.save-option-item')];
+    return { labels: buttons.map(b => b.textContent.trim()), cloudDisabled: buttons[0].disabled,
+      widths: buttons.map(b => b.offsetWidth), overflow: panel.scrollWidth > panel.clientWidth };
+  })()`)
+  assert.deepEqual(panelState.labels, ['保存到云端', '保存到本地', 'Markdown', 'HTML', '图片', '分享会话', '重命名此会话'])
+  assert.equal(panelState.cloudDisabled, true)
+  assert.equal(panelState.overflow, false)
+  assert.ok(panelState.widths[5] > panelState.widths[0] && panelState.widths[0] > panelState.widths[2])
+  if (process.env.SAVE_PREVIEW) {
+    const { writeFile } = await import('node:fs/promises')
+    await evaluate(`document.querySelector('.save-option-item.cloud').disabled = false`)
+    for (const dark of [false, true]) {
+      await evaluate(`document.documentElement.classList.toggle('dark', ${dark})`)
+      await new Promise(resolve => setTimeout(resolve, 420))
+      const clip = await evaluate(`(() => { const {x,y,width,height} = document.querySelector('.save-options-dialog').getBoundingClientRect(); return {x,y,width,height,scale:1} })()`)
+      const shot = await call('Page.captureScreenshot', {format: 'png', clip})
+      await writeFile(`${process.env.SAVE_PREVIEW}-${dark}.png`, Buffer.from(shot.data, 'base64'))
+    }
+    await evaluate(`document.documentElement.classList.remove('dark')`)
+  }
+  assert.equal(await evaluate(`(() => {
+    const panel = document.querySelector('.save-options-dialog');
+    panel.style.width = '310px';
+    const fits = panel.scrollWidth <= panel.clientWidth;
+    panel.style.removeProperty('width');
+    return fits;
+  })()`), true)
+  await click('.save-options-dialog .el-message-box__headerbtn')
+  await wait('!document.querySelector(".save-options-dialog")', 'Save panel did not close')
   const initialOrder = await evaluate(`[...document.querySelectorAll('.chat-virtual-row')].map(e => e.innerText)`)
   assert.match(initialOrder[0], /Fixture user starts/)
   assert.match(initialOrder[1], /工作了/)
@@ -260,7 +304,11 @@ try {
   await wait(`window.fixtureState.savedCompact?.autoCompactEnabled === false`, 'Compact switch was not saved automatically')
   await click('.compact-config-dialog .el-dialog__headerbtn')
   await wait(`!document.querySelector('.compact-dialog-footer')`, 'Compact dialog not closed')
-  await click('.work-process-toggle')
+  const foldedMenu = () => evaluate(`document.querySelector('.work-process-toggle').dispatchEvent(
+    new MouseEvent('contextmenu', {bubbles: true, cancelable: true, clientX: 300, clientY: 220, button: 2}))`)
+  await foldedMenu()
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.work-selection-menu button')].map(b => b.textContent)`), ['展开', '全部删除'])
+  await clickText('.work-selection-menu button', '展开')
   await wait('document.querySelector(".work-process")?.innerText.includes("Fixture process text")', 'Opening process did not show body')
   assert.equal(await evaluate('document.querySelectorAll(".work-process .footer-actions--ordinary").length'), 0)
   await wait('document.querySelector(".work-process-collapse")', 'Expanded process has no bottom collapse action')
@@ -293,6 +341,24 @@ try {
     return Math.abs(restore.right - header.getBoundingClientRect().right) < 2 && label.right < restore.left &&
       Math.abs((restore.top + restore.bottom - label.top - label.bottom) / 2) < 2;
   })()`), true, 'Restore must align with the far right of the compaction heading')
+  const selectStep = i => evaluate(`document.querySelectorAll('.work-steps > .chat-message')[${i}].click()`)
+  const selectionCount = () => evaluate(`document.querySelectorAll('.work-selected').length`)
+  await selectStep(0)
+  await selectStep(2)
+  assert.equal(await selectionCount(), 0)
+  await selectStep(1)
+  assert.equal(await selectionCount(), 2)
+  await selectStep(0)
+  assert.equal(await selectionCount(), 3)
+  await selectStep(2)
+  assert.equal(await selectionCount(), 2)
+  await clickText('.work-selection-menu button', '复制')
+  assert.match(await evaluate('window.fixtureState.copied.at(-1)'), /Fixture process text[\s\S]*Fixture tool attachment/)
+  await selectStep(1)
+  await selectStep(2)
+  await clickText('.work-selection-menu button', '截图')
+  await wait('window.fixtureState.images.length === 1', 'Batch screenshot failed', 35000)
+  await evaluate('window.fixtureState.images.length = 0')
   const messageSelector = '.work-process .chat-message--process:has(.tool-calls-container)'
   await evaluate(`document.querySelector('${messageSelector}').scrollIntoView({block: 'center'})`)
   if (process.env.WORK_PREVIEW) {
@@ -465,6 +531,32 @@ try {
   await evaluate(`(() => { window.fixtureState.error(); return true; })()`)
   await wait(`document.body.innerText.includes('HTTP 429')`, 'Terminal error did not render in the visible body')
   assert.equal(await evaluate(`Boolean(document.querySelector('.work-process')?.innerText.includes('HTTP 429'))`), false)
+  await evaluate('window.fixtureState.batch()')
+  await wait(`document.querySelector('.work-process-toggle[aria-expanded="false"]') && document.body.innerText.includes('Keep final')`, 'Missing batch fixture')
+  await click('.work-process-toggle')
+  await wait(`document.querySelectorAll('.work-steps > .chat-message').length === 33`, 'Missing batch steps')
+  await evaluate(`document.querySelector('.chat-main').scrollTop = 0`)
+  const dragPoint = await wait(`(() => {
+    const first = document.querySelector('.work-steps > .chat-message');
+    const r = first.getBoundingClientRect();
+    const x = r.left + 5, y = r.top + 10;
+    return first.contains(document.elementFromPoint(x, y)) && {x, y};
+  })()`, 'Drag source not visible')
+  await call('Input.dispatchMouseEvent', { type: 'mousePressed', ...dragPoint, button: 'left', buttons: 1, clickCount: 1 })
+  await call('Input.dispatchMouseEvent', { type: 'mouseWheel', ...dragPoint, deltaX: 0, deltaY: 230, buttons: 1 })
+  await wait(`document.querySelectorAll('.work-selected').length > 1`, 'Wheel did not extend selection')
+  await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...dragPoint, button: 'left', clickCount: 1 })
+  const count = await selectionCount()
+  await clickText('.work-selection-menu button', '删除')
+  await wait(`document.querySelector('.el-message-box__btns .el-button--primary')`, 'Missing confirmation')
+  await click('.el-message-box__btns .el-button--primary')
+  await wait(`window.fixtureState.counts().every(n => n === ${33 - count})`, 'Batch did not remove exact range')
+  await wait(`!document.querySelector('.el-message-box')`, 'Confirmation still open')
+  await foldedMenu()
+  await clickText('.work-selection-menu button', '全部删除')
+  await wait(`document.querySelector('.el-message-box__btns .el-button--primary')`, 'Missing delete-all confirmation')
+  await click('.el-message-box__btns .el-button--primary')
+  await wait(`window.fixtureState.counts().every(n => n === 1) && !document.querySelector('.work-process') && document.body.innerText.includes('Keep final')`, 'Delete all must retain final answer')
   console.log('Desktop work-process browser smoke passed (actual Vue App; synthetic preload/history/tool trigger).')
 } finally {
   cdp?.close()

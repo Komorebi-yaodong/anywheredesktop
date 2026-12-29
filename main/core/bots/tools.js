@@ -1,3 +1,72 @@
+function leanAttachment(item = {}) {
+  const type = String(item.content_type || item.type || '').toLowerCase()
+  const kind = type.startsWith('image/')
+    ? 'image'
+    : type.startsWith('video/')
+      ? 'video'
+      : type === 'voice' || type.startsWith('audio/')
+        ? 'voice'
+        : 'file'
+  const out = { kind }
+  for (const key of ['filename', 'url', 'size', 'width', 'height', 'voice_wav_url']) {
+    const value = item[key]
+    if (value !== undefined && value !== null && value !== '' && value !== 0) out[key] = value
+  }
+  if (item.asr_text) out.asr = item.asr_text
+  return out
+}
+
+function leanSender(from = {}) {
+  const out = { id: String(from.id || '') }
+  if (from.name) out.name = from.name
+  if (
+    from.role !== undefined &&
+    from.role !== null &&
+    from.role !== '' &&
+    !(Array.isArray(from.role) && from.role.length === 0)
+  )
+    out.role = from.role
+  if (from.bot === true) out.bot = true
+  return out
+}
+
+function leanMessage(row, history = false) {
+  const out = { seq: row.seq }
+  if (typeof row.text === 'string' && row.text.trim()) out.text = row.text
+  if (row.direction === 'out') {
+    if (history) out.direction = 'out'
+  } else {
+    out.from = leanSender(row.from)
+    if (history) out.direction = 'in'
+  }
+  if (row.time) out.at = row.time
+  const attachments = (row.attachments || []).map(leanAttachment)
+  if (attachments.length) out.attachments = attachments
+  if (row.reference) out.quote = { reference: row.reference }
+  if (row.direction !== 'out' && row.unread === false) out.acked = true
+  return out
+}
+
+function leanPage(rows, { scene = '', chat_id = '', after = 0 } = {}, history = false) {
+  const items = rows.map((row) => leanMessage(row, history))
+  const chats = new Set(rows.map((row) => `${row.scene}\u0000${row.chat_id}`))
+  const result = { items, next_cursor: rows.at(-1)?.seq ?? (Number(after) || 0) }
+  if (scene && chat_id) result.chat = { scene, id: chat_id }
+  else if (chats.size === 1) result.chat = { scene: rows[0].scene, id: rows[0].chat_id }
+  else if (chats.size > 1) result.chat_count = chats.size
+  return result
+}
+
+function leanSession(row) {
+  const out = { scene: row.scene, id: row.id }
+  if (row.scene === 'group') {
+    if (row.group_name) out.group_name = row.group_name
+  } else if (row.name && row.name !== row.id) out.name = row.name
+  if (row.last_seq) out.last_seq = row.last_seq
+  if (row.unread) out.unread = row.unread
+  return out
+}
+
 const fields = {
   scene: { type: 'string', enum: ['group', 'c2c'] },
   chat_id: { type: 'string' },
@@ -113,11 +182,11 @@ export async function invokeQQ({ store, client }, method, args) {
     case 'get_capabilities':
       return { scenes: ['group', 'c2c'], media: fields.media_kind.enum }
     case 'list_sessions':
-      return { items: store.sessions() }
+      return { items: store.sessions().map(leanSession) }
     case 'get_messages':
     case 'get_session_messages':
     case 'get_session_history':
-      return { items: store.list(args, method !== 'get_session_history') }
+      return leanPage(store.list(args, method !== 'get_session_history'), args, method === 'get_session_history')
     case 'ack_message':
       return {
         updated: db.prepare('UPDATE messages SET pending=0 WHERE seq=?').run(args.seq).changes
@@ -146,8 +215,8 @@ export async function invokeQQ({ store, client }, method, args) {
         if (from?.id) profiles.set(from.id, from)
       }
       return method === 'get_profiles'
-        ? { items: [...profiles.values()] }
-        : profiles.get(args.user_id || chat_id) || { status: 'not_cached' }
+        ? { items: [...profiles.values()].map(leanSender) }
+        : (profiles.get(args.user_id || chat_id) ? leanSender(profiles.get(args.user_id || chat_id)) : { status: 'not_cached' })
     }
   }
   async function upload() {

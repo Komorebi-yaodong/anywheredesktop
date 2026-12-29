@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createBots, updatePair } from '../main/core/bots/service.js'
 import { Messages } from '../main/core/bots/messages.js'
-import { botServer, prefix } from '../main/core/bots/tools.js'
+import { botServer, prefix, invokeQQ } from '../main/core/bots/tools.js'
 import { serializeIpcPayload } from '../main/dataConverter.js'
 import { DEFAULT_BOT_BEAT_PROMPT, DEFAULT_QQ_HEARTBEAT_PROMPT } from '../shared/qqBotDefaults.js'
 import {
@@ -91,6 +91,60 @@ test('serialized QQ tool schemas keep every property object without circular mar
   assert.equal(tool.function.parameters.properties.unread.type, 'boolean')
   assert.deepEqual(tool.function.parameters.required, ['scene', 'chat_id'])
   assert.match(tool.function.description, /读取指定会话收到的消息/)
+})
+
+test('QQ message tools return lean bridge-style projections', async () => {
+  const store = new Messages(':memory:', 1000)
+  const chat = '22DF7A56DAFC3A2751A8778DAB39CA54'
+  store.append({
+    id: 'ROBOT1.0_message_id',
+    scene: 'group',
+    chat_id: chat,
+    time: 1798512898000,
+    direction: 'in',
+    text: '你老大呢',
+    from: { id: '942C23FC5470680B9E70386AFEA84D1D', name: '蝉', avatar: 'https://example.invalid/avatar.png' },
+    attachments: []
+  })
+  const client = { request: async () => ({}) }
+  const page = await invokeQQ({ store, client }, 'get_session_messages', { scene: 'group', chat_id: chat })
+  assert.deepEqual(page, {
+    items: [{
+      seq: 1,
+      text: '你老大呢',
+      from: { id: '942C23FC5470680B9E70386AFEA84D1D', name: '蝉' },
+      at: 1798512898000
+    }],
+    next_cursor: 1,
+    chat: { scene: 'group', id: chat }
+  })
+  assert.equal('avatar' in page.items[0].from, false)
+  assert.equal('id' in page.items[0], false)
+  assert.equal('attachments' in page.items[0], false)
+
+  store.append({
+    id: 'ROBOT1.0_outbound',
+    scene: 'group',
+    chat_id: chat,
+    time: 1798512999000,
+    direction: 'out',
+    text: '在的',
+    attachments: [{ content_type: 'image/png', filename: 'a.png', url: 'https://example.invalid/a.png' }]
+  })
+  const history = await invokeQQ({ store, client }, 'get_session_history', { scene: 'group', chat_id: chat })
+  assert.deepEqual(history.items[1], {
+    seq: 2,
+    text: '在的',
+    direction: 'out',
+    at: 1798512999000,
+    attachments: [{ kind: 'image', filename: 'a.png', url: 'https://example.invalid/a.png' }]
+  })
+  assert.equal('from' in history.items[1], false)
+
+  const sessions = await invokeQQ({ store, client }, 'list_sessions', {})
+  assert.deepEqual(sessions, {
+    items: [{ scene: 'group', id: chat, last_seq: 2, unread: 1 }]
+  })
 })
 
 test('robot store keeps 1000 per chat, merges WebDAV without new unread and validates identity', async () => {

@@ -60,6 +60,7 @@ function isAllowedAppNavigation(url = '', config = {}) {
 
 
 
+const QUICK_MAX_HEIGHT = 452
 const WINDOWS = {
   main: {
     title: 'AI Anywhere Desktop - Main',
@@ -538,7 +539,7 @@ function resolveWindowConfig(baseConfig, payload, fullConfig = defaultConfig.con
   if (baseConfig?.html === 'quick/index.html') {
     const triggerMode = typeof payload?.triggerMode === 'string' ? payload.triggerMode : ''
     nextConfig.width = 980
-    nextConfig.height = triggerMode === 'append-only' ? 164 : 452
+    nextConfig.height = triggerMode === 'append-only' ? 164 : QUICK_MAX_HEIGHT
 
     const cursorPoint = screen.getCursorScreenPoint()
     const targetDisplay = screen.getDisplayNearestPoint(cursorPoint) || screen.getPrimaryDisplay()
@@ -914,6 +915,14 @@ function createBrowserWindow(type, config, titleSuffix = '', windowRef = '', ini
         }
       }, 120000)
       idleTimer.unref()
+    })
+    win.webContents.ipc.on('quick:content-height', (event, contentHeight) => {
+      if (win.isDestroyed() || win.__quickTriggerMode === 'append-only') return
+      if (!event.senderFrame || event.senderFrame !== win.webContents.mainFrame) return
+      if (!Number.isFinite(contentHeight) || contentHeight <= 0) return
+      const height = Math.min(QUICK_MAX_HEIGHT, Math.max(112, Math.ceil(contentHeight * win.webContents.getZoomFactor())))
+      // Keep the search field stationary when results change while typing.
+      if (height !== win.getBounds().height) win.setBounds({ height }, false)
     })
     win.webContents.ipc.on('quick:idle', (event, token) => {
       if (token !== generation || win.isDestroyed() || win.isVisible() || win.isMinimized()) return

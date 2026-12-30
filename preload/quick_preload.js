@@ -70,6 +70,7 @@ const api = {
   hideMainWindow: () => electronAPI.ipcRenderer.invoke('window:hideMain'),
   listWindows: (type = '') => electronAPI.ipcRenderer.invoke('window:list', type),
   listAppendTargets,
+  setQuickContentHeight: (height) => electronAPI.ipcRenderer.send('quick:content-height', height),
   listQuickConversations: () => invokeOrThrow('quick:conversations:list'),
   openQuickConversation: (conversationId) => invokeOrThrow('quick:conversations:open', conversationId),
   emitWindowEvent: (input) => electronAPI.ipcRenderer.invoke('window:event:emit', input),

@@ -15,6 +15,9 @@ const restoreCandidates = ref([])
 const attachment = ref(createEmptyAttachment())
 const inputRef = ref(null)
 const gridWrapRef = ref(null)
+const contentRef = ref(null)
+let contentObserver
+
 const appendTargets = ref([])
 const localConversations = ref([])
 let conversationRequest = 0
@@ -22,6 +25,11 @@ let pendingConversationList = null
 let manualSelection = false
 const quickMode = ref('default')
 const isAppendOnlyMode = computed(() => quickMode.value === 'append-only')
+
+function syncQuickHeight() {
+  if (isAppendOnlyMode.value || !contentRef.value || !currentConfig.value) return
+  window.api.setQuickContentHeight?.(contentRef.value.getBoundingClientRect().height)
+}
 
 function createEmptyAttachment() {
   return {
@@ -414,8 +422,8 @@ const candidateSections = computed(() => {
 
   const sorter = (a, b) => b.score - a.score || (b.timestamp || 0) - (a.timestamp || 0) ||
     b.weight - a.weight || a.key.localeCompare(b.key, 'zh-CN')
-  const firstPass = []
-  const secondPassNameMatches = []
+  const recommendations = []
+  const nameMatches = []
 
   const getTypePriorityScore = (prompt, promptType) => {
     if (attachmentInput.kind === 'attachment-image') {
@@ -464,30 +472,15 @@ const candidateSections = computed(() => {
       score: 0
     }
 
-    if (attachmentInput.hasAttachment) {
-      const typeScore = getTypePriorityScore(prompt, promptType)
-      if (typeScore <= 0) continue
-
-      item.score = typeScore
-      firstPass.push(item)
-
-      if (hasQuery && nameScore > 0) {
-        item.score = 6000 + nameScore
-        secondPassNameMatches.push(item)
-      }
-      continue
-    }
+    const typeScore = getTypePriorityScore(prompt, promptType)
+    if (attachmentInput.hasAttachment && typeScore <= 0) continue
 
     if (nameScore > 0) {
       item.score = 6000 + nameScore
-      firstPass.push(item)
-      continue
-    }
-
-    const typeScore = getTypePriorityScore(prompt, promptType)
-    if (typeScore > 0) {
+      nameMatches.push(item)
+    } else if (typeScore > 0) {
       item.score = typeScore
-      firstPass.push(item)
+      recommendations.push(item)
     }
   }
 
@@ -495,18 +488,20 @@ const candidateSections = computed(() => {
     if (hasQuery) {
       for (const { chat, profile } of conversationProfiles.value) {
         const match = getNameMatchScore(profile, query, queryPinyin)
-        if (match) firstPass.push({ ...chat, score: 6000 + match, weight: 0 })
+        if (match) nameMatches.push({ ...chat, score: 6000 + match, weight: 0 })
       }
     } else {
       for (const chat of localConversations.value.slice(0, 8)) {
-        firstPass.push({ ...chat, score: 0, weight: 0 })
+        recommendations.push({ ...chat, score: 0, weight: 0 })
       }
     }
   }
 
-  const sections = attachmentInput.hasAttachment && hasQuery
-    ? secondPassNameMatches.sort(sorter)
-    : firstPass.sort(sorter)
+  // Do not fill a short match list with unrelated Agents. Keep free-text dispatch
+  // when the input is a question rather than an Agent or conversation name.
+  const sections = nameMatches.length > 0 || (hasQuery && attachmentInput.hasAttachment)
+    ? nameMatches.sort(sorter)
+    : recommendations.sort(sorter)
 
   const deduped = []
   const seen = new Set()
@@ -1131,6 +1126,8 @@ function handleGlobalKeydown(event) {
 
 onMounted(async () => {
   window.addEventListener('keydown', handleGlobalKeydown, true)
+  contentObserver = new ResizeObserver(syncQuickHeight)
+  contentObserver.observe(contentRef.value, { box: 'border-box' })
 
   window.api?.onIdleCheck?.(() => !pendingActions && !queryText.value && !hasAttachment.value &&
     !restoreCandidates.value.length && !autoUploadContextId.value)
@@ -1197,7 +1194,9 @@ onMounted(async () => {
       shouldShowSelection.value = false
     }
 
+    // Reopening resets the native bounds, even if the content height did not change.
     requestAnimationFrame(() => {
+      syncQuickHeight()
       focusInputToEnd()
     })
   })
@@ -1205,6 +1204,8 @@ onMounted(async () => {
   try {
     const result = await window.api.getConfig()
     applyRuntimeConfig(result?.config || {})
+    await nextTick()
+    syncQuickHeight()
   } catch (error) {
     ElMessage.error(getErrorMessage(error, '加载配置失败'))
   }
@@ -1221,13 +1222,14 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   conversationRequest++
+  contentObserver?.disconnect()
   window.removeEventListener('keydown', handleGlobalKeydown, true)
 })
 </script>
 
 <template>
   <div class="quick-shell">
-    <div class="quick-content" :class="{ 'append-only': isAppendOnlyMode }">
+    <div ref="contentRef" class="quick-content" :class="{ 'append-only': isAppendOnlyMode }">
       <div class="quick-drag-layer"></div>
       <div class="quick-search-row quick-drag-handle">
           <div v-if="hasAttachment" class="top-token" :title="attachmentPreviewLabel">
@@ -1264,7 +1266,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div v-if="!isAppendOnlyMode" ref="gridWrapRef" class="quick-results">
+      <div v-if="!isAppendOnlyMode && candidateSections.length" ref="gridWrapRef" class="quick-results">
         <section v-if="agentResults.length" aria-label="智能体">
           <div class="recommend-title">智能体</div>
           <div class="grid-wrap agent-grid">
@@ -1326,7 +1328,7 @@ onBeforeUnmount(() => {
   min-height: 100vh;
   height: 100vh;
   display: flex;
-  align-items: stretch;
+  align-items: flex-start;
   justify-content: stretch;
   padding: 0;
   box-sizing: border-box;
@@ -1337,7 +1339,6 @@ onBeforeUnmount(() => {
 .quick-content {
   position: relative;
   width: 100%;
-  min-height: 100%;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
@@ -1351,6 +1352,7 @@ onBeforeUnmount(() => {
 }
 
 .quick-content.append-only {
+  min-height: 100%;
   gap: 6px;
   padding: 12px 14px 10px;
 }
@@ -1519,7 +1521,8 @@ html.dark .recommend-title {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  overflow: hidden;
+  max-height: 76px;
+  overflow-y: auto;
 }
 
 .restore-chip {
@@ -1594,8 +1597,7 @@ html.dark .restore-chip-icon {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  min-height: 0;
-  flex: 1;
+  margin-bottom: 6px;
 }
 .quick-results section { min-width: 0; }
 .recommend-title { line-height: 16px; margin-bottom: 6px; }

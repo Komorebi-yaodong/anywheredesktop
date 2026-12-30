@@ -51,21 +51,22 @@ try {
   assertFirstSelected()
   assert.equal(state.selectedPromptKey.value, 'Alpha')
 
-  // The original first item remains eligible but is no longer ranked first.
+  // A name match must not reserve an extra row for unrelated Agents.
   state.queryText.value = 'Beta'
   assertFirstSelected() // Even immediate Enter must dispatch the new first item.
   await nextTick()
-  assert.ok(state.candidateSections.value.some((item) => item.key === 'Alpha'))
+  assert.equal(state.agentResults.value.length, 1)
   assert.equal(state.candidateSections.value[0].key, 'Beta')
   assertFirstSelected()
   keydown('Enter')
   assert.equal(opened.at(-1), 'Beta')
 
   // Navigation must not invalidate the list or reset the user's manual selection.
+  state.queryText.value = 'a'
   const rankedList = state.candidateSections.value
   keydown('ArrowRight')
   const manualKey = state.selectedPromptKey.value
-  assert.notEqual(manualKey, 'Beta')
+  assert.notEqual(manualKey, rankedList[0].key)
   assert.equal(state.candidateSections.value, rankedList)
   await nextTick()
   assert.equal(state.selectedPromptKey.value, manualKey)
@@ -139,6 +140,8 @@ try {
   assert.equal(state.selectedPrompt.value.key, 'Alpha')
   state.currentConfig.value.prompts.Beta.icon = 'fixture.png'
   state.queryText.value = 'bEtA'
+  assert.equal(state.agentResults.value.length, 1)
+  assert.equal(state.conversationResults.value.length, 3)
   assert.equal(state.conversationResults.value[0].agentName, 'Beta')
   assert.equal(state.conversationResults.value[0].iconUrl, 'fixture.png')
   assert.equal(state.conversationResults.value[1].agentName, '默认智能体')
@@ -153,9 +156,11 @@ try {
   assert.deepEqual(calls, [['old'], 'quick'], 'Search terms must never be sent as messages')
   state.queryText.value = 'znzs'
   assert.equal(state.selectedPrompt.value.conversationId, 'chinese')
+  assert.equal(state.agentResults.value.length, 0)
   state.queryText.value = 'unmatched'
   assert.equal(state.candidateSections.value.some(item => item.conversationId), false)
-  state.queryText.value = 'Beta'
+  assert.ok(state.agentResults.value.length > 0, 'Free-text dispatch still needs eligible Agents')
+  state.queryText.value = 'a'
   const refreshing = state.refreshQuickConversations()
   keydown('ArrowRight')
   const chosen = state.selectedPromptKey.value

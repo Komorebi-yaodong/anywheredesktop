@@ -117,6 +117,36 @@ function openDatabase(databasePath, { readOnly = false, timeout = DEFAULT_BUSY_T
   return db
 }
 
+function readAgentCode(db) {
+  try {
+    const row = db.prepare("SELECT value_json FROM session_state WHERE state_key = 'CODE'").get()
+    const code = row && JSON.parse(row.value_json)
+    return typeof code === 'string' ? code.trim().slice(0, 160) : ''
+  } catch {
+    return ''
+  }
+}
+
+// Keep Quick lookups index-only. A rename or a settings save is not a new message.
+function lastConversationMessageAt(db) {
+  try {
+    const last = db.prepare(`SELECT payload_json FROM ui_messages
+      WHERE role_code IN ('user', 'assistant') ORDER BY ui_order DESC LIMIT 1`).get()
+    if (last) {
+      const message = JSON.parse(last.payload_json)
+      const timestamp = normalizeTimestamp(message.endTime) || normalizeTimestamp(message.completedTimestamp)
+        || normalizeTimestamp(message.timestamp) || normalizeTimestamp(message.startTime) || normalizeTimestamp(message.createdAt)
+      if (timestamp) return timestamp
+    }
+    const row = db.prepare(`SELECT updated_at, created_at FROM messages
+      WHERE role_code IN ('user', 'assistant') ORDER BY ordinal DESC LIMIT 1`).get()
+    return normalizeTimestamp(row?.updated_at) || normalizeTimestamp(row?.created_at)
+  } catch {
+    // Optional ranking metadata must never prevent saving or discovering a conversation.
+    return ''
+  }
+}
+
 function descriptorFromConversationRow(row, dbFile, existing = {}) {
   const conversationId = normalizeText(row?.conversation_id).trim()
   if (!conversationId) return null
@@ -152,6 +182,14 @@ async function synchronizeLocalProjectsWithDatabases(dirPath, {readOnly = false}
       const existing = projects.conversations?.[normalizeText(row?.conversation_id).trim()] || {}
       const descriptor = descriptorFromConversationRow(row, entry.name, existing)
       if (!descriptor) continue
+      if (existing.revision === descriptor.revision && existing.dbFile === entry.name) {
+        descriptor.lastMessageAt = existing.lastMessageAt
+        descriptor.agentCode = existing.agentCode
+      }
+      if (!readOnly) {
+        descriptor.lastMessageAt ||= lastConversationMessageAt(db) || descriptor.updatedAt
+        descriptor.agentCode ??= readAgentCode(db)
+      }
       if (!discoveredById.has(descriptor.conversationId)) discoveredById.set(descriptor.conversationId, [])
       discoveredById.get(descriptor.conversationId).push(descriptor)
     } catch {
@@ -1612,6 +1650,8 @@ export async function migrateJsonConversation({ dirPath, jsonBasename, instanceI
     try {
       initializeSchema(db)
       replaceSnapshotInDatabase(db, descriptor, sessionData)
+      descriptor.lastMessageAt = lastConversationMessageAt(db) || updatedAt
+      descriptor.agentCode = readAgentCode(db)
       const check = db.prepare('PRAGMA quick_check').get()
       if (!check || !Object.values(check).includes('ok')) throw new Error('conversation_database_integrity_failed')
     } finally {
@@ -1653,6 +1693,8 @@ export async function createConversation({ dirPath, title, sessionData = {}, pro
   try {
     initializeSchema(db)
     replaceSnapshotInDatabase(db, descriptor, { ...sessionData, sessionMetadata: { ...(sessionData.sessionMetadata || {}), title: descriptor.title } })
+    descriptor.lastMessageAt = lastConversationMessageAt(db) || descriptor.updatedAt
+    descriptor.agentCode = readAgentCode(db)
   } finally {
     db.close()
   }
@@ -1939,15 +1981,13 @@ export async function loadRemoteConversationPage({
     const taskState = db.prepare("SELECT value_json FROM session_state WHERE state_key = 'taskList' LIMIT 1").get()
     const modelState = db.prepare("SELECT value_json FROM session_state WHERE state_key = 'model' LIMIT 1").get()
     const promptState = db.prepare("SELECT value_json FROM session_state WHERE state_key = 'currentPromptConfig' LIMIT 1").get()
-    const agentCodeState = db.prepare("SELECT value_json FROM session_state WHERE state_key = 'CODE' LIMIT 1").get()
+    const agentCode = readAgentCode(db)
     let tasks = []
     let model = ''
     let assistant = { code: '', name: '', avatarUrl: '' }
-    let agentCode = ''
     try { tasks = sanitizeRemoteTasks(taskState ? hydrateAttachments(db, JSON.parse(taskState.value_json)) : []) } catch { tasks = [] }
     let promptConfig = {}
     try { promptConfig = promptState ? hydrateAttachments(db, JSON.parse(promptState.value_json)) : {} } catch { promptConfig = {} }
-    try { agentCode = normalizeText(agentCodeState ? JSON.parse(agentCodeState.value_json) : '').slice(0, 160) } catch { agentCode = '' }
     try { model = remoteModelLabel(modelState ? JSON.parse(modelState.value_json) : '', promptConfig, providerNames) } catch { model = '' }
     try {
       const currentAgent = agentCode && agentIdentities && typeof agentIdentities === 'object'
@@ -2059,19 +2099,16 @@ export async function saveConversationSnapshot({ dirPath, conversationId, sessio
       const updatedAt = nowIso()
       db.prepare('UPDATE conversation SET title = ?, updated_at = ?, revision = ? WHERE conversation_id = ?')
         .run(nextTitle, updatedAt, nextRevision, conversationId)
-      return { revision: nextRevision, title: nextTitle, updatedAt }
+      const lastMessageAt = lastConversationMessageAt(db) || descriptor.lastMessageAt || descriptor.updatedAt || updatedAt
+      return { revision: nextRevision, title: nextTitle, updatedAt, lastMessageAt, agentCode: readAgentCode(db) }
     })
 
-    const warning = await writeLocalProjectsBestEffort(dirPath, current => updateConversation(current, conversationId, {
-      title: result.title,
-      revision: result.revision,
-      updatedAt: result.updatedAt
-    }))
+    const warning = await writeLocalProjectsBestEffort(dirPath, current => updateConversation(current, conversationId, result))
     return {
       ok: true,
       ...result,
       ...(warning ? { warning } : {}),
-      descriptor: { ...descriptor, title: result.title, revision: result.revision, updatedAt: result.updatedAt }
+      descriptor: { ...descriptor, ...result }
     }
   } finally {
     db.close()
@@ -2104,7 +2141,13 @@ export async function saveConversationState({ dirPath, conversationId, state = {
         .run(nextTitle, nowIso(), nextRevision, conversationId)
       return { revision: nextRevision, title: nextTitle }
     })
-    const warning = await writeLocalProjectsBestEffort(dirPath, current => updateConversation(current, conversationId, { title: result.title, revision: result.revision, updatedAt: nowIso() }))
+    const lastMessageAt = Array.isArray(uiMessages) || !descriptor.lastMessageAt
+      ? lastConversationMessageAt(db) || descriptor.lastMessageAt || descriptor.updatedAt
+      : descriptor.lastMessageAt
+    const warning = await writeLocalProjectsBestEffort(dirPath, current => updateConversation(current, conversationId, {
+      title: result.title, revision: result.revision, updatedAt: nowIso(), lastMessageAt,
+      agentCode: typeof state?.CODE === 'string' ? state.CODE : descriptor.agentCode ?? readAgentCode(db)
+    }))
     return { ok: true, ...result, ...(warning ? { warning } : {}) }
   } finally { db.close() }
 }
@@ -2489,7 +2532,9 @@ export async function renameConversation({
   const db = openDatabase(resolveDatabasePath(dirPath, descriptor.dbFile))
   let revision = 0
   const updatedAt = nowIso()
+  let lastMessageAt = descriptor.lastMessageAt
   try {
+    if (!lastMessageAt) lastMessageAt = lastConversationMessageAt(db) || descriptor.updatedAt
     withTransaction(db, () => {
       const row = getConversationRow(db)
 
@@ -2498,7 +2543,7 @@ export async function renameConversation({
         .run(nextTitle, updatedAt, revision, conversationId)
     })
   } finally { db.close() }
-  await mutateLocalProjects(dirPath, current => updateConversation(assignConversationProject(current, conversationId, projectId), conversationId, { title: nextTitle, revision, updatedAt }))
+  await mutateLocalProjects(dirPath, current => updateConversation(assignConversationProject(current, conversationId, projectId), conversationId, { title: nextTitle, revision, updatedAt, lastMessageAt }))
   return { ok: true, conversationId, title: nextTitle, dbFile: descriptor.dbFile, revision, updatedAt }
 }
 
@@ -2662,6 +2707,8 @@ export async function importConversationSnapshot({ dirPath, descriptor: rawDescr
         .run(importedTitle, importedCreatedAt, importedUpdatedAt, importedRevision, conversationId)
       importedMetadata = {
         ...importedRow,
+        lastMessageAt: lastConversationMessageAt(importedDb),
+        agentCode: readAgentCode(importedDb),
         title: importedTitle,
         created_at: importedCreatedAt,
         updated_at: importedUpdatedAt,
@@ -2679,6 +2726,8 @@ export async function importConversationSnapshot({ dirPath, descriptor: rawDescr
       revision: Math.max(0, Number(importedMetadata.revision) || 0),
       schemaVersion: Math.max(1, Number(rawDescriptor.schemaVersion) || SCHEMA_VERSION),
       createdAt: normalizeTimestamp(importedMetadata.created_at) || nowIso(),
+      lastMessageAt: importedMetadata.lastMessageAt || importedMetadata.updated_at,
+      agentCode: importedMetadata.agentCode,
       updatedAt: normalizeTimestamp(importedMetadata.updated_at) || normalizeTimestamp(importedMetadata.created_at) || nowIso()
     }
     await mutateLocalProjects(normalizedDir, current => registerConversation(current, descriptor))

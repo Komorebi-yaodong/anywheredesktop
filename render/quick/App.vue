@@ -16,6 +16,10 @@ const attachment = ref(createEmptyAttachment())
 const inputRef = ref(null)
 const gridWrapRef = ref(null)
 const appendTargets = ref([])
+const localConversations = ref([])
+let conversationRequest = 0
+let pendingConversationList = null
+let manualSelection = false
 const quickMode = ref('default')
 const isAppendOnlyMode = computed(() => quickMode.value === 'append-only')
 
@@ -109,11 +113,11 @@ function getNameMatchScore(searchProfile, query = '', queryPinyin = { compact: '
   if (!query) return 0
   if (searchProfile.lowerName === query) return 3200
   if (searchProfile.lowerName.startsWith(query)) return 2800
+  if (searchProfile.lowerName.includes(query)) return 2700
   if (searchProfile.pinyinInitials && searchProfile.pinyinInitials === query) return 2600
   if (searchProfile.pinyinInitials && searchProfile.pinyinInitials.startsWith(query)) return 2400
   if (searchProfile.pinyinCompact && searchProfile.pinyinCompact.startsWith(query)) return 2200
   if (queryPinyin.compact && searchProfile.pinyinCompact && searchProfile.pinyinCompact.startsWith(queryPinyin.compact)) return 2100
-  if (searchProfile.lowerName.includes(query)) return 1800
   if (searchProfile.pinyinFull && searchProfile.pinyinFull.includes(query)) return 1600
   return 0
 }
@@ -364,6 +368,42 @@ async function recordQuickAssistantUsage(promptKey = '') {
   }
 }
 
+function conversationTime(timestamp) {
+  if (!timestamp) return ''
+  const date = new Date(timestamp)
+  const today = new Date()
+  const pad = value => String(value).padStart(2, '0')
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  if (date.toDateString() === today.toDateString()) return time
+  const day = `${pad(date.getMonth() + 1)}/${pad(date.getDate())}`
+  return date.getFullYear() === today.getFullYear() ? `${day} ${time}` : `${date.getFullYear()}/${day}`
+}
+
+async function refreshQuickConversations() {
+  const request = ++conversationRequest
+  localConversations.value = []
+  if (isAppendOnlyMode.value) return
+  try {
+    const rows = await window.api.listQuickConversations()
+    if (request !== conversationRequest || !Array.isArray(rows)) return
+    localConversations.value = rows.map(({ conversationId, title, agentCode, lastMessageAt }) => ({
+      key: `\u0000chat:${conversationId}`,
+      conversationId,
+      title,
+      agentCode,
+      agentName: !agentCode || agentCode === '__DEFAULT__' ? '默认智能体' : agentCode,
+      timestamp: Date.parse(lastMessageAt) || 0
+    })).sort((a, b) => b.timestamp - a.timestamp)
+  } catch {
+    // A missing or unavailable local index must not block the Agent launcher.
+  }
+}
+
+// Cache phonetic titles only for the current invocation, not on every keystroke.
+const conversationProfiles = computed(() => localConversations.value.map(chat => ({
+  chat, profile: buildPromptSearchProfile({ key: chat.title })
+})))
+
 const candidateSections = computed(() => {
   const prompts = allPrompts.value
   const rawQuery = queryText.value.trim()
@@ -372,7 +412,8 @@ const candidateSections = computed(() => {
   const hasQuery = Boolean(query)
   const attachmentInput = classifyAttachmentInput(attachment.value)
 
-  const sorter = (a, b) => b.score - a.score || getQuickAssistantWeight(b.key) - getQuickAssistantWeight(a.key) || a.key.localeCompare(b.key, 'zh-CN')
+  const sorter = (a, b) => b.score - a.score || (b.timestamp || 0) - (a.timestamp || 0) ||
+    b.weight - a.weight || a.key.localeCompare(b.key, 'zh-CN')
   const firstPass = []
   const secondPassNameMatches = []
 
@@ -419,6 +460,7 @@ const candidateSections = computed(() => {
     const item = {
       ...prompt,
       iconUrl: getPromptIcon(prompt),
+      weight: getQuickAssistantWeight(prompt.key),
       score: 0
     }
 
@@ -449,6 +491,19 @@ const candidateSections = computed(() => {
     }
   }
 
+  if (!hasAttachment.value && !isAppendOnlyMode.value) {
+    if (hasQuery) {
+      for (const { chat, profile } of conversationProfiles.value) {
+        const match = getNameMatchScore(profile, query, queryPinyin)
+        if (match) firstPass.push({ ...chat, score: 6000 + match, weight: 0 })
+      }
+    } else {
+      for (const chat of localConversations.value.slice(0, 8)) {
+        firstPass.push({ ...chat, score: 0, weight: 0 })
+      }
+    }
+  }
+
   const sections = attachmentInput.hasAttachment && hasQuery
     ? secondPassNameMatches.sort(sorter)
     : firstPass.sort(sorter)
@@ -464,9 +519,27 @@ const candidateSections = computed(() => {
   return deduped
 })
 
+// Keep the best overall match for Enter, but navigate in visual order.
+const agentResults = computed(() => candidateSections.value.filter(item => !item.conversationId))
+const conversationResults = computed(() => candidateSections.value
+  .filter(item => item.conversationId)
+  .map(chat => ({ ...chat, iconUrl: getPromptIcon(currentConfig.value?.prompts?.[chat.agentCode]) })))
+
 const selectedPrompt = computed(() => {
   return candidateSections.value.find((item) => item.key === selectedPromptKey.value) || candidateSections.value[0] || null
 })
+
+function resetResultScroll() {
+  nextTick(() => {
+    gridWrapRef.value?.querySelectorAll('.grid-wrap').forEach(grid => { grid.scrollTop = 0 })
+  })
+}
+
+function revealSelection() {
+  nextTick(() => gridWrapRef.value?.querySelector('.active')?.scrollIntoView({ block: 'nearest' }))
+}
+
+watch([queryText, attachment, quickMode], () => { manualSelection = false }, { flush: 'sync' })
 
 watch(
   candidateSections,
@@ -479,6 +552,13 @@ watch(
       return
     }
 
+    // A late index response must not override keyboard navigation or an explicit shortcut.
+    if (manualSelection && list.some(item => item.key === selectedPromptKey.value)) {
+      revealSelection()
+      return
+    }
+    manualSelection = false
+    resetResultScroll()
     // Input changes may reorder candidates while the old selection is still present.
     selectedPromptKey.value = list[0].key
 
@@ -487,43 +567,45 @@ watch(
   { immediate: true, flush: 'sync' }
 )
 
-function getPromptGridColumnCount() {
-  const element = gridWrapRef.value
-  if (!element || typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') return 1
-
-  const gridTemplateColumns = window.getComputedStyle(element).gridTemplateColumns || ''
-  const count = gridTemplateColumns.split(/\s+/).filter(Boolean).length
-  return count > 0 ? count : 1
-}
-
-function movePromptSelection(direction = '') {
-  const list = candidateSections.value
-  if (!Array.isArray(list) || list.length === 0) return
-
-  const currentIndex = list.findIndex((item) => item.key === selectedPromptKey.value)
-  const safeIndex = currentIndex < 0 ? 0 : currentIndex
-  const columnCount = getPromptGridColumnCount()
-  const columnIndex = safeIndex % columnCount
-  let nextIndex = safeIndex
-
-  if (direction === 'left') {
-    nextIndex = (safeIndex - 1 + list.length) % list.length
-  } else if (direction === 'right') {
-    nextIndex = (safeIndex + 1) % list.length
-  } else if (direction === 'up') {
-    const previousRowIndex = safeIndex - columnCount
-    nextIndex = previousRowIndex >= 0
-      ? previousRowIndex
-      : columnIndex + Math.floor((list.length - 1 - columnIndex) / columnCount) * columnCount
-  } else if (direction === 'down') {
-    const nextRowIndex = safeIndex + columnCount
-    nextIndex = nextRowIndex < list.length ? nextRowIndex : columnIndex
+function movePromptSelection(direction) {
+  const rows = []
+  for (const [items, selector] of [[agentResults.value, '.agent-grid'], [conversationResults.value, '.conversation-grid']]) {
+    if (!items.length) continue
+    const grid = gridWrapRef.value?.querySelector(selector)
+    const columns = grid ? window.getComputedStyle(grid).gridTemplateColumns.split(/\s+/).length : 1
+    for (let i = 0; i < items.length; i += columns) {
+      rows.push({ columns, items: items.slice(i, i + columns) })
+    }
   }
-
-  selectedPromptKey.value = list[nextIndex].key
+  if (!rows.length) return
+  let row = rows.findIndex(line => line.items.some(item => item.key === selectedPromptKey.value))
+  if (row < 0) row = 0
+  let col = Math.max(0, rows[row].items.findIndex(item => item.key === selectedPromptKey.value))
+  const previous = (row + rows.length - 1) % rows.length
+  const next = (row + 1) % rows.length
+  if (direction === 'up' || direction === 'down') {
+    // One wide conversation card spans two narrower Agent columns.
+    const position = col / rows[row].columns
+    row = direction === 'up' ? previous : next
+    col = Math.min(Math.floor(position * rows[row].columns), rows[row].items.length - 1)
+  } else if (direction === 'left') {
+    if (col === 0) {
+      row = previous
+      col = rows[row].items.length
+    }
+    col--
+  } else if (direction === 'right') {
+    col++
+    if (col === rows[row].items.length) {
+      row = next
+      col = 0
+    }
+  }
+  manualSelection = true
+  selectedPromptKey.value = rows[row].items[col].key
   shouldShowSelection.value = true
+  revealSelection()
 }
-
 
 function resolveQuickDispatchPayload(prompt = null) {
   const payload = {}
@@ -651,9 +733,14 @@ async function hideQuick() {
 
 let pendingActions = 0
 async function openPrompt(prompt) {
-  if (!prompt) return
+  if (!prompt || (prompt.conversationId && pendingActions)) return
   pendingActions++
   try {
+    if (prompt.conversationId) {
+      await window.api.openQuickConversation(prompt.conversationId)
+      await hideQuick()
+      return
+    }
     const payload = resolveQuickOpenPayload(prompt)
     const promptType = normalizePromptType(prompt.type)
     const showMode = prompt.showMode === 'fastinput' ? 'fast' : 'window'
@@ -685,7 +772,7 @@ async function openPrompt(prompt) {
     await recordQuickAssistantUsage(prompt.key)
     await hideQuick()
   } catch (error) {
-    ElMessage.error(getErrorMessage(error))
+    ElMessage.error(prompt.conversationId ? '无法打开此会话，请刷新后重试' : getErrorMessage(error))
   } finally {
     pendingActions--
   }
@@ -830,15 +917,6 @@ function applyRuntimeConfig(config = null) {
     ]))
   }
   document.documentElement.classList.toggle('dark', Boolean(currentConfig.value?.isDarkMode))
-
-  const prompts = currentConfig.value?.prompts || {}
-  const currentSelected = selectedPromptKey.value
-  if (currentSelected) {
-    const selectedPromptConfig = prompts[currentSelected]
-    if (!selectedPromptConfig || selectedPromptConfig.enable === false) {
-      selectedPromptKey.value = ''
-    }
-  }
 }
 
 
@@ -991,7 +1069,17 @@ function handleKeydown(event) {
       restoreSession(restoreCandidates.value[0])
       return
     }
-    openPrompt(selectedPrompt.value)
+    if (event.repeat) return
+    if (pendingConversationList && queryText.value.trim() && !hasAttachment.value && !manualSelection) {
+      const request = conversationRequest
+      const query = queryText.value
+      pendingConversationList.then(() => {
+        if (request === conversationRequest && query === queryText.value && !hasAttachment.value &&
+            !manualSelection && document.hasFocus()) openPrompt(selectedPrompt.value)
+      })
+    } else {
+      openPrompt(selectedPrompt.value)
+    }
     return
   }
 
@@ -1090,7 +1178,15 @@ onMounted(async () => {
       queryText.value = data.userText.trim()
     }
 
+    manualSelection = false
+    const request = refreshQuickConversations()
+    pendingConversationList = request
+    request.finally(() => {
+      if (pendingConversationList === request) pendingConversationList = null
+    })
+    resetResultScroll()
     if (data?.promptKey) {
+      manualSelection = true
       selectedPromptKey.value = data.promptKey
       shouldShowSelection.value = true
     } else if (!isAppendOnlyMode.value && candidateSections.value.length > 0) {
@@ -1124,6 +1220,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  conversationRequest++
   window.removeEventListener('keydown', handleGlobalKeydown, true)
 })
 </script>
@@ -1147,13 +1244,11 @@ onBeforeUnmount(() => {
             type="text"
             spellcheck="false"
             autocomplete="off"
-            placeholder="搜索智能体，或粘贴文本、图片、文件"
+            :placeholder="isAppendOnlyMode ? '输入追问内容' : '搜索智能体或本地会话，或粘贴文本、图片、文件'"
             @paste="handlePaste"
             @keydown="handleKeydown"
           />
       </div>
-
-      <div v-if="!isAppendOnlyMode" class="recommend-title">匹配推荐</div>
 
       <div v-if="!isAppendOnlyMode && restoreCandidates.length > 0" class="restore-zone">
         <button
@@ -1169,21 +1264,37 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <div v-if="!isAppendOnlyMode" ref="gridWrapRef" class="grid-wrap">
-        <button
-          v-for="prompt in candidateSections"
-          :key="prompt.key"
-          type="button"
-          class="prompt-tile"
-          :class="{ active: shouldShowSelection && selectedPromptKey === prompt.key }"
-          @click="selectedPromptKey = prompt.key; shouldShowSelection = true; openPrompt(prompt)"
-        >
-          <div class="tile-icon-wrap">
-            <img v-if="prompt.iconUrl" :src="prompt.iconUrl" :alt="prompt.key" class="tile-icon" />
-            <div v-else class="tile-fallback">{{ prompt.key.slice(0, 1).toUpperCase() }}</div>
+      <div v-if="!isAppendOnlyMode" ref="gridWrapRef" class="quick-results">
+        <section v-if="agentResults.length" aria-label="智能体">
+          <div class="recommend-title">智能体</div>
+          <div class="grid-wrap agent-grid">
+            <button v-for="prompt in agentResults" :key="prompt.key" class="prompt-tile" type="button"
+              :class="{ active: shouldShowSelection && selectedPromptKey === prompt.key }"
+              :title="prompt.key" @click="openPrompt(prompt)">
+              <div class="tile-icon-wrap">
+                <img v-if="prompt.iconUrl" :src="prompt.iconUrl" alt="" class="tile-icon" />
+                <div v-else class="tile-fallback">{{ prompt.key.slice(0, 1).toUpperCase() }}</div>
+              </div>
+              <div class="tile-name">{{ prompt.key }}</div>
+            </button>
           </div>
-          <div class="tile-name">{{ prompt.key }}</div>
-        </button>
+        </section>
+        <section v-if="conversationResults.length" aria-label="本地会话">
+          <div class="recommend-title">本地会话</div>
+          <div class="grid-wrap conversation-grid">
+            <button v-for="chat in conversationResults" :key="chat.key" type="button" class="prompt-tile conversation-tile"
+              :class="{ active: shouldShowSelection && selectedPromptKey === chat.key }"
+              :title="[chat.agentName, chat.title, conversationTime(chat.timestamp)].filter(Boolean).join(' · ')"
+              @click="openPrompt(chat)">
+              <img v-if="chat.iconUrl" :key="chat.iconUrl" class="conversation-logo" :src="chat.iconUrl"
+                alt="" @error="$event.currentTarget.hidden = true" />
+              <span class="conversation-labels">
+                <span class="conversation-agent">{{ chat.agentName }}</span>
+                <span class="conversation-title">{{ chat.title }}</span>
+              </span>
+            </button>
+          </div>
+        </section>
       </div>
 
       <div class="append-row">
@@ -1479,15 +1590,39 @@ html.dark .restore-chip-icon {
   color: #c7ced9;
 }
 
-.grid-wrap {
-  flex: 1 1 auto;
+.quick-results {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
   min-height: 0;
+  flex: 1;
+}
+.quick-results section { min-width: 0; }
+.recommend-title { line-height: 16px; margin-bottom: 6px; }
+.grid-wrap {
+  --row-height: 70px;
   display: grid;
-  grid-template-columns: repeat(10, minmax(0, 1fr));
-  grid-auto-rows: 78px;
-  gap: 8px;
-  overflow: hidden;
-  max-height: calc(78px * 3 + 16px);
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-auto-rows: var(--row-height);
+  max-height: calc(2 * var(--row-height) + 6px);
+  gap: 6px 8px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  margin-right: -10px;
+  overflow-anchor: none;
+}
+.conversation-grid {
+  --row-height: 46px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.quick-content:not(.append-only) .append-targets {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 5px 3px 0 0;
+  margin-top: -5px;
 }
 
 .append-row {
@@ -1495,7 +1630,7 @@ html.dark .restore-chip-icon {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  min-height: 42px;
+  min-height: 34px;
   padding-top: 2px;
 }
 
@@ -1624,23 +1759,26 @@ html.dark .append-empty {
 }
 
 .prompt-tile {
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
   border: none;
   background: rgba(247, 249, 252, 0.96);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 6px 3px;
-  border-radius: 12px;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: 10px;
   cursor: pointer;
-  transition: transform 0.1s ease, background 0.1s ease;
+  transition: background-color 0.1s ease;
 }
 
 .prompt-tile:hover,
 .prompt-tile.active {
   background: rgba(237, 242, 248, 1);
-  transform: translateY(-1px);
 }
 
 html.dark .prompt-tile {
@@ -1652,9 +1790,51 @@ html.dark .prompt-tile.active {
   background: rgba(49, 54, 63, 0.98);
 }
 
+.conversation-tile {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: 9px;
+  padding: 5px 11px;
+  text-align: left;
+  border-radius: 9px;
+}
+.conversation-logo {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+.conversation-labels {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.conversation-agent,
+.conversation-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conversation-agent {
+  font-size: 10.5px;
+  line-height: 14px;
+  color: #687283;
+}
+.conversation-title {
+  font-size: 12px;
+  line-height: 16px;
+  color: #262831;
+}
+html.dark .conversation-agent { color: #a4acb9; }
+html.dark .conversation-title { color: #f2f2f6; }
+
+.agent-grid .tile-name { -webkit-line-clamp: 1; }
 .tile-icon-wrap {
-  width: 34px;
-  height: 34px;
+  flex: none;
+  width: 30px;
+  height: 30px;
   border-radius: 10px;
   overflow: hidden;
   background: transparent;
@@ -1695,16 +1875,9 @@ html.dark .tile-name {
   color: #f2f2f6;
 }
 
-@media (max-width: 1100px) {
-  .grid-wrap {
-    grid-template-columns: repeat(8, minmax(0, 1fr));
-  }
-}
-
 @media (max-width: 860px) {
-  .grid-wrap {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
+  .agent-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .conversation-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
   .search-input {
     font-size: 14px;

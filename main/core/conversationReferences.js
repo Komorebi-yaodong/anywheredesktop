@@ -27,7 +27,7 @@ export function normalizeSummonTarget(args = {}) {
 }
 
 // UI-only metadata: no SQLite opening, migration, history, or index recovery writes.
-export async function listConversationReferences(dirPath) {
+export async function listConversationReferences(dirPath, { quick = false } = {}) {
   if (typeof dirPath !== 'string' || !dirPath.trim()) return []
   const index = await readLocalProjects(dirPath, { readOnly: true })
   const entries = await fs.readdir(dirPath, { withFileTypes: true }).catch((error) => {
@@ -43,7 +43,12 @@ export async function listConversationReferences(dirPath) {
         item.dbFile.endsWith('.db') &&
         files.has(item.dbFile)
     )
-    .map((item) => ({
+    .map((item) => quick ? {
+      conversationId: item.conversationId,
+      title: item.title && item.title !== item.conversationId ? item.title : '未命名会话',
+      agentCode: item.agentCode || '',
+      lastMessageAt: item.lastMessageAt || item.updatedAt || ''
+    } : {
       conversationId: item.conversationId,
       title: item.title || '未命名会话',
       projectNames: (index.projects || [])
@@ -55,6 +60,6 @@ export async function listConversationReferences(dirPath) {
         )
         .map((project) => project.name),
       updatedAt: item.updatedAt || ''
-    }))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    })
+    .sort((a, b) => quick ? b.lastMessageAt.localeCompare(a.lastMessageAt) : b.updatedAt.localeCompare(a.updatedAt))
 }

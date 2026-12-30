@@ -20,7 +20,7 @@ const context = vm.createContext({
 const state = scope.run(() => vm.runInContext(
   `${setup.replace(/^import .+$/gm, '')}\n;` +
   `({ currentConfig, queryText, selectedPromptKey, shouldShowSelection, candidateSections,
-      selectedPrompt, attachment, quickMode, handleKeydown })`,
+      selectedPrompt, attachment, quickMode, handleKeydown, refreshQuickConversations, openPrompt, agentResults, conversationResults, gridWrapRef })`,
   context
 ))
 const opened = []
@@ -101,6 +101,68 @@ try {
   await nextTick()
   assert.equal(state.selectedPromptKey.value, 'Beta')
   assertFirstSelected()
+
+  // Local titles and Agents use the same match quality before recency or usage.
+  const chats = [
+    { conversationId: 'old', title: 'Beta research', lastMessageAt: '2026-01-01' },
+    { conversationId: 'recent', agentCode: 'Beta', title: 'Beta research', lastMessageAt: '2026-02-01' },
+    { conversationId: 'substring', title: 'Notes Beta', lastMessageAt: '2026-04-01' },
+    { conversationId: 'chinese', title: '智能助手', lastMessageAt: '2026-05-01' },
+    ...Array.from({ length: 18 }, (_, i) => ({ conversationId: `extra-${i}`, title: `More ${i}`, lastMessageAt: '2026-06-01' }))
+  ]
+  const calls = []
+  context.window.api = {
+    listQuickConversations: async () => chats,
+    openQuickConversation: async (...args) => calls.push(args),
+    closeWindow: async name => calls.push(name)
+  }
+  await state.refreshQuickConversations()
+  assert.equal(state.candidateSections.value.some(item => item.conversationId), false)
+  state.attachment.value = { type: 'none' }
+  state.queryText.value = ''
+  assert.equal(state.conversationResults.value.length, 8)
+  assert.equal(state.selectedPrompt.value.key, 'Alpha')
+  assert.ok(state.agentResults.value.every(item => !item.conversationId))
+  assert.ok(state.conversationResults.value.every(item => item.conversationId))
+  state.gridWrapRef.value = { querySelector: selector => selector === '.active' ? null : selector, querySelectorAll: () => [] }
+  context.window.getComputedStyle = grid => ({ gridTemplateColumns: grid === '.agent-grid' ? '112px 112px 112px 112px' : '232px 232px' })
+  keydown('ArrowDown')
+  assert.equal(state.selectedPrompt.value.key, state.conversationResults.value[0].key)
+  keydown('ArrowDown')
+  assert.equal(state.selectedPrompt.value.key, state.conversationResults.value[2].key)
+  keydown('ArrowUp')
+  keydown('ArrowUp')
+  assert.equal(state.selectedPrompt.value.key, 'Alpha')
+  keydown('ArrowLeft')
+  assert.equal(state.selectedPrompt.value.key, state.conversationResults.value.at(-1).key)
+  keydown('ArrowRight')
+  assert.equal(state.selectedPrompt.value.key, 'Alpha')
+  state.currentConfig.value.prompts.Beta.icon = 'fixture.png'
+  state.queryText.value = 'bEtA'
+  assert.equal(state.conversationResults.value[0].agentName, 'Beta')
+  assert.equal(state.conversationResults.value[0].iconUrl, 'fixture.png')
+  assert.equal(state.conversationResults.value[1].agentName, '默认智能体')
+  assert.equal(state.conversationResults.value[1].iconUrl, '')
+  assert.deepEqual(Array.from(state.candidateSections.value.slice(0, 4), item => item.conversationId || item.key),
+    ['Beta', 'recent', 'old', 'substring'])
+  state.queryText.value = 'beta research'
+  assert.equal(state.selectedPrompt.value.conversationId, 'recent')
+  keydown('ArrowRight')
+  assert.equal(state.selectedPrompt.value.conversationId, 'old')
+  await state.openPrompt(state.selectedPrompt.value)
+  assert.deepEqual(calls, [['old'], 'quick'], 'Search terms must never be sent as messages')
+  state.queryText.value = 'znzs'
+  assert.equal(state.selectedPrompt.value.conversationId, 'chinese')
+  state.queryText.value = 'unmatched'
+  assert.equal(state.candidateSections.value.some(item => item.conversationId), false)
+  state.queryText.value = 'Beta'
+  const refreshing = state.refreshQuickConversations()
+  keydown('ArrowRight')
+  const chosen = state.selectedPromptKey.value
+  await refreshing
+  assert.equal(state.selectedPromptKey.value, chosen, 'Late local results must not steal manual selection')
+  state.queryText.value = 'beta research'
+  assert.equal(state.selectedPrompt.value.conversationId, 'recent')
 
   // Append-only routing must not acquire a helper selection as the list changes.
   state.quickMode.value = 'append-only'

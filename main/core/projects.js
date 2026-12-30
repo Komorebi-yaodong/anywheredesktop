@@ -40,6 +40,7 @@ function normalizeConversationEntry(rawId, rawEntry = {}) {
   const title = normalizeText(rawEntry.title).trim()
   const createdAt = normalizeTimestamp(rawEntry.createdAt)
   const updatedAt = normalizeTimestamp(rawEntry.updatedAt)
+  const lastMessageAt = normalizeTimestamp(rawEntry.lastMessageAt)
 
   return {
     conversationId,
@@ -50,6 +51,8 @@ function normalizeConversationEntry(rawId, rawEntry = {}) {
     revision: Math.max(0, Math.floor(Number(rawEntry.revision) || 0)),
     createdAt: createdAt || updatedAt,
     updatedAt: updatedAt || createdAt,
+    ...(lastMessageAt ? { lastMessageAt } : {}),
+    ...(typeof rawEntry.agentCode === 'string' ? { agentCode: rawEntry.agentCode.trim().slice(0, 160) } : {}),
     schemaVersion: Math.max(1, Math.floor(Number(rawEntry.schemaVersion) || 1))
   }
 }

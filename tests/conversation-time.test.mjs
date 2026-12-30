@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import * as store from '../main/core/conversationStore.js'
+import { listConversationReferences } from '../main/core/conversationReferences.js'
 import { readLocalProjects } from '../main/core/projects.js'
 
 const CREATED_AT = '2021-02-03T04:05:06.000Z'
@@ -11,6 +12,7 @@ const UPDATED_AT = '2021-02-04T05:06:07.000Z'
 function legacySession() {
   return {
     anywhere_history: true,
+    CODE: 'Test Agent',
     sessionMetadata: { title: 'legacy time fixture' },
     fullHistory: [
       { role: 'system', content: 'system' },
@@ -84,6 +86,15 @@ async function main() {
     assert.equal(afterSave.descriptor.createdAt, CREATED_AT)
     assert.equal(afterSave.sessionData.sessionMetadata.createdAt, CREATED_AT)
 
+    const newer = await store.createConversation({ dirPath: root, title: 'same', sessionData: {
+      chat_show: [{ role: 'user', content: 'local', timestamp: '2025-10-09T00:00:00Z' }]
+    } })
+    await store.renameConversation({ dirPath: root, conversationId: migrated.descriptor.conversationId, title: 'same' })
+    await store.createConversation({ dirPath: root, title: 'cloud', storageMode: 'cloud' })
+    const quick = await listConversationReferences(root, { quick: true })
+    assert.deepEqual(quick.map(item => item.conversationId), [newer.descriptor.conversationId, migrated.descriptor.conversationId])
+    assert.equal(quick[0].agentCode, '')
+    assert.deepEqual(quick[1], { conversationId: migrated.descriptor.conversationId, title: 'same', agentCode: 'Test Agent', lastMessageAt: UPDATED_AT })
     console.log('Desktop conversation time regression passed')
   } finally {
     await fs.rm(root, { recursive: true, force: true })

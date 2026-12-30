@@ -789,6 +789,36 @@ handleInvoke('data:getUser', async () => {
     }
   })
 
+  async function quickConversationDirectory(event) {
+    if (!event.senderFrame || event.senderFrame !== event.sender.mainFrame ||
+        event.sender !== getWindowByRef('quick')?.webContents) throw new Error('仅限快捷窗口操作')
+    return (await dataApi.getConfig()).config?.webdav?.localChatPath || ''
+  }
+
+  handleInvoke('quick:conversations:list', async (event) => {
+    const dirPath = await quickConversationDirectory(event)
+    return listConversationReferences(dirPath, { quick: true })
+  })
+
+  handleInvoke('quick:conversations:open', async (event, conversationId) => {
+    const dirPath = await quickConversationDirectory(event)
+    const rows = await listConversationReferences(dirPath, { quick: true })
+    if (!rows.some(row => row.conversationId === conversationId)) throw new Error('本地会话不可用')
+    const remote = await observeRemoteConversation({ conversationId })
+    if (remote?.reused || remote?.ok === false) return remote
+    const { descriptor, sessionData } = await conversationApi.openConversation({
+      dirPath, reference: conversationId, activeOnly: true
+    })
+    if (sessionData?.conversationStorage?.conversationId !== conversationId ||
+        descriptor?.conversationId !== conversationId || descriptor.storageMode === 'cloud') {
+      throw new Error('本地会话不可用')
+    }
+    return openWindow('window', {
+      type: 'conversation', code: sessionData.CODE || 'AI', conversationTitle: descriptor.title,
+      conversation: { descriptor, sessionData, dirPath, storageMode: 'local' }
+    })
+  })
+
   handleInvoke('quick:assistantUsage:record', async (_event, promptKey = '') => {
     const normalizedPromptKey = typeof promptKey === 'string' ? promptKey.trim() : ''
     if (!normalizedPromptKey) throw new Error('quick_assistant_key_required')

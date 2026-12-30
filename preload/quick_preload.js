@@ -70,6 +70,8 @@ const api = {
   hideMainWindow: () => electronAPI.ipcRenderer.invoke('window:hideMain'),
   listWindows: (type = '') => electronAPI.ipcRenderer.invoke('window:list', type),
   listAppendTargets,
+  listQuickConversations: () => invokeOrThrow('quick:conversations:list'),
+  openQuickConversation: (conversationId) => invokeOrThrow('quick:conversations:open', conversationId),
   emitWindowEvent: (input) => electronAPI.ipcRenderer.invoke('window:event:emit', input),
   appendToWindow,
   startScreenshotPrompt: (payload = {}) => invokeOrThrow('quick:screenshot:startPrompt', payload),

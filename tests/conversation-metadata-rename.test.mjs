@@ -9,6 +9,7 @@ import {executeConversationMetadataCommand} from '../render/window/utils/convers
 import {createConversationMutationQueue, createConversationPersistenceTracker, mergeConversationMutationRequests} from '../render/window/utils/conversationMutationQueue.js'
 import {serializeError, serializeIpcPayload} from '../main/dataConverter.js'
 import * as store from '../main/core/conversationStore.js'
+import {listConversationReferences} from '../main/core/conversationReferences.js'
 import {readLocalProjects, writeLocalProjects} from '../main/core/projects.js'
 
 const read = async name => (await fs.readFile(new URL('../' + name, import.meta.url), 'utf8')).replace(/\r\n/g, '\n')
@@ -191,7 +192,36 @@ try {
   busy.c.compacting.value = false
 
 
-  assert.match(ipc, /input\?\.event === 'conversation:metadata-command'/, 'generic event bus cannot spoof a metadata command')
+  const quickSender = { mainFrame: {} }
+  const quickEvent = { sender: quickSender, senderFrame: quickSender.mainFrame }
+  const opened = []
+  const quickRoutes = ipc.slice(ipc.indexOf('  async function quickConversationDirectory'), ipc.indexOf("  handleInvoke('quick:assistantUsage:record'"))
+  vm.runInNewContext(wrap + quickRoutes, {
+    ...handlerContext, listConversationReferences,
+    getWindowByRef: id => id === 'quick' ? {webContents: quickSender} : null,
+    dataApi: { getConfig: async () => ({config: {webdav: {localChatPath: root}}}) },
+    observeRemoteConversation: ({conversationId}) => ({ok: true, reused: conversationId === busy.conversationId}),
+    openWindow: (type, payload) => { opened.push({type, payload}); return {ok: true} }
+  })
+  const listQuick = routes.get('quick:conversations:list')
+  const openQuick = routes.get('quick:conversations:open')
+  assert.equal((await listQuick({...quickEvent, senderFrame: {}})).ok, false)
+  const quick = await listQuick(quickEvent)
+  assert.ok(quick.some(item => item.conversationId === f.conversationId))
+  assert.deepEqual(Object.keys(quick[0]).sort(), ['agentCode', 'conversationId', 'lastMessageAt', 'title'])
+  assert.equal((await openQuick(quickEvent, 'missing-conversation')).ok, false)
+  assert.equal((await openQuick(quickEvent, busy.conversationId)).reused, true)
+  assert.equal(opened.length, 0)
+  assert.equal((await openQuick(quickEvent, f.conversationId)).ok, true)
+  assert.equal(opened[0].payload.conversation.descriptor.conversationId, f.conversationId)
+  assert.equal(opened[0].payload.type, 'conversation')
+  assert.equal(opened[0].payload.userText, undefined)
+
+  const reserved = ipc.slice(ipc.indexOf('const MAIN_ONLY_WINDOW_EVENTS'), ipc.indexOf('function handleInvoke('))
+  const emitRoute = ipc.slice(ipc.indexOf("  handleInvoke('window:event:emit'"), ipc.indexOf("  handleInvoke('window:conversationStatus'"))
+  vm.runInNewContext(reserved + wrap + emitRoute, handlerContext)
+  const denied = await routes.get('window:event:emit')({sender: {id: 'quick'}}, {event: 'conversation:metadata-command'})
+  assert.equal(denied.error, 'remote_command_channel_reserved', 'generic event bus cannot spoof a metadata command')
   assert.match(app, /envelope\.sourceId !== 'conversation-metadata-router'/)
   assert.ok(updates.length >= 4, 'completed local mutations publish catalog invalidation')
   console.log(JSON.stringify({ok: true, suite: 'conversation-metadata-rename', actualHistoryPreloadIpcRendererSqlite: true, hiddenVisibleGenerating: true, orderedAutosave: true, closingLeaseFailure: true}))
